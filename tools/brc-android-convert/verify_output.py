@@ -48,6 +48,7 @@ import argparse
 import dataclasses
 import json
 import os
+import time
 import struct
 import sys
 from typing import Dict, List, Optional, Tuple
@@ -298,11 +299,13 @@ class Verifier:
         out: str,
         verbose: bool = False,
         donor_pack: Optional[str] = None,
+        progress: bool = False,
     ):
         self.out = os.path.abspath(out)
         self.assets = os.path.join(self.out, "Assets")
         self.languages = os.path.join(self.out, "Languages")
         self.verbose = verbose
+        self.progress = progress
         self.checks: List[CheckResult] = []
         self.bundles: List[str] = []
         self._cgs_shaders: Optional[Dict[int, str]] = None
@@ -1002,11 +1005,18 @@ class Verifier:
         """
         if not self._version_bundles:
             return
-        for name in self.bundles:
+        total = len(self.bundles)
+        if self.progress and total:
+            print(f"  [verify] hashing {total} bundle(s) against {VERSION_FILENAME}...", flush=True)
+        for idx, name in enumerate(self.bundles, 1):
+            t0 = time.monotonic()
+            before = len(self.checks)
             entry = self._version_bundles.get(name)
             if not isinstance(entry, dict):
                 # Already reported by "version document: bundle coverage".
                 self.fail(f"{name}: version hash", "no brc_asset_version.json entry")
+                if self.progress:
+                    print(f"  [hash {idx:>{len(str(total))}}/{total}] {name:<34s} FAIL", flush=True)
                 continue
             path = os.path.join(self.assets, name)
             try:
@@ -1015,6 +1025,8 @@ class Verifier:
                 actual_sha256 = validate_mod.sha256_file(path)
             except OSError as exc:  # noqa: BLE001
                 self.fail(f"{name}: version hash", f"unreadable: {exc}")
+                if self.progress:
+                    print(f"  [hash {idx:>{len(str(total))}}/{total}] {name:<34s} FAIL", flush=True)
                 continue
             problems: List[str] = []
             if int(entry.get("size") or -1) != actual_size:
@@ -1035,6 +1047,13 @@ class Verifier:
                 if not problems
                 else "; ".join(problems),
             )
+            if self.progress:
+                status = "OK" if not problems else "FAIL"
+                dt = time.monotonic() - t0
+                print(
+                    f"  [hash {idx:>{len(str(total))}}/{total}] {name:<34s} {status} ({dt:.2f}s)",
+                    flush=True,
+                )
 
     def check_cgs_integrity(self, full: bool) -> None:
         """``common_game_shaders`` must be the real Android donor, not a shell.
@@ -1191,8 +1210,25 @@ class Verifier:
                 else f"{len(validate_mod.CANONICAL_BUNDLES)} canonical bundles"
             )
             self.add(label, not missing, f"missing: {missing[:6]}" if missing else "all present")
-        for name in self.bundles:
+        total = len(self.bundles)
+        if self.progress:
+            print(
+                f"\nVerifying output ({total} bundle(s), {'full' if full else 'subset'} mode, {mode})...",
+                flush=True,
+            )
+        width = len(str(max(total, 1)))
+        for idx, name in enumerate(self.bundles, 1):
+            t0 = time.monotonic()
+            before = len(self.checks)
             self.check_bundle(name)
+            if self.progress:
+                added = self.checks[before:]
+                fails = sum(1 for c in added if not c.ok)
+                dt = time.monotonic() - t0
+                status = f"OK ({len(added)} checks, {dt:.2f}s)" if fails == 0 else f"FAIL ({fails}/{len(added)} failed, {dt:.2f}s)"
+                print(f"  [verify {idx:>{width}}/{total}] {name:<34s} {status}", flush=True)
+        if self.progress:
+            print("  [verify] checking languages, manifest, and shader bundle integrity...", flush=True)
         self.check_languages(full)
         self.check_version_document(full)
         self.check_version_hashes()
@@ -1237,8 +1273,9 @@ def verify(
     out: str,
     verbose: bool = False,
     donor_pack: Optional[str] = None,
+    progress: bool = False,
 ) -> Tuple[bool, List[CheckResult]]:
-    return Verifier(out, verbose=verbose, donor_pack=donor_pack).run()
+    return Verifier(out, verbose=verbose, donor_pack=donor_pack, progress=progress).run()
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1260,7 +1297,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    verifier = Verifier(args.out, verbose=args.verbose, donor_pack=args.donor_pack)
+    verifier = Verifier(
+        args.out,
+        verbose=args.verbose,
+        donor_pack=args.donor_pack,
+        progress=not args.quiet,
+    )
     ok, checks = verifier.run()
     if args.quiet:
         failures = [check for check in checks if not check.ok]

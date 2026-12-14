@@ -232,6 +232,7 @@ def main(argv=None) -> int:
             args.out,
             verbose=args.verbose,
             donor_pack=args.donor_pack,
+            progress=True,
         )
         print(verify_mod.Verifier.report(checks))
         if not ok:
