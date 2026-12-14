@@ -635,7 +635,7 @@ namespace Reptile.AndroidPort
 		{
 			return "1. Run brc-android-convert on your GOG PC copy.\n"
 				+ "2. Copy brc-android-assets.zip or brc-android-data/ to Download/ (or a microSD card).\n"
-				+ "3. Select it below - or push the converted Assets/ + Languages/ manually to Android/data/com.teamreptile.brc/files/.";
+				+ "3. Select it below - or push the converted Assets/ + Languages/ manually to Android/data/red.cyberhead.brc/files/.";
 		}
 
 		private static string TrimFileName(string path)

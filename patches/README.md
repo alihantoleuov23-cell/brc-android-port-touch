@@ -204,7 +204,7 @@ Paths are relative to `unity-project/Assets/Scripts/`.
 | 2 | `ProjectSettings/GraphicsSettings.asset` | `m_ScreenSpaceShadows.m_Mode = 2` → `Hidden/BRC-ScreenSpaceShadows`; lightmap variant stripping (`m_LightmapStripping: 1`, only `Plain` + `ShadowMask` kept); fog stripping; duplicate shader removal; `keepLoadedShadersAlive` |
 | 3 | `ProjectSettings/MemorySettings.asset` | Android memory budget |
 | 4 | `ProjectSettings/Physics2DSettings.asset` | `m_SimulationMode: 2` |
-| 5 | `ProjectSettings/ProjectSettings.asset` | IL2CPP + `arm64-v8a`; Vulkan + GLES3; `minSdk 24` / `targetSdk 33`; package `com.teamreptile.brc`; landscape-only; `Il2CppCodeGeneration`; `mobileMTRendering: Android: 1`; `bakeCollisionMeshes: 1`; `androidBlitType: 2`; analytics off; splash off |
+| 5 | `ProjectSettings/ProjectSettings.asset` | IL2CPP + `arm64-v8a`; Vulkan + GLES3; `minSdk 24` / `targetSdk 33`; package `red.cyberhead.brc`; landscape-only; `Il2CppCodeGeneration`; `mobileMTRendering: Android: 1`; `bakeCollisionMeshes: 1`; `androidBlitType: 2`; analytics off; splash off |
 | 6 | `ProjectSettings/QualitySettings.asset` | Ultra `8×/VeryHigh/4 cascades/50 m/{0.12,0.30,0.58}`; High `4×/High/4/35 m/{0.12,0.32,0.60}`; Medium `2×/High/2/25 m`; Low; `realtimeReflectionProbes: 0` everywhere; `m_PerPlatformDefaultQuality[Android] = 2` |
 | 7 | `ProjectSettings/TimeManager.asset` | `Maximum Allowed Timestep: 0.033333335` (max 2 physics catch-up steps) |
 | 8 | `ProjectSettings/UnityConnectSettings.asset` | `submitAnalytics: 0`, `enableOpenGLProfilerGPURecorders: 0` |

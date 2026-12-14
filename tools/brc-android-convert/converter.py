@@ -49,7 +49,7 @@ except ImportError:  # flat layout: ``python -m "brc-android-convert"`` / script
 CONVERTER_VERSION = "1.2.0"
 CGS_BUNDLE = "common_game_shaders"
 VERSION_FILENAME = "brc_asset_version.json"
-APK_PACKAGE = "com.teamreptile.brc"
+APK_PACKAGE = "red.cyberhead.brc"
 
 #: APK-internal location of the shader bundle the thin APK already ships.
 APK_CGS_ENTRY = f"assets/Assets/{CGS_BUNDLE}"

@@ -5,7 +5,7 @@ namespace Reptile.AndroidPort
 {
 	/// <summary>
 	/// D3-03 — Android Storage Access Framework import state, mirroring
-	/// <c>com.teamreptile.brc.BrcSafImporter</c>'s <c>getState()</c> codes.
+	/// <c>red.cyberhead.brc.BrcSafImporter</c>'s <c>getState()</c> codes.
 	/// </summary>
 	public enum SafImportState
 	{
@@ -63,7 +63,7 @@ namespace Reptile.AndroidPort
 	}
 
 	/// <summary>
-	/// D3-03 — thin C# JNI bridge to <c>com.teamreptile.brc.BrcSafImporter</c>
+	/// D3-03 — thin C# JNI bridge to <c>red.cyberhead.brc.BrcSafImporter</c>
 	/// (shipped by the parallel Android-importer worktree). The Java helper opens
 	/// <c>ACTION_OPEN_DOCUMENT</c> / <c>ACTION_OPEN_DOCUMENT_TREE</c>, copies the
 	/// converted <c>Assets/</c> + <c>Languages/</c> set into
@@ -85,7 +85,7 @@ namespace Reptile.AndroidPort
 	public static class AndroidSafImporter
 	{
 		/// <summary>Fully-qualified Java class that implements the importer.</summary>
-		public const string JavaClassName = "com.teamreptile.brc.BrcSafImporter";
+		public const string JavaClassName = "red.cyberhead.brc.BrcSafImporter";
 
 		private const string UnityPlayerClassName = "com.unity3d.player.UnityPlayer";
 
@@ -168,7 +168,7 @@ namespace Reptile.AndroidPort
 			if (importer == null)
 			{
 				snapshot.State = SafImportState.Error;
-				snapshot.StatusMessage = "SAF importer class not found (APK without com.teamreptile.brc.BrcSafImporter).";
+				snapshot.StatusMessage = "SAF importer class not found (APK without red.cyberhead.brc.BrcSafImporter).";
 				return snapshot;
 			}
 			try

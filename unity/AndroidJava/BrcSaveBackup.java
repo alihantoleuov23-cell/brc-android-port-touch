@@ -1,4 +1,4 @@
-package com.teamreptile.brc;
+package red.cyberhead.brc;
 
 import android.app.Activity;
 import android.content.ContentResolver;
@@ -384,7 +384,7 @@ public final class BrcSaveBackup {
         String timestamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US)
                 .format(new Date());
         String manifest = "Bomb Rush Cyberfunk Android save backup\n"
-                + "package=com.teamreptile.brc\n"
+                + "package=red.cyberhead.brc\n"
                 + "created=" + timestamp + "\n"
                 + "files=" + fileCount + "\n";
         ZipEntry entry = new ZipEntry("brc-save-backup.txt");

@@ -42,7 +42,7 @@ scripts/brc-android-convert.sh --gog ... --out ... --adb-push --adb-serial <DEVI
 ```
 
 The output is the `Assets/` + `Languages/` tree the thin APK reads from
-`Android/data/com.teamreptile.brc/files/`: **85 bundles + 9 `.fods` +
+`Android/data/red.cyberhead.brc/files/`: **85 bundles + 9 `.fods` +
 `brc_asset_version.json`**. `common_game_shaders` is *not* in it — the APK
 already provides it and the converter records that fact in the stamp
 (`"commonGameShadersBundledInApk": true`, `bundleCount: 86`), so the shipped
@@ -103,7 +103,7 @@ Build on the OS you are targeting — PyInstaller does not cross-compile.
 | `--quality fast\|medium\|thorough` | ASTC encoder effort (default `medium`) |
 | `--force` | ignore the incremental cache |
 | `--zip PATH` | write `brc-android-assets.zip` with `Assets/` + `Languages/` |
-| `--adb-push` | push to `com.teamreptile.brc` on a connected device |
+| `--adb-push` | push to `red.cyberhead.brc` on a connected device |
 | `--verify` | run the strict output verifier at the end |
 | `--max-texture-size N` | downscale cap for non-protected world textures (default 2048) |
 

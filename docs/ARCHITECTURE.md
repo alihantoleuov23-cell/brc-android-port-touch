@@ -91,7 +91,7 @@ APK  assets/Assets/common_game_shaders      ← 1.21 MB, Stored (0% compression)
      assets/bin/Data/…                      ← Unity runtime + our AndroidPort only
      (NO .fods, NO textures, NO meshes, NO music, NO levels)
 
-device  /sdcard/Android/data/com.teamreptile.brc/files/
+device  /sdcard/Android/data/red.cyberhead.brc/files/
         ├── Assets/        85 converted bundles + brc_asset_version.json
         ├── Languages/     9 × .fods  (user-supplied)
         └── SaveData/      …

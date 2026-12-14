@@ -6,7 +6,7 @@ namespace Reptile.AndroidPort
 {
 	/// <summary>
 	/// Save backup/restore state, mirroring
-	/// <c>com.teamreptile.brc.BrcSaveBackup</c>'s <c>getState()</c> codes.
+	/// <c>red.cyberhead.brc.BrcSaveBackup</c>'s <c>getState()</c> codes.
 	/// </summary>
 	public enum SaveBackupState
 	{
@@ -64,7 +64,7 @@ namespace Reptile.AndroidPort
 	}
 
 	/// <summary>
-	/// Thin C# JNI bridge to <c>com.teamreptile.brc.BrcSaveBackup</c>.
+	/// Thin C# JNI bridge to <c>red.cyberhead.brc.BrcSaveBackup</c>.
 	/// The Java helper opens the system SAF picker for a single
 	/// <c>brc-saves-*.zip</c> file, zips the six
 	/// <c>Application.persistentDataPath/SaveData/*.br*</c> files, and can
@@ -76,7 +76,7 @@ namespace Reptile.AndroidPort
 	public static class AndroidSaveBackup
 	{
 		/// <summary>Fully-qualified Java class that implements the helper.</summary>
-		public const string JavaClassName = "com.teamreptile.brc.BrcSaveBackup";
+		public const string JavaClassName = "red.cyberhead.brc.BrcSaveBackup";
 
 		/// <summary>Subdirectory under persistentDataPath that holds the saves.</summary>
 		public const string SaveDataDirectoryName = "SaveData";
@@ -168,7 +168,7 @@ namespace Reptile.AndroidPort
 			if (backup == null)
 			{
 				snapshot.State = SaveBackupState.Error;
-				snapshot.StatusMessage = "Save backup class not found (APK without com.teamreptile.brc.BrcSaveBackup).";
+				snapshot.StatusMessage = "Save backup class not found (APK without red.cyberhead.brc.BrcSaveBackup).";
 				return snapshot;
 			}
 			try

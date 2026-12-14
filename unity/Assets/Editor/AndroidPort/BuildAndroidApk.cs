@@ -26,7 +26,7 @@ using UnityEngine.Rendering;
 
 public static class BuildAndroidApk
 {
-    public const string PackageId = "com.teamreptile.brc";
+    public const string PackageId = "red.cyberhead.brc";
     public const int MinSdk = 24;      // Android 7.0 — task requirement (>= 24)
     public const int TargetSdk = 33;  // Unity 2021.3 highest stably supported
 
@@ -101,7 +101,7 @@ public static class BuildAndroidApk
 
     /// <summary>
     /// CLEAN playtest build: identical platform settings to the dev APK
-    /// (IL2CPP/ARM64/GLES3/min24/target33/com.teamreptile.brc/landscape/Minimal
+    /// (IL2CPP/ARM64/GLES3/min24/target33/red.cyberhead.brc/landscape/Minimal
     /// stripping) but a TRUE non-development build:
     /// <list type="bullet">
     /// <item>no Development Build watermark (engine-level, dev-builds only),</item>

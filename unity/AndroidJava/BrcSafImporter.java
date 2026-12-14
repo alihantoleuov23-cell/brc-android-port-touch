@@ -1,4 +1,4 @@
-package com.teamreptile.brc;
+package red.cyberhead.brc;
 
 import android.app.Activity;
 import android.content.ContentResolver;

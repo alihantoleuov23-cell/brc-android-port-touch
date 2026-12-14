@@ -290,7 +290,7 @@ index 46405b0bb..f7072a2ae 100644
 +  androidSupportedAspectRatio: 2
 +  androidMaxAspectRatio: 2.4
 +  applicationIdentifier:
-+    Android: com.teamreptile.brc
++    Android: red.cyberhead.brc
 +  buildNumber:
 +    Standalone: 0
 +    iPhone: 0

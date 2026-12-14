@@ -107,7 +107,7 @@ public class AndroidManifestGameMode : IPostGenerateGradleAndroidProject
     private const string SafImporterFileName = "BrcSafImporter.java";
     private const string SafPickerFileName = "BrcSafPickerActivity.java";
     private const string SaveBackupFileName = "BrcSaveBackup.java";
-    private const string SafActivityName = "com.teamreptile.brc.BrcSafPickerActivity";
+    private const string SafActivityName = "red.cyberhead.brc.BrcSafPickerActivity";
 
     // Verbatim payload requested by P7-11 (Android 12+ Game Mode contract).
     private const string GameModeConfigXml =
@@ -690,7 +690,8 @@ public class AndroidManifestGameMode : IPostGenerateGradleAndroidProject
                 {
                     continue;
                 }
-                if (element.GetAttribute("name", AndroidNamespace) == SafActivityName)
+                string activityName = element.GetAttribute("name", AndroidNamespace);
+            if (activityName == SafActivityName || activityName.EndsWith(".BrcSafPickerActivity", StringComparison.Ordinal))
                 {
                     safActivityCount++;
                     if (element.GetAttribute("exported", AndroidNamespace) == "false")
@@ -891,7 +892,7 @@ public class AndroidManifestGameMode : IPostGenerateGradleAndroidProject
     /// Copies <c>BrcSafImporter.java</c> + <c>BrcSafPickerActivity.java</c> +
     /// <c>BrcSaveBackup.java</c> from <c>unity-project/AndroidJava/</c> into the
     /// Gradle staging
-    /// <c>unityLibrary/src/main/java/com/teamreptile/brc/</c>. Throws
+    /// <c>unityLibrary/src/main/java/red/cyberhead/brc/</c>. Throws
     /// <see cref="UnityEditor.Build.BuildFailedException"/> when a source file
     /// is missing. Never adds INTERNET / READ_EXTERNAL_STORAGE /
     /// WRITE_EXTERNAL_STORAGE permissions; UnityPlayerActivity is untouched.
@@ -917,9 +918,14 @@ public class AndroidManifestGameMode : IPostGenerateGradleAndroidProject
             throw new UnityEditor.Build.BuildFailedException(
                 "[BRC/Android] D3-03: SAF helper source missing: " + saveBackupSource);
         }
-        string destDir = Path.Combine(unityLibraryRoot, "src", "main", "java", "com", "teamreptile", "brc");
+        string legacyDir = Path.Combine(unityLibraryRoot, "src", "main", "java", "com", "teamreptile", "brc");
+        string destDir = Path.Combine(unityLibraryRoot, "src", "main", "java", "red", "cyberhead", "brc");
         try
         {
+            if (Directory.Exists(legacyDir))
+            {
+                Directory.Delete(legacyDir, true);
+            }
             Directory.CreateDirectory(destDir);
             File.Copy(importerSource, Path.Combine(destDir, SafImporterFileName), true);
             File.Copy(pickerSource, Path.Combine(destDir, SafPickerFileName), true);
@@ -955,7 +961,8 @@ public class AndroidManifestGameMode : IPostGenerateGradleAndroidProject
             {
                 continue;
             }
-            if (element.GetAttribute("name", AndroidNamespace) == SafActivityName)
+            string activityName = element.GetAttribute("name", AndroidNamespace);
+            if (activityName == SafActivityName || activityName.EndsWith(".BrcSafPickerActivity", StringComparison.Ordinal))
             {
                 matches.Add(element);
             }

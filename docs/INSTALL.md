@@ -268,7 +268,7 @@ reach in the system file picker (Downloads, Documents, SD card root…).
 5. Press **Continue** when it reports success.
 
 The importer copies into
-`/sdcard/Android/data/com.teamreptile.brc/files/{Assets,Languages}/` using
+`/sdcard/Android/data/red.cyberhead.brc/files/{Assets,Languages}/` using
 atomic `.brctmp` → rename for every file, with zip-slip protection on the ZIP
 path. If you cancel or the app dies mid-import, just re-run it — partial files
 are never published.
@@ -369,7 +369,7 @@ Open **Options → Video**.
 Saves live under the app's scoped external storage:
 
 ```text
-/sdcard/Android/data/com.teamreptile.brc/files/SaveData/
+/sdcard/Android/data/red.cyberhead.brc/files/SaveData/
 ```
 
 | File | Contents |
@@ -411,13 +411,13 @@ uninstall.
 Do it **before** uninstalling (uninstall deletes the whole app folder):
 
 ```bash
-adb pull /sdcard/Android/data/com.teamreptile.brc/files/SaveData ./SaveData-backup
+adb pull /sdcard/Android/data/red.cyberhead.brc/files/SaveData ./SaveData-backup
 ```
 
 ### Restoring
 
 ```bash
-adb push ./SaveData-backup/. /sdcard/Android/data/com.teamreptile.brc/files/SaveData/
+adb push ./SaveData-backup/. /sdcard/Android/data/red.cyberhead.brc/files/SaveData/
 ```
 
 Reinstalling with `adb install -r` over an existing install keeps `SaveData/`
@@ -525,7 +525,7 @@ it. Reset to defaults and re-check.
 - Ensure the ZIP was produced by the converter (`--zip`), not by zipping
   `converted/` with an extra top-level directory inside.
 - Ensure you have ~1.6 GB free on the same volume as
-  `Android/data/com.teamreptile.brc/`.
+  `Android/data/red.cyberhead.brc/`.
 - Re-run the import; partial results are always safe to overwrite.
 
 ### 120 Hz feels hotter / shorter battery life
@@ -543,14 +543,14 @@ error. For deeper debugging use `adb logcat`.
 
 ```bash
 # 1. Back up your saves first (Options → Game → Back Up Saves, or adb below)
-adb pull /sdcard/Android/data/com.teamreptile.brc/files/SaveData ./SaveData-backup
+adb pull /sdcard/Android/data/red.cyberhead.brc/files/SaveData ./SaveData-backup
 
 # 2. Remove the app
-adb uninstall com.teamreptile.brc
+adb uninstall red.cyberhead.brc
 ```
 
 Uninstalling removes the APK and the whole
-`Android/data/com.teamreptile.brc/` tree, including `SaveData/`, `Assets/` and
+`Android/data/red.cyberhead.brc/` tree, including `SaveData/`, `Assets/` and
 `Languages/`. To free only the converted assets and keep your saves, delete
 `files/Assets/` and `files/Languages/` instead.
 

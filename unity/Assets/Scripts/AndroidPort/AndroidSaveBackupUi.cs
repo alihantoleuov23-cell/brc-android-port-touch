@@ -19,7 +19,7 @@ namespace Reptile.AndroidPort
 	/// language -> restore -> backup -> apply-language.</para>
 	///
 	/// <para>APK-only: no prefab/bundle rebuild is required. The actual file
-	/// work happens in <c>com.teamreptile.brc.BrcSaveBackup</c> through the SAF
+	/// work happens in <c>red.cyberhead.brc.BrcSaveBackup</c> through the SAF
 	/// document picker (single <c>brc-saves-*.zip</c>; zero storage
 	/// permissions).</para>
 	/// </summary>

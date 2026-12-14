@@ -6,7 +6,7 @@
 // transitions only — no runtime claim.
 //
 // Protocol: stock capture first (no marker; probe inert) -> arm: adb shell
-//   "echo 1 > /sdcard/Android/data/com.teamreptile.brc/files/flare_probe.txt"
+//   "echo 1 > /sdcard/Android/data/red.cyberhead.brc/files/flare_probe.txt"
 // (live within the 0.5 s poll) -> same-framing toggled capture -> disarm: echo 0.
 // The marker PERSISTS: a lingering "1" re-arms on the next boot; rm does NOT
 // disarm mid-session (only a written "0" does). The single write is

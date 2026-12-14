@@ -361,7 +361,7 @@ See [`CLEANROOM.md`](CLEANROOM.md) and [`../patches/README.md`](../patches/READM
 
 - IL2CPP scripting backend, **`arm64-v8a` only**
 - graphics APIs **Vulkan + OpenGL ES 3**
-- `minSdk 24`, `targetSdk 33`, package `com.teamreptile.brc`
+- `minSdk 24`, `targetSdk 33`, package `red.cyberhead.brc`
 - landscape-only autorotation
 - managed stripping `Minimal` (`link.xml` carries the preservation list)
 - `Il2CppCodeGeneration.OptimizeSize` for release-ish builds
