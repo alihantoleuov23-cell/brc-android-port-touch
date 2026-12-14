@@ -1,0 +1,521 @@
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/AStorage.cs b/Assets/Scripts/Assembly-CSharp/Reptile/AStorage.cs
+index c37332118..f3fc746ad 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/AStorage.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/AStorage.cs
+@@ -14,29 +14,70 @@ namespace Reptile
+ 
+ 		protected string storageDirectory = string.Empty;
+ 
++		/// <summary>
++		/// Guards every access to <see cref="transactionQueue"/>. The queue is written
++		/// from the main thread (<see cref="EnqueueTransaction"/>, <see cref="InterruptWork"/>,
++		/// <see cref="CleanUpStorage"/>) and drained from the background
++		/// "TransactionThread" (<see cref="Sleep"/>, <see cref="HandleActiveTransaction"/>,
++		/// <see cref="ScheduleNextTransaction"/>, <see cref="SetNextTransaction"/>).
++		/// <see cref="Queue{T}"/> is not thread safe and ARM64's weak memory model can
++		/// publish a half-updated head/tail, which corrupts the queue or throws inside the
++		/// storage thread. That used to kill the thread, and APlatform.Update turns a dead
++		/// storage thread into Utils.ForceCrash(FatalError).
++		/// The lock is only ever held for in-memory queue operations: no disk I/O and no
++		/// transaction hook (StartTransaction/ResetTransaction) is ever called under it.
++		/// </summary>
++		private readonly object queueLock = new object();
++
++		/// <summary>
++		/// Wakes the transaction thread as soon as work is queued or shutdown begins, so
++		/// the idle loop no longer has to poll with Thread.Sleep(100) (which added up to
++		/// 100 ms of latency to every save). Signalling is always safe: the handle only
++		/// gets disposed by the storage thread itself, after its loop has exited.
++		/// </summary>
++		private readonly AutoResetEvent wakeEvent = new AutoResetEvent(false);
++
+ 		protected Queue<ATransaction> transactionQueue = new Queue<ATransaction>();
+ 
+-		protected ATransaction activeTransaction;
++		/// <summary>
++		/// Transaction currently being processed. Written by the transaction thread,
++		/// polled from the main thread through IsBusy/IsSaving/IsLoading, hence volatile.
++		/// </summary>
++		protected volatile ATransaction activeTransaction;
+ 
+ 		private Thread transactionThread;
+ 
+-		private bool isApplicationRunning = true;
++		private volatile bool isApplicationRunning = true;
+ 
+ 		internal bool isUserSaveDataInitialized;
+ 
+ 		public bool IsBusy => activeTransaction != null;
+ 
+-		public bool IsAnyTransactionPending => transactionQueue.Count > 0;
++		public bool IsAnyTransactionPending
++		{
++			get
++			{
++				lock (queueLock)
++				{
++					return transactionQueue != null && transactionQueue.Count > 0;
++				}
++			}
++		}
+ 
+ 		public bool IsSaving
+ 		{
+ 			get
+ 			{
+-				if (IsBusy)
++				ATransaction transaction = activeTransaction;
++				if (transaction == null)
+ 				{
+-					return activeTransaction.GetType().GetGenericTypeDefinition() == typeof(SaveTransaction<>);
++					return false;
+ 				}
+-				return false;
++				// Not every transaction is generic (DirectoryCreateTransaction,
++				// DirectoryInfoTransaction, RenameFileTransaction and DeleteTransaction
++				// are not), and GetGenericTypeDefinition() throws for those.
++				Type transactionType = transaction.GetType();
++				return transactionType.IsGenericType && transactionType.GetGenericTypeDefinition() == typeof(SaveTransaction<>);
+ 			}
+ 		}
+ 
+@@ -44,11 +85,13 @@ namespace Reptile
+ 		{
+ 			get
+ 			{
+-				if (IsBusy)
++				ATransaction transaction = activeTransaction;
++				if (transaction == null)
+ 				{
+-					return activeTransaction.GetType().GetGenericTypeDefinition() == typeof(LoadTransaction<>);
++					return false;
+ 				}
+-				return false;
++				Type transactionType = transaction.GetType();
++				return transactionType.IsGenericType && transactionType.GetGenericTypeDefinition() == typeof(LoadTransaction<>);
+ 			}
+ 		}
+ 
+@@ -77,15 +120,21 @@ namespace Reptile
+ 
+ 		public string GetSubSystemInformation()
+ 		{
++			ATransaction currentTransaction;
++			ATransaction[] pendingTransactions;
++			lock (queueLock)
++			{
++				currentTransaction = activeTransaction;
++				pendingTransactions = (transactionQueue != null) ? transactionQueue.ToArray() : new ATransaction[0];
++			}
+ 			StringBuilder stringBuilder = new StringBuilder();
+ 			stringBuilder.AppendLine("** AStorage **");
+ 			stringBuilder.AppendLine("*");
+-			stringBuilder.AppendLine("* Current transaction: " + ((activeTransaction == null) ? "No transaction active" : activeTransaction.ToString()));
+-			stringBuilder.AppendLine("* Transactions pending: " + transactionQueue.Count);
+-			ATransaction[] array = transactionQueue.ToArray();
+-			for (int i = 0; i < array.Length; i++)
++			stringBuilder.AppendLine("* Current transaction: " + ((currentTransaction == null) ? "No transaction active" : currentTransaction.ToString()));
++			stringBuilder.AppendLine("* Transactions pending: " + pendingTransactions.Length);
++			for (int i = 0; i < pendingTransactions.Length; i++)
+ 			{
+-				stringBuilder.AppendLine("* Transactions in queue: " + array[i].ToString());
++				stringBuilder.AppendLine("* Transactions in queue: " + pendingTransactions[i].ToString());
+ 			}
+ 			return stringBuilder.ToString();
+ 		}
+@@ -97,27 +146,73 @@ namespace Reptile
+ 
+ 		public virtual void InterruptWork()
+ 		{
+-			if (transactionQueue != null)
++			lock (queueLock)
+ 			{
+-				transactionQueue.Clear();
++				if (transactionQueue != null)
++				{
++					transactionQueue.Clear();
++				}
+ 			}
++			SignalTransactionThread();
+ 		}
+ 
+ 		private void UpdateStorage()
+ 		{
+-			RunStorageLoop();
+-			CleanUpStorage();
++			try
++			{
++				RunStorageLoop();
++			}
++			finally
++			{
++				// Runs on the storage thread itself, after the loop has exited: the wake
++				// handle can only be disposed once nobody is waiting on it any more.
++				CleanUpStorage();
++				DisposeWakeEvent();
++			}
+ 		}
+ 
+ 		protected virtual void CleanUpStorage()
+ 		{
+-			transactionQueue.Clear();
+-			transactionQueue = null;
++			lock (queueLock)
++			{
++				if (transactionQueue != null)
++				{
++					transactionQueue.Clear();
++					transactionQueue = null;
++				}
++			}
+ 		}
+ 
+ 		protected void TerminateStorageThread()
+ 		{
+ 			isApplicationRunning = false;
++			SignalTransactionThread();
++			// Let a save that is already running finish its atomic .tmp -> .bak swap
++			// instead of being cut in half by the process exit (OnApplicationQuit ->
++			// platform.Dispose() lands here straight after the final flush). The wait is
++			// bounded and the thread stays a background thread, so a stuck device can
++			// never hold the process open past the deadline; the save it was writing is
++			// still crash-safe thanks to the .tmp/.bak recovery on the next load.
++			// Deadlock safety: queueLock is deliberately NOT held here (it is only ever
++			// taken by the queue helpers around in-memory operations), so the storage
++			// thread is free to keep locking it while we wait, and the join is skipped
++			// entirely when this very thread is the transaction thread.
++			Thread thread = transactionThread;
++			if (thread != null && thread != Thread.CurrentThread && thread.IsAlive)
++			{
++				try
++				{
++					if (!thread.Join(2000))
++					{
++						UnityEngine.Debug.LogWarning("[Storage] Transaction thread still busy 2000 ms after shutdown was requested; continuing with the process exit.");
++					}
++				}
++				catch (Exception)
++				{
++					// Join only rejects degenerate states (e.g. a thread that was never
++					// started); shutdown has to continue regardless.
++				}
++			}
+ 		}
+ 
+ 		protected virtual void StorageUpdate()
+@@ -142,28 +237,74 @@ namespace Reptile
+ 
+ 		private void HandleActiveTransaction()
+ 		{
+-			if (activeTransaction.IsDone)
++			ATransaction currentTransaction = activeTransaction;
++			if (currentTransaction == null || !currentTransaction.IsDone)
+ 			{
+-				if (transactionQueue.Count > 0)
+-				{
+-					ScheduleNextTransaction();
+-				}
+-				else
+-				{
+-					activeTransaction = null;
+-				}
++				return;
++			}
++			if (HasPendingTransactions())
++			{
++				ScheduleNextTransaction();
++			}
++			else
++			{
++				activeTransaction = null;
+ 			}
+ 		}
+ 
+ 		private void Sleep()
+ 		{
+-			if (transactionQueue.Count > 0)
++			if (HasPendingTransactions())
+ 			{
+ 				ScheduleNextTransaction();
++				return;
+ 			}
+-			else
++			WaitForWork();
++		}
++
++		private void WaitForWork()
++		{
++			try
++			{
++				// Event driven: EnqueueTransaction/InterruptWork/TerminateStorageThread set
++				// the event, so an idle storage thread wakes immediately instead of always
++				// burning the whole poll interval. The timeout is only a safety net.
++				wakeEvent.WaitOne(100);
++			}
++			catch (ObjectDisposedException)
++			{
++				// Shutdown already disposed the handle; the loop condition ends the thread.
++			}
++		}
++
++		private bool HasPendingTransactions()
++		{
++			lock (queueLock)
++			{
++				return transactionQueue != null && transactionQueue.Count > 0;
++			}
++		}
++
++		private void SignalTransactionThread()
++		{
++			try
++			{
++				wakeEvent.Set();
++			}
++			catch (ObjectDisposedException)
++			{
++				// The storage thread already exited and reclaimed the handle; nothing to wake.
++			}
++		}
++
++		private void DisposeWakeEvent()
++		{
++			try
++			{
++				wakeEvent.Dispose();
++			}
++			catch (ObjectDisposedException)
+ 			{
+-				Thread.Sleep(100);
+ 			}
+ 		}
+ 
+@@ -252,7 +393,21 @@ namespace Reptile
+ 
+ 		public void EnqueueTransaction(ATransaction transaction)
+ 		{
+-			transactionQueue.Enqueue(transaction);
++			if (transaction == null)
++			{
++				return;
++			}
++			lock (queueLock)
++			{
++				if (transactionQueue == null)
++				{
++					// CleanUpStorage already ran: the storage thread is gone, so there is
++					// nothing that could ever process this transaction.
++					return;
++				}
++				transactionQueue.Enqueue(transaction);
++			}
++			SignalTransactionThread();
+ 		}
+ 
+ 		public static string GetBackupFileName(string fileName)
+@@ -289,9 +444,36 @@ namespace Reptile
+ 
+ 		protected void SetNextTransaction()
+ 		{
+-			ATransaction aTransaction = transactionQueue.Dequeue();
+-			aTransaction.StartTransaction(this);
+-			activeTransaction = aTransaction;
++			ATransaction nextTransaction = null;
++			lock (queueLock)
++			{
++				if (transactionQueue != null && transactionQueue.Count > 0)
++				{
++					nextTransaction = transactionQueue.Dequeue();
++				}
++			}
++			if (nextTransaction == null)
++			{
++				// InterruptWork()/CleanUpStorage() emptied the queue between the schedule
++				// check and this dequeue: nothing to run.
++				return;
++			}
++			// Publish the active transaction BEFORE running it so main-thread polls
++			// (IsBusy/IsSaving/IsLoading) observe the in-flight operation. No queue lock
++			// is held from here on: StartTransaction performs the actual disk I/O.
++			activeTransaction = nextTransaction;
++			try
++			{
++				nextTransaction.StartTransaction(this);
++			}
++			catch (Exception exception)
++			{
++				// A platform hook that lets an exception escape would otherwise kill the
++				// transaction thread, which APlatform.Update escalates to
++				// Utils.ForceCrash(FatalError). Record it on the transaction instead so a
++				// single failed file operation cannot take the whole game down.
++				SetTransactionExceptionStatus(nextTransaction, exception);
++			}
+ 		}
+ 
+ 		protected void ReadFromStream<T>(Stream stream, LoadTransaction<T> loadTransaction) where T : class
+@@ -356,15 +538,23 @@ namespace Reptile
+ 
+ 		private void ScheduleNextTransaction()
+ 		{
+-			if (transactionQueue.Count != 0)
++			ATransaction nextTransaction = null;
++			lock (queueLock)
+ 			{
+-				ATransaction aTransaction = transactionQueue.Peek();
+-				if (aTransaction.IsScheduledForReset)
++				if (transactionQueue != null && transactionQueue.Count != 0)
+ 				{
+-					aTransaction.ResetTransaction();
++					nextTransaction = transactionQueue.Peek();
+ 				}
+-				PlatformStartNextTransaction();
+ 			}
++			if (nextTransaction == null)
++			{
++				return;
++			}
++			if (nextTransaction.IsScheduledForReset)
++			{
++				nextTransaction.ResetTransaction();
++			}
++			PlatformStartNextTransaction();
+ 		}
+ 
+ 		public abstract void PlatformSaveData<T>(SaveTransaction<T> saveTransaction) where T : class;
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/FodsDocumentLoader.cs b/Assets/Scripts/Assembly-CSharp/Reptile/FodsDocumentLoader.cs
+index 6b995e818..3d6ffcc14 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/FodsDocumentLoader.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/FodsDocumentLoader.cs
+@@ -53,6 +53,11 @@ namespace Reptile
+ 
+ 		private bool CheckFilePath()
+ 		{
++#if UNITY_ANDROID
++			// Inside the APK File.Exists always fails: use the extracted
++			// persistentDataPath shadow populated at boot (see AndroidContent).
++			filePath = AndroidPort.AndroidContent.ResolveReadablePath(filePath);
++#endif
+ 			return File.Exists(filePath);
+ 		}
+ 
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/TextMeshProButtonGlyphFormatter.cs b/Assets/Scripts/Assembly-CSharp/Reptile/TextMeshProButtonGlyphFormatter.cs
+index 0ae07a7fb..445212bcd 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/TextMeshProButtonGlyphFormatter.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/TextMeshProButtonGlyphFormatter.cs
+@@ -21,7 +21,20 @@ namespace Reptile
+ 
+ 		public string CreateTagForControllerType(int elementId, ControllerType controllerType)
+ 		{
+-			return CreateSpriteButtonGlyphTag(elementId, controllerType);
++			return CreateTagForControllerType(elementId, controllerType, -1);
++		}
++
++		/// <summary>
++		/// Android overload: <paramref name="actionId"/> lets a missing gamepad
++		/// sprite fall back to a readable text label (LT/RT/L3/START/…) and lets
++		/// the canonical-Android sprite remap resolve the direction of a hat-axis
++		/// binding. Display-only; no binding is changed. Desktop behaviour is
++		/// identical to the two-argument overload (every Android branch is
++		/// #if UNITY_ANDROID and joystick-only).
++		/// </summary>
++		public string CreateTagForControllerType(int elementId, ControllerType controllerType, int actionId)
++		{
++			return CreateSpriteButtonGlyphTag(elementId, controllerType, actionId, ControllerElementType.Axis, AxisRange.Full, Pole.Positive);
+ 		}
+ 
+ 		protected override string CreateTag(string actionName)
+@@ -38,18 +51,68 @@ namespace Reptile
+ 				controllerType = ControllerType.Keyboard;
+ 				spriteIndex = TextMeshProButtonSpriteHandler.ConvertMouseElementIdToKeyboardSpriteIndex(currentControllerActionElementMap.elementIdentifierId);
+ 			}
+-			return CreateSpriteButtonGlyphTag(spriteIndex, controllerType);
++			return CreateSpriteButtonGlyphTag(spriteIndex, controllerType, currentControllerActionElementMap.actionId,
++				currentControllerActionElementMap.elementType, currentControllerActionElementMap.axisRange,
++				currentControllerActionElementMap.axisContribution);
+ 		}
+ 
+-		private string CreateSpriteButtonGlyphTag(int spriteIndex, ControllerType controllerType)
++		private string CreateSpriteButtonGlyphTag(int spriteIndex, ControllerType controllerType, int actionId)
+ 		{
++			return CreateSpriteButtonGlyphTag(spriteIndex, controllerType, actionId, ControllerElementType.Axis, AxisRange.Full, Pole.Positive);
++		}
++
++		private string CreateSpriteButtonGlyphTag(int spriteIndex, ControllerType controllerType, int actionId, ControllerElementType elementType, AxisRange axisRange, Pole axisContribution)
++		{
++#if UNITY_ANDROID
++			// Pass 9 / P9-Input-Clean: the canonical Android gamepad layout uses
++			// Unity's element ids (buttons 32..43, axes 0..5/11/12), while
++			// UnknownControllerButtonAtlas — the atlas a zero-GUID controller
++			// resolves to — is laid out in Rewired's DirectInput template order.
++			// Translate the element id to the sprite index that draws the real
++			// control (START -> Start icon, LT -> LT icon, HAT axis -> D-Pad arrow).
++			if (controllerType == ControllerType.Joystick && IsUnknownController())
++			{
++				spriteIndex = AndroidPort.AndroidGlyphLabels.GetAndroidStandardSpriteIndex(spriteIndex, elementType, axisRange, axisContribution, actionId);
++			}
++#endif
+ 			if (!textMeshProButtonSpriteHandler.HasButtonGlyphSprite(spriteIndex, controllerType))
+ 			{
++#if UNITY_ANDROID
++				// A missing sprite used to render an empty row ("broken" on a
++				// 7-inch panel). On Android give gamepad bindings a clean readable
++				// label instead.
++				if (controllerType == ControllerType.Joystick)
++				{
++					string fallbackLabel = AndroidPort.AndroidGlyphLabels.FormatFallbackGamepadGlyph(spriteIndex, actionId);
++					if (!string.IsNullOrEmpty(fallbackLabel))
++					{
++						return fallbackLabel;
++					}
++				}
++#endif
+ 				return string.Empty;
+ 			}
+ 			return CreateButtonTag(spriteIndex);
+ 		}
+ 
++#if UNITY_ANDROID
++		/// <summary>
++		/// True when the player's current joystick is the zero-GUID "UNKNOWN"
++		/// controller (always the case in this build: Rewired ships without its
++		/// Android backend). Only that controller resolves to
++		/// UnknownControllerButtonAtlas, so only its element ids need the remap —
++		/// a named pad keeps its own atlas whose ids match its own layout.
++		/// </summary>
++		private bool IsUnknownController()
++		{
++			if (gameInput == null || gameInput.RewiredControllerHandler == null)
++			{
++				return true;
++			}
++			return gameInput.RewiredControllerHandler.GetPlayerCurrentControllerTypeGuid(ControllerType.Joystick) == System.Guid.Empty;
++		}
++#endif
++
+ 		private string CreateButtonTag(int spriteIndex)
+ 		{
+ 			return $"<sprite index=\"{spriteIndex}\">";
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/TextMeshProGameTextLocalizer.cs b/Assets/Scripts/Assembly-CSharp/Reptile/TextMeshProGameTextLocalizer.cs
+index 7b99b0ec3..a2f4a8420 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/TextMeshProGameTextLocalizer.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/TextMeshProGameTextLocalizer.cs
+@@ -445,6 +445,11 @@ namespace Reptile
+ 
+ 		private string[] GetAvailableLanguagesFromStreamingAssets()
+ 		{
++#if UNITY_ANDROID
++			// Directory.GetFiles fails inside the APK: read the extracted
++			// persistentDataPath copy, falling back to the shipped manifest.
++			return AndroidPort.AndroidContent.GetAvailableLanguageNames(Core.Instance.localizerData.localizationSubdirectory);
++#else
+ 			string[] files = Directory.GetFiles(Path.Combine(Application.streamingAssetsPath, Core.Instance.localizerData.localizationSubdirectory), "*");
+ 			List<string> list = new List<string>(files.Length);
+ 			for (int i = 0; i < files.Length; i++)
+@@ -457,6 +462,7 @@ namespace Reptile
+ 				}
+ 			}
+ 			return list.ToArray();
++#endif
+ 		}
+ 	}
+ }

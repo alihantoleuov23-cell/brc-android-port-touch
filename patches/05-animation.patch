@@ -1,0 +1,895 @@
+diff --git a/Assets/Scripts/Assembly-CSharp/DynamicBone.cs b/Assets/Scripts/Assembly-CSharp/DynamicBone.cs
+index 8c1d41243..ed3f868d6 100644
+--- a/Assets/Scripts/Assembly-CSharp/DynamicBone.cs
++++ b/Assets/Scripts/Assembly-CSharp/DynamicBone.cs
+@@ -20,11 +20,11 @@ public class DynamicBone : MonoBehaviour
+ 		Z = 3
+ 	}
+ 
+-	private class Particle
++	private struct Particle
+ 	{
+ 		public Transform m_Transform;
+ 
+-		public int m_ParentIndex = -1;
++		public int m_ParentIndex;
+ 
+ 		public float m_Damping;
+ 
+@@ -38,15 +38,47 @@ public class DynamicBone : MonoBehaviour
+ 
+ 		public float m_BoneLength;
+ 
+-		public Vector3 m_Position = Vector3.zero;
++		/// <summary>
++		/// Rest distance to the parent joint, normalised by the object scale at
++		/// setup time. Multiplying by the live m_ObjectScale replaces the two
++		/// per-frame localToWorldMatrix.MultiplyVector calls of the stock update.
++		/// </summary>
++		public float m_RestLength;
+ 
+-		public Vector3 m_PrevPosition = Vector3.zero;
++		/// <summary>Cached child count (drives the single-child rotation branch).</summary>
++		public int m_ChildCount;
+ 
+-		public Vector3 m_EndOffset = Vector3.zero;
++		public Vector3 m_Position;
+ 
+-		public Vector3 m_InitLocalPosition = Vector3.zero;
++		public Vector3 m_PrevPosition;
+ 
+-		public Quaternion m_InitLocalRotation = Quaternion.identity;
++		public Vector3 m_EndOffset;
++
++		public Vector3 m_InitLocalPosition;
++
++		public Quaternion m_InitLocalRotation;
++
++		/// <summary>
++		/// Simulation position at the end of the previous fixed step. Render
++		/// interpolation only — never fed back into the Verlet solver.
++		/// </summary>
++		public Vector3 m_SimPrevPos;
++
++		/// <summary>
++		/// Simulation position at the end of the most recent fixed step. Render
++		/// interpolation only — never fed back into the Verlet solver.
++		/// </summary>
++		public Vector3 m_SimCurrPos;
++
++		/// <summary>
++		/// World position written to the transform for the current rendered
++		/// frame: the interpolated point on the <see cref="m_SimPrevPos"/> →
++		/// <see cref="m_SimCurrPos"/> segment, re-projected onto the bone rest
++		/// length from the parent's rendered position. Render output only;
++		/// <see cref="m_Position"/> / <see cref="m_PrevPosition"/> stay
++		/// bit-identical to the stock fixed-step simulation.
++		/// </summary>
++		public Vector3 m_RenderPosition;
+ 	}
+ 
+ 	[Tooltip("The root of the transform hierarchy to apply physics.")]
+@@ -132,7 +164,45 @@ public class DynamicBone : MonoBehaviour
+ 
+ 	private bool m_DistantDisabled;
+ 
+-	private List<Particle> m_Particles = new List<Particle>();
++	/// <summary>
++	/// True once a fixed-step pair (<see cref="Particle.m_SimPrevPos"/>,
++	/// <see cref="Particle.m_SimCurrPos"/>) exists. Cleared whenever the
++	/// particles are re-seeded (spawn, un-cull, SetWeight, distance re-entry)
++	/// so the first rendered frame can never interpolate from a stale or zero
++	/// trajectory.
++	/// </summary>
++	private bool m_HasInterpState;
++
++	private Particle[] m_Particles = new Particle[0];
++
++	private int m_ParticleCount;
++
++	private Transform m_CachedTransform;
++
++#if UNITY_ANDROID && !UNITY_EDITOR
++	/// <summary>Swap-back index inside <see cref="Reptile.AndroidPort.DynamicBoneManager"/>.</summary>
++	internal int androidManagerIndex = -1;
++
++	/// <summary>Manager that currently owns this bone (null when unregistered).</summary>
++	internal Reptile.AndroidPort.DynamicBoneManager androidManager;
++
++	private bool m_AndroidClassified;
++
++	private bool androidIsPlayer;
++
++	private Renderer m_AndroidVisibilityRenderer;
++
++	private int m_AndroidCullFrame = -1;
++
++	private bool m_AndroidCulled;
++
++	private bool m_AndroidForceDistanceCheck;
++#endif
++
++	private void Awake()
++	{
++		m_CachedTransform = base.transform;
++	}
+ 
+ 	private void Start()
+ 	{
+@@ -155,8 +225,167 @@ public class DynamicBone : MonoBehaviour
+ 	{
+ 		Core.OnCoreUpdatePaused -= OnCoreUpdatePaused;
+ 		Core.OnCoreUpdateUnPaused -= OnCoreUpdateUnPaused;
++#if UNITY_ANDROID && !UNITY_EDITOR
++		Reptile.AndroidPort.DynamicBoneManager.Unregister(this);
++#endif
++	}
++
++#if UNITY_ANDROID && !UNITY_EDITOR
++	/// <summary>
++	/// Android tick entry points, driven by <see cref="Reptile.AndroidPort.DynamicBoneManager"/>.
++	/// Unity itself invokes zero per-instance Update/FixedUpdate/LateUpdate
++	/// callbacks on this component on device.
++	/// </summary>
++	internal void ManagedFixedUpdate(Vector3 camPosition, Vector3 camForward, bool hasCamera, int frame)
++	{
++		if (paused || m_UpdateMode != UpdateMode.AnimatePhysics)
++		{
++			return;
++		}
++		if (EvaluateAndroidCull(camPosition, camForward, hasCamera, frame))
++		{
++			return;
++		}
++		PreUpdate();
+ 	}
+ 
++	internal void ManagedUpdate(Vector3 camPosition, Vector3 camForward, bool hasCamera, int frame)
++	{
++		if (paused || m_UpdateMode == UpdateMode.AnimatePhysics)
++		{
++			return;
++		}
++		if (EvaluateAndroidCull(camPosition, camForward, hasCamera, frame))
++		{
++			return;
++		}
++		PreUpdate();
++	}
++
++	internal void ManagedLateUpdate(float deltaTime, Vector3 camPosition, Vector3 camForward, bool hasCamera, int frame, int slot)
++	{
++		if (paused || m_Weight <= 0f)
++		{
++			return;
++		}
++		bool culled = EvaluateAndroidCull(camPosition, camForward, hasCamera, frame);
++		if (m_DisableAtADistance)
++		{
++			// Near & visible bones must notice the camera leaving every frame. Distant
++			// or culled bones are staggered over four frames; the first frame after
++			// enable/register always checks immediately.
++			bool mustCheckDistance = m_AndroidForceDistanceCheck
++				|| (!m_DistantDisabled && !culled)
++				|| (((slot ^ frame) & 3) == 0);
++			if (mustCheckDistance)
++			{
++				CheckDistanceCached(camPosition, hasCamera);
++				m_AndroidForceDistanceCheck = false;
++			}
++		}
++		if (culled)
++		{
++			return;
++		}
++		if (m_DisableAtADistance && m_DistantDisabled)
++		{
++			return;
++		}
++		UpdateDynamicBones(deltaTime);
++	}
++
++	private void ClassifyAndroid()
++	{
++		m_AndroidClassified = true;
++		Player owner = GetComponentInParent<Player>();
++		androidIsPlayer = owner != null && !owner.isAI;
++		CharacterVisual visual = GetComponentInParent<CharacterVisual>();
++		if (visual != null)
++		{
++			m_AndroidVisibilityRenderer = visual.mainRenderer;
++		}
++		if (m_AndroidVisibilityRenderer == null)
++		{
++			m_AndroidVisibilityRenderer = GetComponentInChildren<Renderer>();
++		}
++	}
++
++	/// <summary>
++	/// Visibility culling for everything that is not the local player. The result
++	/// is cached for the whole frame so the Update, FixedUpdate and LateUpdate
++	/// phases observe one consistent decision.
++	/// </summary>
++	private bool EvaluateAndroidCull(Vector3 camPosition, Vector3 camForward, bool hasCamera, int frame)
++	{
++		if (!m_AndroidClassified)
++		{
++			ClassifyAndroid();
++		}
++		if (androidIsPlayer)
++		{
++			return false;
++		}
++		if (m_AndroidCullFrame == frame)
++		{
++			return m_AndroidCulled;
++		}
++		m_AndroidCullFrame = frame;
++		bool culled;
++		if (m_AndroidVisibilityRenderer != null && !m_AndroidVisibilityRenderer.isVisible)
++		{
++			culled = true;
++		}
++		else if (hasCamera)
++		{
++			Vector3 toBone = m_CachedTransform.position - camPosition;
++			culled = toBone.sqrMagnitude > 9f && Vector3.Dot(toBone, camForward) < -0.2f;
++		}
++		else
++		{
++			culled = false;
++		}
++		if (culled != m_AndroidCulled)
++		{
++			if (!culled)
++			{
++				// The chain was frozen while culled; resync to the animated pose so the
++				// first simulated frame cannot snap the particles across the world.
++				ResetParticlesPosition();
++			}
++			m_AndroidCulled = culled;
++		}
++		return culled;
++	}
++
++	private void CheckDistanceCached(Vector3 camPosition, bool hasCamera)
++	{
++		Vector3 referencePosition;
++		Transform referenceTransform = m_ReferenceObject;
++		if (referenceTransform != null)
++		{
++			referencePosition = referenceTransform.position;
++		}
++		else if (hasCamera)
++		{
++			referencePosition = camPosition;
++		}
++		else
++		{
++			return;
++		}
++		bool distant = (referencePosition - m_CachedTransform.position).sqrMagnitude > m_DistanceToObject * m_DistanceToObject;
++		if (distant != m_DistantDisabled)
++		{
++			if (!distant)
++			{
++				ResetParticlesPosition();
++			}
++			m_DistantDisabled = distant;
++		}
++	}
++#endif
++
++#if !UNITY_ANDROID || UNITY_EDITOR
+ 	private void FixedUpdate()
+ 	{
+ 		if (m_UpdateMode == UpdateMode.AnimatePhysics)
+@@ -185,6 +414,7 @@ public class DynamicBone : MonoBehaviour
+ 			UpdateDynamicBones(deltaTime);
+ 		}
+ 	}
++#endif
+ 
+ 	private void PreUpdate()
+ 	{
+@@ -196,34 +426,45 @@ public class DynamicBone : MonoBehaviour
+ 
+ 	private void CheckDistance()
+ 	{
+-		Transform transform = m_ReferenceObject;
+-		if (transform == null && WorldHandler.instance.CurrentCamera != null)
++		Transform referenceTransform = m_ReferenceObject;
++		if (referenceTransform == null)
+ 		{
+-			transform = WorldHandler.instance.CurrentCameraTransform;
++			WorldHandler worldHandler = WorldHandler.instance;
++			if (worldHandler != null && worldHandler.CurrentCamera != null)
++			{
++				referenceTransform = worldHandler.CurrentCameraTransform;
++			}
+ 		}
+-		if (!(transform != null))
++		if (referenceTransform == null)
+ 		{
+ 			return;
+ 		}
+-		bool flag = (transform.position - base.transform.position).sqrMagnitude > m_DistanceToObject * m_DistanceToObject;
+-		if (flag != m_DistantDisabled)
++		bool distant = (referenceTransform.position - m_CachedTransform.position).sqrMagnitude > m_DistanceToObject * m_DistanceToObject;
++		if (distant != m_DistantDisabled)
+ 		{
+-			if (!flag)
++			if (!distant)
+ 			{
+ 				ResetParticlesPosition();
+ 			}
+-			m_DistantDisabled = flag;
++			m_DistantDisabled = distant;
+ 		}
+ 	}
+ 
+ 	private void OnEnable()
+ 	{
+ 		ResetParticlesPosition();
++#if UNITY_ANDROID && !UNITY_EDITOR
++		m_AndroidForceDistanceCheck = true;
++		Reptile.AndroidPort.DynamicBoneManager.Register(this);
++#endif
+ 	}
+ 
+ 	private void OnDisable()
+ 	{
+ 		InitTransforms();
++#if UNITY_ANDROID && !UNITY_EDITOR
++		Reptile.AndroidPort.DynamicBoneManager.Unregister(this);
++#endif
+ 	}
+ 
+ 	private void OnValidate()
+@@ -253,7 +494,7 @@ public class DynamicBone : MonoBehaviour
+ 			SetupParticles();
+ 		}
+ 		Gizmos.color = Color.white;
+-		for (int i = 0; i < m_Particles.Count; i++)
++		for (int i = 0; i < m_ParticleCount; i++)
+ 		{
+ 			Particle particle = m_Particles[i];
+ 			if (particle.m_ParentIndex >= 0)
+@@ -295,9 +536,17 @@ public class DynamicBone : MonoBehaviour
+ 		{
+ 			return;
+ 		}
+-		m_ObjectScale = Mathf.Abs(base.transform.lossyScale.x);
+-		m_ObjectMove = base.transform.position - m_ObjectPrevPosition;
+-		m_ObjectPrevPosition = base.transform.position;
++#if UNITY_ANDROID && !UNITY_EDITOR
++		if (paused)
++		{
++			// Fully paused: SkipUpdateParticles/ApplyParticlesToTransforms are wasted
++			// work while the rest of the game is frozen too.
++			return;
++		}
++#endif
++		m_ObjectScale = Mathf.Abs(m_CachedTransform.lossyScale.x);
++		m_ObjectMove = m_CachedTransform.position - m_ObjectPrevPosition;
++		m_ObjectPrevPosition = m_CachedTransform.position;
+ 		if (1f / Core.dt <= 45f)
+ 		{
+ 			m_UpdateRate = 30f;
+@@ -306,6 +555,12 @@ public class DynamicBone : MonoBehaviour
+ 		{
+ 			m_UpdateRate = 60f;
+ 		}
++		// Android no longer halves the simulation rate of non-player chains:
++		// close-up crewmates (Bel's cuffs), story characters (Eclipse's hair) and
++		// rivals all run the full 60 Hz simulation. On a 120 Hz panel a 30 Hz
++		// clamp skipped 3 of every 4 rendered frames; the visibility/distance
++		// culling above (EvaluateAndroidCull + CheckDistanceCached) already bounds
++		// how many chains can be updated at once.
+ 		int num = 1;
+ 		if (m_UpdateRate > 0f)
+ 		{
+@@ -324,28 +579,70 @@ public class DynamicBone : MonoBehaviour
+ 		}
+ 		if (!paused && num > 0)
+ 		{
++			// Render interpolation bookkeeping (see ApplyParticlesToTransforms):
++			// the new segment starts at the previous step's end point, then the
++			// exact stock Verlet steps run and the new end point is stored. The
++			// solver state (m_Position/m_PrevPosition) is untouched by this.
++			for (int i = 0; i < m_ParticleCount; i++)
++			{
++				ref Particle particle = ref m_Particles[i];
++				particle.m_SimPrevPos = m_HasInterpState ? particle.m_SimCurrPos : particle.m_Position;
++			}
+ 			for (int i = 0; i < num; i++)
+ 			{
+ 				UpdateParticles1();
+ 				UpdateParticles2();
+ 				m_ObjectMove = Vector3.zero;
+ 			}
++			for (int i = 0; i < m_ParticleCount; i++)
++			{
++				ref Particle particle = ref m_Particles[i];
++				particle.m_SimCurrPos = particle.m_Position;
++			}
++			m_HasInterpState = true;
+ 		}
+ 		else
+ 		{
+ 			SkipUpdateParticles();
++			if (paused)
++			{
++				// Desktop/Editor only (the Android player returns at the top of this
++				// method). While paused the game keeps rendering and time keeps
++				// advancing, so drop the interpolation state and display the
++				// SkipUpdateParticles pose directly — exactly the stock paused
++				// behaviour, with no cycling between two stale step end points.
++				m_HasInterpState = false;
++			}
++			else if (m_HasInterpState)
++			{
++				// SkipUpdateParticles translated the chain by m_ObjectMove; the
++				// interpolation segment must travel with it so the rendered chain
++				// keeps up with a skating object on non-step frames.
++				for (int i = 0; i < m_ParticleCount; i++)
++				{
++					ref Particle particle = ref m_Particles[i];
++					particle.m_SimPrevPos += m_ObjectMove;
++					particle.m_SimCurrPos += m_ObjectMove;
++				}
++			}
+ 		}
+ 		ApplyParticlesToTransforms();
+ 	}
+ 
+ 	private void SetupParticles()
+ 	{
+-		m_Particles.Clear();
++		if (m_CachedTransform == null)
++		{
++			// Edit-mode gizmo path never runs Awake.
++			m_CachedTransform = base.transform;
++		}
++		m_ParticleCount = 0;
++		m_HasInterpState = false;
+ 		if (!(m_Root == null))
+ 		{
+ 			m_LocalGravity = m_Root.InverseTransformDirection(m_Gravity);
+-			m_ObjectScale = Mathf.Abs(base.transform.lossyScale.x);
+-			m_ObjectPrevPosition = base.transform.position;
++			m_ObjectScale = Mathf.Abs(m_CachedTransform.lossyScale.x);
++			m_ObjectPrevPosition = m_CachedTransform.position;
+ 			m_ObjectMove = Vector3.zero;
+ 			m_BoneTotalLength = 0f;
+ 			AppendParticles(m_Root, -1, 0f);
+@@ -353,16 +650,47 @@ public class DynamicBone : MonoBehaviour
+ 		}
+ 	}
+ 
++	private float NormalizeRestLength(float worldLength)
++	{
++		float scale = Mathf.Abs(m_ObjectScale);
++		if (scale < 1E-05f)
++		{
++			scale = 1f;
++		}
++		return worldLength / scale;
++	}
++
++	private void EnsureParticleCapacity(int needed)
++	{
++		if (m_Particles.Length >= needed)
++		{
++			return;
++		}
++		int newSize = Mathf.Max(4, m_Particles.Length * 2);
++		while (newSize < needed)
++		{
++			newSize *= 2;
++		}
++		Particle[] grown = new Particle[newSize];
++		System.Array.Copy(m_Particles, grown, m_ParticleCount);
++		m_Particles = grown;
++	}
++
+ 	private void AppendParticles(Transform b, int parentIndex, float boneLength)
+ 	{
+-		Particle particle = new Particle();
++		Particle particle = default(Particle);
+ 		particle.m_Transform = b;
+ 		particle.m_ParentIndex = parentIndex;
++		particle.m_InitLocalRotation = Quaternion.identity;
+ 		if (b != null)
+ 		{
+ 			particle.m_Position = (particle.m_PrevPosition = b.position);
++			particle.m_SimPrevPos = particle.m_Position;
++			particle.m_SimCurrPos = particle.m_Position;
++			particle.m_RenderPosition = particle.m_Position;
+ 			particle.m_InitLocalPosition = b.localPosition;
+ 			particle.m_InitLocalRotation = b.localRotation;
++			particle.m_ChildCount = b.childCount;
+ 		}
+ 		else
+ 		{
+@@ -384,15 +712,23 @@ public class DynamicBone : MonoBehaviour
+ 				particle.m_EndOffset = transform.InverseTransformPoint(base.transform.TransformDirection(m_EndOffset) + transform.position);
+ 			}
+ 			particle.m_Position = (particle.m_PrevPosition = transform.TransformPoint(particle.m_EndOffset));
++			particle.m_SimPrevPos = particle.m_Position;
++			particle.m_SimCurrPos = particle.m_Position;
++			particle.m_RenderPosition = particle.m_Position;
++			particle.m_ChildCount = 0;
+ 		}
+ 		if (parentIndex >= 0)
+ 		{
+-			boneLength += (m_Particles[parentIndex].m_Transform.position - particle.m_Position).magnitude;
++			float restLength = (m_Particles[parentIndex].m_Transform.position - particle.m_Position).magnitude;
++			boneLength += restLength;
+ 			particle.m_BoneLength = boneLength;
+ 			m_BoneTotalLength = Mathf.Max(m_BoneTotalLength, boneLength);
++			particle.m_RestLength = NormalizeRestLength(restLength);
+ 		}
+-		int count = m_Particles.Count;
+-		m_Particles.Add(particle);
++		int count = m_ParticleCount;
++		EnsureParticleCapacity(count + 1);
++		m_Particles[count] = particle;
++		m_ParticleCount = count + 1;
+ 		if (!(b != null))
+ 		{
+ 			return;
+@@ -433,9 +769,9 @@ public class DynamicBone : MonoBehaviour
+ 			return;
+ 		}
+ 		m_LocalGravity = m_Root.InverseTransformDirection(m_Gravity);
+-		for (int i = 0; i < m_Particles.Count; i++)
++		for (int i = 0; i < m_ParticleCount; i++)
+ 		{
+-			Particle particle = m_Particles[i];
++			ref Particle particle = ref m_Particles[i];
+ 			particle.m_Damping = m_Damping;
+ 			particle.m_Elasticity = m_Elasticity;
+ 			particle.m_Stiffness = m_Stiffness;
+@@ -475,31 +811,42 @@ public class DynamicBone : MonoBehaviour
+ 
+ 	private void InitTransforms()
+ 	{
+-		for (int i = 0; i < m_Particles.Count; i++)
++		for (int i = 0; i < m_ParticleCount; i++)
+ 		{
+-			Particle particle = m_Particles[i];
++			ref Particle particle = ref m_Particles[i];
+ 			if (particle.m_Transform != null)
+ 			{
+-				particle.m_Transform.localPosition = particle.m_InitLocalPosition;
+-				particle.m_Transform.localRotation = particle.m_InitLocalRotation;
++				particle.m_Transform.SetLocalPositionAndRotation(particle.m_InitLocalPosition, particle.m_InitLocalRotation);
+ 			}
+ 		}
+ 	}
+ 
+ 	private void ResetParticlesPosition()
+ 	{
+-		for (int i = 0; i < m_Particles.Count; i++)
++		for (int i = 0; i < m_ParticleCount; i++)
+ 		{
+-			Particle particle = m_Particles[i];
++			ref Particle particle = ref m_Particles[i];
++			Vector3 position;
+ 			if (particle.m_Transform != null)
+ 			{
+-				particle.m_Position = (particle.m_PrevPosition = particle.m_Transform.position);
+-				continue;
++				position = particle.m_Transform.position;
+ 			}
+-			Transform transform = m_Particles[particle.m_ParentIndex].m_Transform;
+-			particle.m_Position = (particle.m_PrevPosition = transform.TransformPoint(particle.m_EndOffset));
++			else
++			{
++				Transform transform = m_Particles[particle.m_ParentIndex].m_Transform;
++				position = transform.TransformPoint(particle.m_EndOffset);
++			}
++			particle.m_Position = position;
++			particle.m_PrevPosition = position;
++			// Re-seeded chains have no motion history: collapse the render
++			// interpolation segment onto the reset pose so a spawn, cutscene cut
++			// or un-cull can never streak from the old trajectory.
++			particle.m_SimPrevPos = position;
++			particle.m_SimCurrPos = position;
++			particle.m_RenderPosition = position;
+ 		}
+-		m_ObjectPrevPosition = base.transform.position;
++		m_ObjectPrevPosition = m_CachedTransform.position;
++		m_HasInterpState = false;
+ 	}
+ 
+ 	private void UpdateParticles1()
+@@ -510,9 +857,9 @@ public class DynamicBone : MonoBehaviour
+ 		Vector3 vector = normalized * Mathf.Max(Vector3.Dot(lhs, normalized), 0f);
+ 		gravity -= vector;
+ 		gravity = (gravity + m_Force) * m_ObjectScale;
+-		for (int i = 0; i < m_Particles.Count; i++)
++		for (int i = 0; i < m_ParticleCount; i++)
+ 		{
+-			Particle particle = m_Particles[i];
++			ref Particle particle = ref m_Particles[i];
+ 			if (particle.m_ParentIndex >= 0)
+ 			{
+ 				Vector3 vector2 = particle.m_Position - particle.m_PrevPosition;
+@@ -528,14 +875,39 @@ public class DynamicBone : MonoBehaviour
+ 		}
+ 	}
+ 
++	private void PrepareColliders(int frame)
++	{
++		List<DynamicBoneColliderBase> colliders = m_Colliders;
++		if (colliders == null)
++		{
++			return;
++		}
++		for (int j = 0; j < colliders.Count; j++)
++		{
++			DynamicBoneColliderBase colliderBase = colliders[j];
++			if (colliderBase == null || !colliderBase.enabled)
++			{
++				continue;
++			}
++			DynamicBoneCollider collider = colliderBase as DynamicBoneCollider;
++			if (collider != null)
++			{
++				// Snapshot the world-space sphere/capsule once per frame; shared
++				// colliders are therefore resolved at most once across all bones.
++				collider.PrepareFrameCache(frame);
++			}
++		}
++	}
++
+ 	private void UpdateParticles2()
+ 	{
+-		Plane plane = default;
+-		for (int i = 1; i < m_Particles.Count; i++)
++		PrepareColliders(Time.frameCount);
++		Plane plane = default(Plane);
++		for (int i = 1; i < m_ParticleCount; i++)
+ 		{
+-			Particle particle = m_Particles[i];
+-			Particle particle2 = m_Particles[particle.m_ParentIndex];
+-			float num = ((!(particle.m_Transform != null)) ? particle2.m_Transform.localToWorldMatrix.MultiplyVector(particle.m_EndOffset).magnitude : (particle2.m_Transform.position - particle.m_Transform.position).magnitude);
++			ref Particle particle = ref m_Particles[i];
++			ref Particle particle2 = ref m_Particles[particle.m_ParentIndex];
++			float num = particle.m_RestLength * m_ObjectScale;
+ 			float num2 = Mathf.Lerp(1f, particle.m_Stiffness, m_Weight);
+ 			if (num2 > 0f || particle.m_Elasticity > 0f)
+ 			{
+@@ -560,10 +932,18 @@ public class DynamicBone : MonoBehaviour
+ 				float particleRadius = particle.m_Radius * m_ObjectScale;
+ 				for (int j = 0; j < m_Colliders.Count; j++)
+ 				{
+-					DynamicBoneColliderBase dynamicBoneColliderBase = m_Colliders[j];
+-					if (dynamicBoneColliderBase != null && dynamicBoneColliderBase.enabled)
++					DynamicBoneColliderBase colliderBase = m_Colliders[j];
++					if (colliderBase != null && colliderBase.enabled)
+ 					{
+-						dynamicBoneColliderBase.Collide(ref particle.m_Position, particleRadius);
++						DynamicBoneCollider collider = colliderBase as DynamicBoneCollider;
++						if (collider != null)
++						{
++							collider.CollideCached(ref particle.m_Position, particleRadius);
++						}
++						else
++						{
++							colliderBase.Collide(ref particle.m_Position, particleRadius);
++						}
+ 					}
+ 				}
+ 			}
+@@ -594,15 +974,15 @@ public class DynamicBone : MonoBehaviour
+ 
+ 	private void SkipUpdateParticles()
+ 	{
+-		for (int i = 0; i < m_Particles.Count; i++)
++		for (int i = 0; i < m_ParticleCount; i++)
+ 		{
+-			Particle particle = m_Particles[i];
++			ref Particle particle = ref m_Particles[i];
+ 			if (particle.m_ParentIndex >= 0)
+ 			{
+ 				particle.m_PrevPosition += m_ObjectMove;
+ 				particle.m_Position += m_ObjectMove;
+-				Particle particle2 = m_Particles[particle.m_ParentIndex];
+-				float num = ((!(particle.m_Transform != null)) ? particle2.m_Transform.localToWorldMatrix.MultiplyVector(particle.m_EndOffset).magnitude : (particle2.m_Transform.position - particle.m_Transform.position).magnitude);
++				ref Particle particle2 = ref m_Particles[particle.m_ParentIndex];
++				float num = particle.m_RestLength * m_ObjectScale;
+ 				float num2 = Mathf.Lerp(1f, particle.m_Stiffness, m_Weight);
+ 				if (num2 > 0f)
+ 				{
+@@ -639,20 +1019,60 @@ public class DynamicBone : MonoBehaviour
+ 
+ 	private void ApplyParticlesToTransforms()
+ 	{
+-		for (int i = 1; i < m_Particles.Count; i++)
++		if (m_ParticleCount == 0)
+ 		{
+-			Particle particle = m_Particles[i];
+-			Particle particle2 = m_Particles[particle.m_ParentIndex];
+-			if (particle2.m_Transform.childCount <= 1)
++			return;
++		}
++		bool interpolate = m_UpdateRate > 0f && m_HasInterpState;
++		// Fraction of the current fixed step that has elapsed: 0 right after a
++		// step (the previous step's end point is shown), approaching 1 just before
++		// the next one. At 120 Hz with a 60 Hz simulation this is the 0 / 0.5
++		// split that turns 2 rendered frames into one smooth segment.
++		float alpha = interpolate ? Mathf.Clamp01(m_Time * m_UpdateRate) : 0f;
++		// Particle 0 is the chain anchor and is animated at the panel rate.
++		// Pinning it to the live animated position every rendered frame is what
++		// keeps cuffs/hair attached to a 120 Hz wrist/head while the rest of the
++		// chain is simulated at 60 Hz. This is read-only for the simulation.
++		ref Particle root = ref m_Particles[0];
++		root.m_RenderPosition = (root.m_Transform != null) ? root.m_Transform.position : root.m_Position;
++		for (int i = 1; i < m_ParticleCount; i++)
++		{
++			ref Particle particle = ref m_Particles[i];
++			ref Particle particle2 = ref m_Particles[particle.m_ParentIndex];
++			Vector3 renderPosition;
++			if (interpolate)
++			{
++				renderPosition = Vector3.Lerp(particle.m_SimPrevPos, particle.m_SimCurrPos, alpha);
++				// Interpolation chords cut corners the Verlet solver never cuts,
++				// and the anchor moved with the animation since the last fixed
++				// step: re-project onto the exact rest length from the parent's
++				// rendered position. Read-only for m_Position / m_PrevPosition.
++				float restLength = particle.m_RestLength * m_ObjectScale;
++				Vector3 toParticle = renderPosition - particle2.m_RenderPosition;
++				float distance = toParticle.magnitude;
++				if (distance > 1E-06f)
++				{
++					renderPosition = particle2.m_RenderPosition + toParticle * (restLength / distance);
++				}
++			}
++			else
++			{
++				renderPosition = particle.m_Position;
++			}
++			particle.m_RenderPosition = renderPosition;
++			// The rotation is written on the parent joint and the position on the
++			// child joint, so the two never land on the same Transform and cannot be
++			// folded into a single SetPositionAndRotation call here.
++			if (particle2.m_ChildCount <= 1)
+ 			{
+ 				Vector3 direction = ((!(particle.m_Transform != null)) ? particle.m_EndOffset : particle.m_Transform.localPosition);
+-				Vector3 toDirection = particle.m_Position - particle2.m_Position;
++				Vector3 toDirection = renderPosition - particle2.m_RenderPosition;
+ 				Quaternion quaternion = Quaternion.FromToRotation(particle2.m_Transform.TransformDirection(direction), toDirection);
+ 				particle2.m_Transform.rotation = quaternion * particle2.m_Transform.rotation;
+ 			}
+ 			if (particle.m_Transform != null)
+ 			{
+-				particle.m_Transform.position = particle.m_Position;
++				particle.m_Transform.position = renderPosition;
+ 			}
+ 		}
+ 	}
+diff --git a/Assets/Scripts/Assembly-CSharp/DynamicBoneCollider.cs b/Assets/Scripts/Assembly-CSharp/DynamicBoneCollider.cs
+index 1bc94274f..6708fbda4 100644
+--- a/Assets/Scripts/Assembly-CSharp/DynamicBoneCollider.cs
++++ b/Assets/Scripts/Assembly-CSharp/DynamicBoneCollider.cs
+@@ -7,12 +7,117 @@ public class DynamicBoneCollider : DynamicBoneColliderBase
+ 
+ 	public float m_Height;
+ 
++	private int m_CachedFrame = int.MinValue;
++
++	private Vector3 m_WorldP0;
++
++	private Vector3 m_WorldP1;
++
++	private float m_WorldRadius;
++
++	private float m_WorldRadius2;
++
++	private bool m_IsCapsule;
++
+ 	private void OnValidate()
+ 	{
+ 		m_Radius = Mathf.Max(m_Radius, 0f);
+ 		m_Height = Mathf.Max(m_Height, 0f);
+ 	}
+ 
++	/// <summary>
++	/// Snapshots the world-space sphere/capsule shape for
++	/// <paramref name="frameCount"/>. Called at most once per frame per collider
++	/// (shared colliders are resolved once across every <see cref="DynamicBone"/>),
++	/// which removes all lossyScale/TransformPoint native crossings from the
++	/// per-particle collision loop in <see cref="CollideCached"/>.
++	/// </summary>
++	public void PrepareFrameCache(int frameCount)
++	{
++		if (m_CachedFrame == frameCount)
++		{
++			return;
++		}
++		m_CachedFrame = frameCount;
++		Transform cachedTransform = base.transform;
++		m_WorldRadius = m_Radius * Mathf.Abs(cachedTransform.lossyScale.x);
++		m_WorldRadius2 = m_WorldRadius * m_WorldRadius;
++		float num = m_Height * 0.5f - m_Radius;
++		m_IsCapsule = num > 0f;
++		if (!m_IsCapsule)
++		{
++			m_WorldP0 = cachedTransform.TransformPoint(m_Center);
++			m_WorldP1 = m_WorldP0;
++			return;
++		}
++		Vector3 center = m_Center;
++		Vector3 center2 = m_Center;
++		switch (m_Direction)
++		{
++		case Direction.X:
++			center.x -= num;
++			center2.x += num;
++			break;
++		case Direction.Y:
++			center.y -= num;
++			center2.y += num;
++			break;
++		case Direction.Z:
++			center.z -= num;
++			center2.z += num;
++			break;
++		}
++		m_WorldP0 = cachedTransform.TransformPoint(center);
++		m_WorldP1 = cachedTransform.TransformPoint(center2);
++	}
++
++	/// <summary>
++	/// Allocation-free sibling of <see cref="Collide"/> using the world-space
++	/// snapshot from <see cref="PrepareFrameCache"/>. The collision math is
++	/// identical; only the transform lookups are gone.
++	/// </summary>
++	public void CollideCached(ref Vector3 particlePosition, float particleRadius)
++	{
++		if (m_IsCapsule)
++		{
++			if (m_Bound == Bound.Outside)
++			{
++				OutsideCapsule(ref particlePosition, particleRadius, m_WorldP0, m_WorldP1, m_WorldRadius);
++			}
++			else
++			{
++				InsideCapsule(ref particlePosition, particleRadius, m_WorldP0, m_WorldP1, m_WorldRadius);
++			}
++			return;
++		}
++		// Radius-free particles (the DynamicBone default) can be rejected with the
++		// cached squared radius before entering the exact sphere solver.
++		if (particleRadius <= 0f)
++		{
++			Vector3 vector = particlePosition - m_WorldP0;
++			float sqrMagnitude = vector.sqrMagnitude;
++			if (m_Bound == Bound.Outside)
++			{
++				if (sqrMagnitude <= 0f || sqrMagnitude >= m_WorldRadius2)
++				{
++					return;
++				}
++			}
++			else if (sqrMagnitude <= m_WorldRadius2)
++			{
++				return;
++			}
++		}
++		if (m_Bound == Bound.Outside)
++		{
++			OutsideSphere(ref particlePosition, particleRadius, m_WorldP0, m_WorldRadius);
++		}
++		else
++		{
++			InsideSphere(ref particlePosition, particleRadius, m_WorldP0, m_WorldRadius);
++		}
++	}
++
+ 	public override void Collide(ref Vector3 particlePosition, float particleRadius)
+ 	{
+ 		float num = m_Radius * Mathf.Abs(base.transform.lossyScale.x);

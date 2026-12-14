@@ -1,0 +1,422 @@
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/Assets.cs b/Assets/Scripts/Assembly-CSharp/Reptile/Assets.cs
+index 652324d4b..174145c22 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/Assets.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/Assets.cs
+@@ -44,7 +44,7 @@ namespace Reptile
+ 			GenerateBundlesForPlatform();
+ 		}
+ 
+-		public void ResetLoading()
++		public virtual void ResetLoading()
+ 		{
+ 			currentAssetBundleCreateRequest = null;
+ 			currentAssetBundleCollection = null;
+@@ -53,6 +53,11 @@ namespace Reptile
+ 			assetBundleLoadingProgressMultiplier = 0f;
+ 			assetLoadersLoaded = 0;
+ 			assetLoadersToLoad = 0;
++#if UNITY_ANDROID && !UNITY_EDITOR
++			// Pass 8 / P8-07: a cancelled stage switch must never leak its keep
++			// list into the next instruction's unload.
++			ClearNextStageBundleKeepList();
++#endif
+ 		}
+ 
+ 		public virtual void OnDestroy()
+@@ -131,10 +136,148 @@ namespace Reptile
+ 			Bundle value = null;
+ 			if (availableBundles.TryGetValue(bundleName, out value))
+ 			{
++#if UNITY_ANDROID && !UNITY_EDITOR
++				// Track 2 / T2.2 + Pass 8 / P8-07: a bundle that is still resident
++				// (the diff-retained shared set, or one nothing has evicted yet)
++				// needs no second AssetBundle.LoadFromFile request, and a bundle a
++				// live coroutine is already loading must not be loaded twice either.
++				if (value.IsLoaded || value.IsLoading)
++				{
++					return;
++				}
++#endif
+ 				LoadBundle(value);
+ 			}
+ 		}
+ 
++		/// <summary>
++		/// Registry lookup for platform-specific loaders that need to inspect a
++		/// bundle's state before starting a load (see
++		/// <see cref="Reptile.AndroidPort.AndroidAssets"/>, which overlaps several
++		/// async loads and therefore must know whether a name is already resident).
++		/// Returns null when the name is unknown or the registry has been torn
++		/// down.
++		/// </summary>
++		protected Bundle FindAvailableBundle(string bundleName)
++		{
++			Bundle bundle = null;
++			if (availableBundles != null && !string.IsNullOrEmpty(bundleName))
++			{
++				availableBundles.TryGetValue(bundleName, out bundle);
++			}
++			return bundle;
++		}
++
++#if UNITY_ANDROID && !UNITY_EDITOR
++		/// <summary>
++		/// Pass 8 / P8-07 — bundles pinned for the whole Android session. Only the
++		/// shader bundle qualifies: it owns the warmed shader objects / PSO state
++		/// every scene resolves through, so evicting it would force a full
++		/// recompile of every variant on the next stage (and a loading hitch on
++		/// Main Menu / Credits). Every other shared bundle is retained by the
++		/// diff-based stage transition below instead of being pinned forever.
++		/// </summary>
++		private const string AndroidAlwaysResidentBundleName = "common_game_shaders";
++
++		/// <summary>
++		/// Pass 8 / P8-07 — bundle names owned by the stage that is about to be
++		/// loaded. While a stage-switch unload runs, bundles in this set are left
++		/// resident instead of being evicted and re-read from flash on the very
++		/// next instruction. Null outside a stage-switch unload (Main Menu,
++		/// Credits, Intro and standalone stage unloads unload everything except
++		/// <see cref="AndroidAlwaysResidentBundleName"/>).
++		/// </summary>
++		private HashSet<string> androidNextStageBundleNames;
++
++		/// <summary>
++		/// Pass 8 / P8-07 — collection name the keep list was built from, used
++		/// only for the one-shot log lines.
++		/// </summary>
++		private string androidNextStageSceneName = string.Empty;
++
++		/// <summary>
++		/// Records the target stage's <see cref="AssetBundleCollection"/> before
++		/// the previous stage is unloaded. <see cref="UnloadAssetBundleCollection"/>
++		/// then skips every bundle the two collections share (the 11+ all-stage
++		/// bundles: characters, enemies, animation packs, stage asset packs,
++		/// minimap, …), so a stage-to-stage switch only evicts what the next stage
++		/// does not list — and a transition without a keep list (Main Menu /
++		/// Credits / Intro / stage exit) still frees every stage bundle except the
++		/// always-resident shaders.
++		/// </summary>
++		public void SetNextStageBundleKeepList(string nextSceneName)
++		{
++			androidNextStageBundleNames = null;
++			androidNextStageSceneName = string.Empty;
++			if (string.IsNullOrEmpty(nextSceneName) || assetBundleLibrary == null)
++			{
++				return;
++			}
++			AssetBundleCollection nextCollection;
++			try
++			{
++				nextCollection = GetBundleCollectionByName(nextSceneName);
++			}
++			catch (System.Exception exception)
++			{
++				// Stages without a collection (unused enum entries, etc.) behave
++				// like the old unload-everything path; the load that follows will
++				// surface the same missing collection if it is actually used.
++				Debug.LogWarning("[Android] bundles: no AssetBundleCollection for '" + nextSceneName + "' (" + exception.Message + "); diff retention disabled for this switch.");
++				return;
++			}
++			if (nextCollection == null || nextCollection.assetBundleNames == null || nextCollection.assetBundleNames.Length == 0)
++			{
++				return;
++			}
++			HashSet<string> keepNames = new HashSet<string>(System.StringComparer.Ordinal);
++			for (int i = 0; i < nextCollection.assetBundleNames.Length; i++)
++			{
++				string bundleName = nextCollection.assetBundleNames[i];
++				if (!string.IsNullOrEmpty(bundleName))
++				{
++					keepNames.Add(bundleName);
++				}
++			}
++			if (keepNames.Count == 0)
++			{
++				return;
++			}
++			androidNextStageBundleNames = keepNames;
++			androidNextStageSceneName = nextSceneName;
++			Debug.Log("[Android] bundles: next collection '" + nextSceneName + "' keeps " + keepNames.Count + " bundle names resident across the stage unload.");
++		}
++
++		/// <summary>
++		/// Clears the pending stage keep list. Called as soon as the switch unload
++		/// has finished (and defensively from <see cref="ResetLoading"/>) so a
++		/// later standalone unload never inherits a stale keep set.
++		/// </summary>
++		public void ClearNextStageBundleKeepList()
++		{
++			androidNextStageBundleNames = null;
++			androidNextStageSceneName = string.Empty;
++		}
++
++		/// <summary>
++		/// True when <paramref name="bundleName"/> must survive the current unload:
++		/// either it is the always-resident shader bundle or it belongs to the
++		/// stage that is about to load (see <see cref="SetNextStageBundleKeepList"/>).
++		/// </summary>
++		private bool ShouldKeepAndroidBundle(string bundleName)
++		{
++			if (string.IsNullOrEmpty(bundleName))
++			{
++				return false;
++			}
++			if (bundleName == AndroidAlwaysResidentBundleName)
++			{
++				return true;
++			}
++			return androidNextStageBundleNames != null && androidNextStageBundleNames.Contains(bundleName);
++		}
++#endif
++
+ 		public virtual void LoadBundle(Bundle bundleToLoad)
+ 		{
+ 			AssetBundle assetBundle = AssetBundle.LoadFromFile(bundleToLoad.FilePath);
+@@ -146,6 +289,15 @@ namespace Reptile
+ 			Bundle value = null;
+ 			if (availableBundles.TryGetValue(assetBundleName, out value))
+ 			{
++#if UNITY_ANDROID && !UNITY_EDITOR
++				// Track 2 / T2.2 + Pass 8 / P8-07: bundles retained across the
++				// stage switch are already resident, so the next stage's collection
++				// load must not re-read them from FUSE.
++				if (value.IsLoaded)
++				{
++					yield break;
++				}
++#endif
+ 				yield return LoadBundleASync(value);
+ 			}
+ 		}
+@@ -236,6 +388,15 @@ namespace Reptile
+ 		{
+ 			if (bundleToUnload.IsLoaded)
+ 			{
++#if UNITY_ANDROID && !UNITY_EDITOR
++				// Pass 8 / P8-07: the shader bundle is never evicted, and bundles
++				// the incoming stage also lists are retained across the switch so
++				// the load instruction finds them already resident.
++				if (ShouldKeepAndroidBundle(bundleToUnload.Name))
++				{
++					return;
++				}
++#endif
+ 				bundleToUnload.Unload();
+ 			}
+ 		}
+@@ -253,10 +414,33 @@ namespace Reptile
+ 
+ 		public virtual void UnloadAssetBundleCollection(AssetBundleCollection assetBundleCollection)
+ 		{
++#if UNITY_ANDROID && !UNITY_EDITOR
++			int retainedBundles = 0;
++#endif
+ 			for (int i = 0; i < assetBundleCollection.assetBundleNames.Length; i++)
+ 			{
+-				UnloadAssetBundleByName(assetBundleCollection.assetBundleNames[i]);
++				string bundleName = assetBundleCollection.assetBundleNames[i];
++#if UNITY_ANDROID && !UNITY_EDITOR
++				// Count only bundles that are actually resident and kept by the
++				// diff rule, so the one-shot log line states real work avoided.
++				Bundle candidateBundle = FindAvailableBundle(bundleName);
++				if (candidateBundle != null && candidateBundle.IsLoaded && ShouldKeepAndroidBundle(bundleName))
++				{
++					retainedBundles++;
++					continue;
++				}
++#endif
++				UnloadAssetBundleByName(bundleName);
++			}
++#if UNITY_ANDROID && !UNITY_EDITOR
++			if (retainedBundles > 0)
++			{
++				string keepContext = string.IsNullOrEmpty(androidNextStageSceneName)
++					? "session-shared shaders"
++					: ("next stage '" + androidNextStageSceneName + "'");
++				Debug.Log($"[Android] bundles: retained {retainedBundles} bundles for {keepContext} across stage unload");
+ 			}
++#endif
+ 		}
+ 
+ 		public T LoadAssetFromBundle<T>(string bundleName, string assetName) where T : Object
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/BaseModule.cs b/Assets/Scripts/Assembly-CSharp/Reptile/BaseModule.cs
+index d6c7b2ef3..8f0af3fcd 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/BaseModule.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/BaseModule.cs
+@@ -280,6 +280,12 @@ namespace Reptile
+ 			gameInput.EnableControllerMap(1);
+ 			uiManager.ShowMainMenu();
+ 			StartMainMenuSceneMusic();
++#if UNITY_ANDROID && (DEVELOPMENT_BUILD || UNITY_EDITOR)
++			// Dev-only diagnostic (Pass 7 / P7-06): DescribeInputPath polls
++			// Input.GetJoystickNames() — a managed string[] marshalled out of JNI —
++			// so the release player must not pay it on every menu transition.
++			Debug.Log(AndroidPort.AndroidGamepadInput.DescribeInputPath(gameInput.IsRewiredInitialized, gameInput.FirstRewiredPlayer != null) + " @menu");
++#endif
+ 		}
+ 
+ 		public void StopMainMenuSceneMusic()
+@@ -290,6 +296,12 @@ namespace Reptile
+ 
+ 		public void ShowLoadingScreen()
+ 		{
++#if UNITY_ANDROID
++			// Pass 9 / P9-07: Android 13+ GameManager game state. Declaring the
++			// blocking load lets the platform hold the CPU/GPU at "content" level
++			// until the screen is interactive again (deduplicated inside).
++			AndroidPort.AndroidAdpfHints.SetLoadingState(isLoading: true);
++#endif
+ 			uiManager.overlay.ShowLoadingScreen();
+ 			gameInput.SetCursorVisibility(visible: false);
+ 			gameInput.SetCursorLockMode(CursorLockMode.None);
+@@ -297,6 +309,9 @@ namespace Reptile
+ 
+ 		public void HideLoadingScreen()
+ 		{
++#if UNITY_ANDROID
++			AndroidPort.AndroidAdpfHints.SetLoadingState(isLoading: false);
++#endif
+ 			uiManager.overlay.HideLoadingScreen();
+ 		}
+ 
+@@ -350,6 +365,9 @@ namespace Reptile
+ 
+ 		public void LoadStage(Stage stage)
+ 		{
++#if UNITY_ANDROID
++			Debug.Log("[Android] LoadStage requested: " + stage);
++#endif
+ 			ASceneSetupInstruction sceneLoadInstruction = new LoadStageASyncInstruction(stage, setActiveAfterLoad: true, 0.5f);
+ 			StartSceneSetup(sceneLoadInstruction);
+ 		}
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/StageManager.cs b/Assets/Scripts/Assembly-CSharp/Reptile/StageManager.cs
+index 5408508c3..aa8d24552 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/StageManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/StageManager.cs
+@@ -52,6 +52,17 @@ namespace Reptile
+ 
+ 		private float maximalExtendLoadingScreenSeconds;
+ 
++		/// <summary>
++		/// Pass 7 / P7-05: last <see cref="Camera.commandBufferCount"/> observed for
++		/// each camera at the moment its <c>BeforeReflections</c> buffers were last
++		/// queried. <see cref="Camera.GetCommandBuffers"/> allocates a fresh
++		/// <c>CommandBuffer[]</c> on every call, so the query is only repeated when
++		/// the camera's visible buffer count actually changed. Keyed by
++		/// <see cref="UnityEngine.Object.GetInstanceID"/> and cleared when the stage
++		/// (and therefore the cameras) are torn down.
++		/// </summary>
++		private readonly Dictionary<int, int> lastCommandBufferCounts = new Dictionary<int, int>();
++
+ 		public bool IsExtendingLoadingScreen => maximalExtendLoadingScreenSeconds > 0f;
+ 
+ 		public bool IsPlayerInSequence => worldHandler.GetCurrentPlayer().sequenceState == SequenceState.IN_SEQUENCE;
+@@ -96,6 +107,9 @@ namespace Reptile
+ 			musicPlayer = null;
+ 			storyManager = null;
+ 			Player.OnExitTriggerHit -= OnExitTriggerHit;
++			// Pass 7 / P7-05: the next stage brings new cameras, so the cached
++			// per-camera command-buffer counts must not survive the unload.
++			lastCommandBufferCounts.Clear();
+ 			Camera.onPostRender = (Camera.CameraCallback)Delegate.Remove(Camera.onPostRender, new Camera.CameraCallback(OnPostRender));
+ 		}
+ 
+@@ -161,6 +175,12 @@ namespace Reptile
+ 			{
+ 				OnStageInitialized();
+ 			}
++#if UNITY_ANDROID && (DEVELOPMENT_BUILD || UNITY_EDITOR)
++			// Dev-only diagnostic (Pass 7 / P7-06): DescribeInputPath polls
++			// Input.GetJoystickNames() — a managed string[] marshalled out of JNI —
++			// so the release player must not pay it on every stage transition.
++			Debug.Log(AndroidPort.AndroidGamepadInput.DescribeInputPath(gameInput.IsRewiredInitialized, gameInput.FirstRewiredPlayer != null) + " @stage:" + newStage);
++#endif
+ 			Camera.onPostRender = (Camera.CameraCallback)Delegate.Combine(Camera.onPostRender, new Camera.CameraCallback(OnPostRender));
+ 		}
+ 
+@@ -343,6 +363,9 @@ namespace Reptile
+ 
+ 		internal void StartMusicForStage(Stage stageID, MusicTrackID trackID, int playbackSamples)
+ 		{
++#if UNITY_ANDROID
++			Debug.Log("[Android] Music: stage=" + stageID + " track=" + trackID);
++#endif
+ 			if (baseModule.lastPlayingSongOnStageExistStageID == stageID && playbackSamples == 0)
+ 			{
+ 				playbackSamples = baseModule.lastPlayingSongOnStageExistSamples;
+@@ -459,6 +482,19 @@ namespace Reptile
+ 			{
+ 				return;
+ 			}
++			// Pass 7 / P7-05: "BeforeReflections" buffers are only executed by the
++			// deferred renderer. BRC renders forward, so this camera cannot own an
++			// "Easy Decals" buffer there and the array walk is skipped entirely.
++			if (camera.actualRenderingPath != RenderingPath.DeferredShading)
++			{
++				return;
++			}
++			int cameraInstanceId = camera.GetInstanceID();
++			int lastCommandBufferCount;
++			if (lastCommandBufferCounts.TryGetValue(cameraInstanceId, out lastCommandBufferCount) && lastCommandBufferCount == camera.commandBufferCount)
++			{
++				return;
++			}
+ 			CommandBuffer[] commandBuffers = camera.GetCommandBuffers(CameraEvent.BeforeReflections);
+ 			for (int i = 0; i < commandBuffers.Length; i++)
+ 			{
+@@ -468,6 +504,8 @@ namespace Reptile
+ 					break;
+ 				}
+ 			}
++			// Cached after the removal so the next frame matches without re-querying.
++			lastCommandBufferCounts[cameraInstanceId] = camera.commandBufferCount;
+ 		}
+ 
+ 		private void InitializeMapController(GameObject mapControllerPrefab, Stage newStage)
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/SwitchStageInstruction.cs b/Assets/Scripts/Assembly-CSharp/Reptile/SwitchStageInstruction.cs
+index 6cc94a939..970923a5c 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/SwitchStageInstruction.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/SwitchStageInstruction.cs
+@@ -34,7 +34,20 @@ namespace Reptile
+ 		{
+ 			currentUnloadStageASyncInstuction = new UnloadStageASyncInstruction(Utility.SceneNameToStage(SceneManager.GetActiveScene().name), sceneToSetActiveOnUnload);
+ 			currentLoadStageASyncInstruction = new LoadStageASyncInstruction(newStage, setActiveAfterLoad: true, extendedLoadingTime);
++#if UNITY_ANDROID && !UNITY_EDITOR
++			// Pass 8 / P8-07: diff-based retention. The unload below only evicts
++			// bundles the incoming stage does NOT list, so the 11+ all-stage
++			// bundles (characters, enemies, animation packs, stage asset packs,
++			// minimap …) stay resident instead of being re-read from flash on the
++			// very next instruction. The keep list covers the unload only; it is
++			// cleared before the load runs so a later standalone unload never
++			// inherits it.
++			assets.SetNextStageBundleKeepList(newStage.ToString());
+ 			yield return currentUnloadStageASyncInstuction.ExecuteInstruction(assets, sceneLoader);
++			assets.ClearNextStageBundleKeepList();
++#else
++			yield return currentUnloadStageASyncInstuction.ExecuteInstruction(assets, sceneLoader);
++#endif
+ 			yield return currentLoadStageASyncInstruction.ExecuteInstruction(assets, sceneLoader);
+ 			FinishLoading();
+ 		}
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/UnloadSceneInstruction.cs b/Assets/Scripts/Assembly-CSharp/Reptile/UnloadSceneInstruction.cs
+index 164884a79..cf6a01211 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/UnloadSceneInstruction.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/UnloadSceneInstruction.cs
+@@ -22,9 +22,17 @@ namespace Reptile
+ 			currentSceneASyncOperation = sceneLoader.UnloadScene(sceneName);
+ 			yield return currentSceneASyncOperation;
+ 			FinishLoading();
++#if UNITY_ANDROID && !UNITY_EDITOR
++			// Pass 8 / P8-07: await the native asset-unload walk instead of firing
++			// it and racing the next instruction's parallel bundle reads. The old
++			// arbitrary 0.25 s sleep is unnecessary once completion is awaited.
++			CleanupReferences();
++			yield return Resources.UnloadUnusedAssets();
++#else
+ 			yield return new WaitForSeconds(0.25f);
+ 			CleanupReferences();
+ 			Resources.UnloadUnusedAssets();
++#endif
+ 			if (!sceneNameToSetActive.Equals(string.Empty))
+ 			{
+ 				SetSceneActive(sceneNameToSetActive);

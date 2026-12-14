@@ -1,0 +1,74 @@
+# Build artefacts and local state — never commit these.
+Library/
+Temp/
+Obj/
+Logs/
+UserSettings/
+MemoryCaptures/
+Recordings/
+Build/
+Builds/
+*.csproj
+*.sln
+*.suo
+*.user
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# Local build / working directories produced by docs/BUILDING.md and
+# scripts/build-from-gog.sh. Root-scoped so they never shadow tree content.
+/builds/
+/release/
+/decompiled/
+/exports/
+/logs/
+/brc-build-work/
+
+# Converted assets / bundles / APKs (all generated locally from your own copy).
+# Leading slashes keep these root-scoped so they never shadow unity/Assets/.
+/converted/
+/Assets/
+/Languages/
+/AndroidAssetBundles/
+*.apk
+*.aab
+*.obb
+*.unitypackage
+
+# Donor pack binaries (published on the Releases page instead)
+brc-android-donor-pack.zip
+*.zip
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+
+# Keystores — NEVER commit these
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.sign*
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*~
+*.swp
+.idea/
+.vscode/
+
+# Patches are text and ARE tracked — do not add patches/ here.

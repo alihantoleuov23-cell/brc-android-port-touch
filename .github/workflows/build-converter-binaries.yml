@@ -1,0 +1,65 @@
+# GitHub Actions workflow for the frozen converter binaries.
+# Canonical source: tools/brc-android-convert/packaging/github-workflow.yml
+# In the clean-room repository this file is deployed as
+# .github/workflows/build-converter-binaries.yml.
+
+name: build-converter-binaries
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.tag }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows is the primary end-user platform (GOG installs are Windows).
+          - os: windows-latest
+            tag: win64
+          # Oldest runner with a glibc floor that covers SteamOS/Steam Deck and
+          # mainstream distributions.  PyInstaller does not cross-compile.
+          - os: ubuntu-22.04
+            tag: linux-x86_64
+          # macOS Intel and Apple Silicon are separate builds.
+          - os: macos-13
+            tag: macos-x86_64
+          - os: macos-14
+            tag: macos-arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The donor pack is a 5.3 MB binary and is intentionally NOT committed to
+      # the clean-room source repository.  Point BRC_DONOR_PACK_URL at a release
+      # asset (or upload it as a workflow artifact) to include it in the zip.
+      - name: Fetch donor pack (optional)
+        if: ${{ vars.BRC_DONOR_PACK_URL != '' }}
+        shell: bash
+        run: curl -fsSL "${{ vars.BRC_DONOR_PACK_URL }}" -o brc-android-donor-pack.zip
+
+      # The release lane ships onedir only (decision 2026-12-11).  The builder
+      # still supports --onefile for optional/manual builds.
+      - name: Build converter binaries
+        run: >-
+          python tools/brc-android-convert/packaging/build.py
+          --onedir
+          --outdir build/converter-binaries
+          --tag ${{ matrix.tag }}
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: brc-android-convert-${{ matrix.tag }}
+          path: build/converter-binaries/*.zip
+          if-no-files-found: error

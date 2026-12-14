@@ -1,0 +1,690 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!200 &20000000
+ShaderVariantCollection:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: BRCGameplayShaders
+  m_Shaders:
+  - first: {fileID: 46, guid: 0000000000000000f000000000000000, type: 0}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 211, guid: 0000000000000000f000000000000000, type: 0}
+    second:
+      variants:
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: c81d83de86ac40844a5461ddc51fc160, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: dcd52b0b187b57b498077df572a9c698, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: c8f9368b9452398489a8047b8de11deb, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: 7f1a3bf7aff5d364c9dfb335da501aee, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: 19a2d1d5fda750040a53305a23d10bcb, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: d4fc93752120a864794dafd28e90a4db, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 3e73517596ac8d242afca27d897a0351, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: df070b06bb3235f49bfc0ea6d53c4098, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL _BRC_EMISSION
+        passType: 4
+  - first: {fileID: 4800000, guid: 59221c3974f3e224a875614d236b606f, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN
+          SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN
+          SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL _BRC_EMISSION
+        passType: 4
+  - first: {fileID: 4800000, guid: dfed5f467503c134193f655ae1d565f8, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: e9a78b31fae5ef349b37188918078e60, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: 50d0b1be0f5ac904a90fae2d6533f7a5, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: INSTANCING_ON
+        passType: 0
+      - keywords: INSTANCING_ON LOD_FADE_CROSSFADE
+        passType: 0
+      - keywords: LOD_FADE_CROSSFADE
+        passType: 0
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN
+          SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: INSTANCING_ON LOD_FADE_CROSSFADE SHADOWS_DEPTH
+        passType: 8
+      - keywords: INSTANCING_ON SHADOWS_DEPTH
+        passType: 8
+      - keywords: LOD_FADE_CROSSFADE SHADOWS_DEPTH
+        passType: 8
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: ef53b449cbb09af43a31625a125a17c5, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN
+          SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN
+          SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LIGHTMAP_ON SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON LOD_FADE_CROSSFADE _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL INSTANCING_ON _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL _BRC_EMISSION
+        passType: 4
+      - keywords: INSTANCING_ON SHADOWS_DEPTH
+        passType: 8
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: b950559dc06840b47b1a8277b3b7dd28, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 8151d8f090a78004494ffd29d55c083b, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: b99adb2f7123c9b468210b54979ca2cd, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: 424e5566fa98f444a820c77f7877f012, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 026d04958812fc44dace00e1da8a6962, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: 87c33733349775d46bbf322432205c58, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 83bd6bf935a99764e9afa400cd824718, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: 25b6b9af1e3101e40a769da580fd77f7, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: 869960f033a90ee4b98ee04e41855fc5, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: b8db77aa9bc3d894d8db5c678266bcac, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: f3cf5497c8a0fd94aacb35536e3e78d3, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 07aaf688f2fe72549a93a650e8a24d60, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: LOD_FADE_CROSSFADE SHADOWS_DEPTH
+        passType: 8
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: bed5a5635a169294a9e382874d43527b, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 8f6048f7723e1b94f80e0b2a6fdddbcf, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 6edc24f408a5fe3479666e51bdbe025d, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: ff9cde6f07798d7409a32355e3205bf4, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: c10619ea568cda54db72faed6481f371, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: e40516decbfd9794ba923ea16cf0bf73, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: LOD_FADE_CROSSFADE
+        passType: 0
+  - first: {fileID: 4800000, guid: 2440a7a114a0f1e4da7fc8caf57e1765, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: f0dfea387be0eab4dae7d24d7badac0c, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: 36c5af2cbef749b428a0b4de0fa8b43a, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: 1841ab08dcf206843ac33a563750b413, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: SHADOWS_DEPTH
+        passType: 8
+  - first: {fileID: 4800000, guid: 33e0d8f7746abc540bb1cb9e799666cb, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+  - first: {fileID: 4800000, guid: 94965d04232611d4e8d0e9e8efd7ce61, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: b3ef9f4ba1f41f540bef0392b8baf2b4, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 23c7afd37d2f6ad4c838f075d076fd5d, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: e77574bf889c6364dbe361d27f913fad, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL _BRC_EMISSION
+        passType: 4
+  - first: {fileID: 4800000, guid: 8d627d587c7df364c979689ffa37eac8, type: 3}
+    second:
+      variants:
+      - keywords: DIRECTIONAL
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SCREEN SHADOWS_SHADOWMASK
+          _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON LOD_FADE_CROSSFADE SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SCREEN SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK
+        passType: 4
+      - keywords: DIRECTIONAL LIGHTMAP_ON SHADOWS_SHADOWMASK _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL LOD_FADE_CROSSFADE _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN
+        passType: 4
+      - keywords: DIRECTIONAL SHADOWS_SCREEN _BRC_EMISSION
+        passType: 4
+      - keywords: DIRECTIONAL _BRC_EMISSION
+        passType: 4
+  - first: {fileID: 4800000, guid: 4df9f5982bbfaed429c175e32da7a7d2, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 3f17520554f57664f8816cb76c3c6f19, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+  - first: {fileID: 4800000, guid: 05a49e5bfcfc44019f1142ee241ad108, type: 3}
+    second:
+      variants:
+      - keywords: 
+        passType: 0
+      - keywords: SHADOWS_SINGLE_CASCADE
+        passType: 0
+      - keywords: SHADOWS_SPLIT_SPHERES
+        passType: 0

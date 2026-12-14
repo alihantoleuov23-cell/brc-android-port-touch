@@ -1,0 +1,75 @@
+diff --git a/Assets/Scripts/Assembly-CSharp/Rewired/InputManager.cs b/Assets/Scripts/Assembly-CSharp/Rewired/InputManager.cs
+index 100be94dd..cf071b21c 100644
+--- a/Assets/Scripts/Assembly-CSharp/Rewired/InputManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Rewired/InputManager.cs
+@@ -40,9 +40,17 @@ namespace Rewired
+ 			{
+ 				_ = string.Empty;
+ 			}
+-			platform = Platform.Windows;
++			platform = Platform.Unknown;
+ 			scriptingBackend = ScriptingBackend.Mono;
+ 			scriptingAPILevel = ScriptingAPILevel.Net46;
++#if !UNITY_ANDROID
++			// This InputManager asset was authored for Windows (Rewired_Windows /
++			// DirectInput backends, excluded from Android builds). On Android keep
++			// Unknown so Rewired_Core stays on its Unity-input fallback path instead
++			// of probing Windows native input; gameplay input is served by
++			// AndroidGamepadInput.
++			platform = Platform.Windows;
++#endif
+ 		}
+ 
+ 		protected override void CheckRecompile()
+diff --git a/Assets/Scripts/Assembly-CSharp/Rewired/Utils/ExternalTools.cs b/Assets/Scripts/Assembly-CSharp/Rewired/Utils/ExternalTools.cs
+index ea7ac578b..aa692f378 100644
+--- a/Assets/Scripts/Assembly-CSharp/Rewired/Utils/ExternalTools.cs
++++ b/Assets/Scripts/Assembly-CSharp/Rewired/Utils/ExternalTools.cs
+@@ -2,9 +2,18 @@ using System;
+ using System.Collections.Generic;
+ using System.ComponentModel;
+ using Rewired.Internal;
++#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
++// Windows-only Rewired backends (Rewired_Windows.dll /
++// Rewired_Windows_Functions.dll). FixWindowsOnlyPlugins.cs enables them on
++// StandaloneWindows64 ONLY (Editor/Android/iOS/Linux64 disabled), so these
++// namespaces exist only for Windows targets. Guarding on !UNITY_ANDROID
++// would break StandaloneLinux64 now that the DLLs are excluded there.
+ using Rewired.Internal.Windows;
++#endif
+ using Rewired.Utils.Interfaces;
++#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+ using Rewired.Utils.Platforms.Windows;
++#endif
+ using UnityEngine;
+ using UnityEngine.UI;
+ 
+@@ -55,7 +64,18 @@ namespace Rewired.Utils
+ 
+ 		public object GetPlatformInitializer()
+ 		{
++#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+ 			return Main.GetPlatformInitializer();
++#else
++			// No Rewired platform backend for this target: Android has no
++			// Rewired Android module in this project, and Rewired_Windows*.dll
++			// is excluded on StandaloneLinux64/iOS (see
++			// FixWindowsOnlyPlugins.cs), so Main does not exist there. Null
++			// keeps the shim compiling; on Android the live path is
++			// AndroidGamepadInput. If the Rewired InputManager runs on an
++			// unsupported target, logcat will show it.
++			return null;
++#endif
+ 		}
+ 
+ 		public string GetFocusedEditorWindowTitle()
+@@ -124,7 +144,9 @@ namespace Rewired.Utils
+ 
+ 		public void WindowsStandalone_ForwardRawInput(IntPtr rawInputHeaderIndices, IntPtr rawInputDataIndices, uint indicesCount, IntPtr rawInputData, uint rawInputDataSize)
+ 		{
++#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+ 			Functions.ForwardRawInput(rawInputHeaderIndices, rawInputDataIndices, indicesCount, rawInputData, rawInputDataSize);
++#endif
+ 		}
+ 
+ 		public bool UnityUI_Graphic_GetRaycastTarget(object graphic)

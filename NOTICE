@@ -1,0 +1,158 @@
+Bomb Rush Cyberfunk — Android (ARM64) community port
+NOTICE / Legal & Attribution
+=============================================================
+
+1. UNOFFICIAL COMMUNITY PROJECT
+------------------------------
+This project is an unofficial, fan-made, non-commercial community effort to
+run Bomb Rush Cyberfunk on Android ARM64 devices. It is **not affiliated with,
+endorsed by, sponsored by, or supported by Team Reptile B.V.** in any way.
+"Bomb Rush Cyberfunk", its characters, its soundtrack, its artwork, its levels,
+its text and all related trademarks and copyrights are the property of
+Team Reptile B.V. and its licensors.
+
+Nothing in this repository grants you any right to Bomb Rush Cyberfunk itself.
+
+
+2. YOU MUST OWN THE GAME
+------------------------
+This repository contains **zero** Bomb Rush Cyberfunk game data. There are no
+textures, meshes, audio clips, fonts, levels, animations, localized text,
+compiled game assemblies, or Windows/Android game binaries here.
+
+To use anything in this project you must already own a **legally acquired,
+DRM-free GOG Windows copy** of Bomb Rush Cyberfunk. Both of the following GOG
+builds are supported as conversion sources:
+
+  * `1.0.19975` — Unity `2021.3.27f1` (identical engine to the shipped player)
+  * `1.0.20385` — Unity `2021.3.20f1`
+
+Obtain the game legally from GOG.com. Piracy is not supported, and this project
+will never distribute, mirror, or link to game data.
+
+
+3. LICENSING OF OUR ORIGINAL WORK
+---------------------------------
+All original work authored for this port — the `AndroidPort` C# runtime layer,
+the `AndroidPort` Unity Editor tooling, the Android Java SAF importer, the
+re-authored shaders, the `brc-android-convert` Python converter, and every
+script in `scripts/` — is licensed to you under the
+
+    PolyForm Noncommercial License 1.0.0
+
+The full, verbatim license text is in `LICENSE` at the repository root.
+In short: you may use, modify and share this work for **any noncommercial
+purpose**, and you must keep this NOTICE and the `LICENSE` file alongside any
+copy you distribute. Commercial use is not granted.
+
+Copyright (c) 2026 the Bomb Rush Cyberfunk Android port contributors.
+
+
+4. THE 48 CLEAN-ROOM SHADERS
+----------------------------
+`unity/Assets/AssetBundles/common_game_shaders/Shader/` contains **48 shaders
+that were written from scratch for this port**. They are behavioural
+re-implementations targeting OpenGL ES 3.0 / Vulkan on mobile Adreno GPUs.
+None of them is a copy of any Team Reptile shader source; the original project
+shipped compiled DXBC bytecode only, and no shader source was ever available.
+
+They break down as:
+
+  * **42 Bomb Rush Cyberfunk gameplay shaders** — pure behavioural
+    re-implementations covering the cel/outline character family, the nine
+    `Reptile/Ambient Environment*` world-lighting variants, graffiti
+    swirl/marker/dream effects, dissolve/explosion, water and Osaka
+    atmosphere, panoramic skyboxes, minimap/light/sprite/collectable effects,
+    and the lens-flare/sun-flare chain.
+
+  * **6 third-party tool interface re-implementations** — thin shader
+    interfaces re-implemented from their *documented* rendering behaviour so
+    that the shipped third-party components keep working on Android:
+      - EasyDecal (Sycoforge): `Easy Decal/ED Standard (Metallic, Vertex Alpha,
+        Cutoff)`, `Easy Decal/Unlit/ED Alpha`
+      - Graphy: `Graphy/Graph Mobile`, `Graphy/Graph Standard`
+      - ProBuilder (Unity Technologies): `ProBuilder/Standard Vertex Color`,
+        `ProBuilder/Unlit Solid Color`
+
+Additionally, `unity/Assets/Shaders/Hidden_BRC-ScreenSpaceShadows.shader` is an
+original implementation of the Built-in Render Pipeline screen-space shadow
+collection contract (the four `HardShadow` / `PCF_SOFT` subshader/pass entry
+points Unity requires), authored for this port.
+
+All 49 shaders above are covered by PolyForm Noncommercial License 1.0.0.
+
+
+5. SEPARATE GITHUB RELEASE ARTIFACTS
+------------------------------------
+The **GitHub Releases** page publishes binary artifacts that are *not* part of
+this source repository. See `docs/CLEANROOM.md` for the full provenance matrix.
+In particular:
+
+  * **`brc-android-donor-pack.zip` (~5.3 MiB)** contains Unity **built-in and
+    UPM-package compiled shaders** (e.g. `Standard`, `Particles/Standard Unlit`,
+    `Skybox/*`, `Nature/Terrain/*`, `Legacy Shaders/*`, `TextMeshPro/*`,
+    `Hidden/PostProcessing/*`) plus the Post Processing Stack v2 compute
+    shaders. Those compiled blobs are extracted at build time from a Unity
+    `2021.3.27f1` Android build performed by the project maintainers, and their
+    use is governed by the **Unity Companion License** (and, for TextMesh Pro
+    and the Post Processing Stack, their respective Unity package licenses).
+    They are redistributed only as the minimal set of *engine* shaders needed
+    for the already-installed Unity runtime to render the user's own converted
+    assets. No Bomb Rush Cyberfunk shader, texture, mesh, audio clip or script
+    is present in the donor pack.
+
+  * **`brc-android-v1.0.0.apk`** is the thin Android player. It contains
+    **zero** Bomb Rush Cyberfunk art, audio, text, level or font data: no
+    textures, no meshes, no music, no `.fods` localization files. It is the
+    Unity runtime plus this portable `AndroidPort` layer. All gameplay content
+    is generated locally on your machine from your own GOG copy by
+    `brc-android-convert`.
+
+
+6. THIRD-PARTY OPEN-SOURCE DEPENDENCIES (converter)
+---------------------------------------------------
+`brc-android-convert` depends on the following open-source packages. They are
+installed from PyPI by the user; none of their code is vendored here.
+
+  * **UnityPy** — MIT License — https://github.com/K0lb3/UnityPy
+  * **Pillow (PIL)** — MIT-CMU / HPND License —
+    https://python-pillow.org/
+  * **astc-encoder-py** — Apache License 2.0 — https://github.com/K0lb3/astc-encoder-py
+    (Python bindings around ARM's **astc-encoder**, Apache License 2.0,
+    https://github.com/ARM-software/astc-encoder)
+  * **lz4** — BSD 3-Clause License — https://github.com/python-lz4/python-lz4
+  * **texture2ddecoder** — MIT License — https://github.com/K0lb3/texture2ddecoder
+
+Their full license texts ship with each package, and can be reviewed with
+`pip show -f <package>` / `pip download`. Nothing in `LICENSE` modifies,
+restricts or replaces those licenses.
+
+
+7. THIRD-PARTY COMPONENTS IN THE SHIPPED APK
+--------------------------------------------
+The Android player is built against libraries that are already part of the
+original game distribution and of the Unity engine. No additional commercial
+component is redistributed by this project beyond what the user's own GOG copy
+and the Unity runtime already contain. Notably:
+
+  * **Rewired** (Guavaman Enterprises) — input abstraction already present in
+    the original game. This port only adds a *shim* that mirrors Rewired state
+    plus a legacy-`Input` fallback for the Android gamepad; no Rewired source is
+    distributed.
+  * **DOTween / DOTween Pro** (Demigiant), **EasyDecal** (Sycoforge),
+    **TextMesh Pro**, **ProBuilder**, **Timeline**, **Unity Post Processing
+    Stack v2**, **Unity AI Navigation** — Unity packages/plugins already used
+    by the original game; this project ships no source from them.
+  * **Unity Engine** runtime (`libunity.so`, `libil2cpp.so`) — governed by the
+    Unity Terms of Service / Unity Companion License as applicable.
+
+
+8. NO WARRANTY / NO LIABILITY
+-----------------------------
+This project is provided "as is", without warranty of any kind, express or
+implied. To the maximum extent permitted by law, the authors are not liable for
+any claim, damages or other liability arising from the use of this software.
+Running this project against a copy of the game that you do not own may violate
+copyright law and the game's EULA; that is your responsibility alone.
+
+See `LICENSE` (PolyForm Noncommercial License 1.0.0) for the binding terms.

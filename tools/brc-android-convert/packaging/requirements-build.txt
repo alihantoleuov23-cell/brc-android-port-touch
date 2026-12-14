@@ -1,0 +1,15 @@
+# Build-time requirements for the standalone (PyInstaller) converter binary.
+#
+# The runtime requirements stay pinned in ../requirements.txt.  Everything is
+# installed into a throw-away virtualenv by packaging/build.py; nothing here is
+# needed by the normal `python -m "brc-android-convert"` workflow.
+
+-r ../requirements.txt
+
+# Frozen-binary toolchain (pinned for reproducible CI builds).
+pyinstaller==6.16.0
+pyinstaller-hooks-contrib==2026.11
+
+# Packaging/build support (setuptools is also the package's build backend).
+setuptools>=68
+wheel

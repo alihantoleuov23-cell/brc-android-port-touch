@@ -1,0 +1,12 @@
+diff --git a/Assets/MonoBehaviour/coreAssetBundleCollection.asset b/Assets/MonoBehaviour/coreAssetBundleCollection.asset
+index fe1e3fdfb..2dc7e5f88 100644
+--- a/Assets/MonoBehaviour/coreAssetBundleCollection.asset
++++ b/Assets/MonoBehaviour/coreAssetBundleCollection.asset
+@@ -14,6 +14,7 @@ MonoBehaviour:
+   m_EditorClassIdentifier:
+   assetBundleCollectionName: core
+   assetBundleNames:
++  - common_game_shaders
+   - coreassets
+   - core
+   - music

@@ -1,0 +1,1602 @@
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/GameInput.cs b/Assets/Scripts/Assembly-CSharp/Reptile/GameInput.cs
+index 2b716f8cb..f965961c2 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/GameInput.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/GameInput.cs
+@@ -64,6 +64,14 @@ namespace Reptile
+ 
+ 			public Pole axisContribution;
+ 
++			// Axis half (Full/Positive/Negative) and polarity of an Axis-type
++			// binding. Default(Full/false) is the pre-version-2 behaviour, so
++			// v0/v1 saves load exactly as before. Persisted by InputSettings
++			// v2 so Android split-axis remaps (D-Pad halves) survive save/load.
++			public AxisRange axisRange;
++
++			public bool invert;
++
+ 			public ControllerActionElementSaveMap(int actionId, KeyCode keyCode, int elementIdentifierId, ControllerElementType elementType, Pole axisContribution)
+ 			{
+ 				this.actionId = actionId;
+@@ -71,6 +79,19 @@ namespace Reptile
+ 				this.elementIdentifierId = elementIdentifierId;
+ 				this.elementType = elementType;
+ 				this.axisContribution = axisContribution;
++				axisRange = AxisRange.Full;
++				invert = false;
++			}
++
++			public ControllerActionElementSaveMap(int actionId, KeyCode keyCode, int elementIdentifierId, ControllerElementType elementType, Pole axisContribution, AxisRange axisRange, bool invert)
++			{
++				this.actionId = actionId;
++				this.keyCode = keyCode;
++				this.elementIdentifierId = elementIdentifierId;
++				this.elementType = elementType;
++				this.axisContribution = axisContribution;
++				this.axisRange = axisRange;
++				this.invert = invert;
+ 			}
+ 		}
+ 
+@@ -127,17 +148,55 @@ namespace Reptile
+ 			this.rewiredInputManagerPrefab = rewiredInputManagerPrefab;
+ 			this.saveManager = saveManager;
+ 			this.platform = platform;
++#if UNITY_ANDROID
++			// Rewired ships no Android platform backend in this project
++			// (ExternalTools.GetPlatformInitializer returns null; see
++			// Rewired/InputManager.DetectPlatform). If the InputManager prefab
++			// fails to initialise on device, keep the game alive: every poll
++			// accessor below is null-safe and gameplay input falls back to
++			// AndroidGamepadInput (Legacy Input Manager).
++			try
++			{
++				InitializeRewiredPrefab();
++				InitializeRewiredParameters();
++				InitializeFirstRewiredPlayer();
++			}
++			catch (Exception exception)
++			{
++				Debug.LogWarning("[Android] Rewired init failed, using AndroidGamepadInput fallback: " + exception.GetType().Name + ": " + exception.Message);
++				firstRewiredPlayer = null;
++			}
++#else
+ 			InitializeRewiredPrefab();
+ 			InitializeRewiredParameters();
+ 			InitializeFirstRewiredPlayer();
++#endif
+ 			rewiredControllerGuidHandler = ControllerGuidHandlerFactory.CreateRewiredControllerGuidHandler(inputControllerGuidData, platform);
+ 			rewiredControllerHandler = new RewiredControllerHandler(firstRewiredPlayer, rewiredControllerGuidHandler, platform);
+ 			rewiredMappingHandler = new RewiredMappingHandler(rewiredControllerHandler, firstRewiredPlayer, rewiredControllerGuidHandler, platform);
+ 			rewiredRemappingHandler = new RewiredRemappingHandler(rewiredControllerHandler);
++#if UNITY_ANDROID
++			// Only hook Rewired when it actually initialised (see try/catch above).
++			// Unconditional subscription is harmless, but SetupStartInputMaps pokes
++			// player controller maps and must not run against a dead Rewired.
++			if (ReInput.isReady)
++			{
++				ReInput.ControllerConnectedEvent += OnRewiredControllerConnected;
++				ReInput.ControllerDisconnectedEvent += OnRewiredControllerDisconnected;
++				ReInput.ControllerPreDisconnectEvent += OnRewiredControllerPreDisconnect;
++				SetupStartInputMaps();
++				// Probe first: the Legacy-input fallback and the telemetry line both
++				// want the resolved Unity joystick slot / trigger capabilities.
++				AndroidPort.AndroidInputDeviceProbe.Refresh();
++				ReapplyAndroidInputFixes();
++			}
++			Debug.Log(AndroidPort.AndroidGamepadInput.DescribeInputPath(ReInput.isReady, firstRewiredPlayer != null));
++#else
+ 			ReInput.ControllerConnectedEvent += OnRewiredControllerConnected;
+ 			ReInput.ControllerDisconnectedEvent += OnRewiredControllerDisconnected;
+ 			ReInput.ControllerPreDisconnectEvent += OnRewiredControllerPreDisconnect;
+ 			SetupStartInputMaps();
++#endif
+ 		}
+ 
+ 		public void Dispose()
+@@ -158,28 +217,698 @@ namespace Reptile
+ 			List<ControllerSaveMap> savedMaps = inputSettings.savedMaps;
+ 			for (int i = 0; i < savedMaps.Count; i++)
+ 			{
+-				rewiredMappingHandler.AddSavedControllerMapToPlayer(savedMaps[i]);
++				ControllerSaveMap savedMap = savedMaps[i];
++				rewiredMappingHandler.AddSavedControllerMapToPlayer(savedMap);
++#if UNITY_ANDROID
++				// A restored v3 joystick map IS the user's layout: stamp it before
++				// the canonicalisation pass so it is never overwritten.
++				MarkAndroidUserControllerMap(savedMap.controllerType, savedMap.controllerId, savedMap.mapCategoryId, savedMap.playerId);
++#endif
+ 			}
++#if UNITY_ANDROID
++			// Fresh/default maps still carry the template (DirectInput) element ids;
++			// this rewrites them to the canonical Android layout.
++			ReapplyAndroidInputFixes();
++#endif
+ 		}
+ 
+ 		public float GetAxis(int actionId, int playerId = 0)
+ 		{
+-			return GetRewiredPlayer(playerId)?.GetAxis(actionId) ?? 0f;
++#if UNITY_ANDROID
++			// Phase 5 virtual-overlay seam: one static bool read while the
++			// overlay is disabled (the default), and the injected value only
++			// wins when it actually drives the axis.
++			if (AndroidPort.VirtualAndroidInput.Shared.Enabled)
++			{
++				float virtualValue = AndroidPort.VirtualAndroidInput.Shared.GetAxis(actionId);
++				if (!Mathf.Approximately(virtualValue, 0f))
++				{
++					return virtualValue;
++				}
++			}
++#endif
++			Rewired.Player rewiredPlayer = GetRewiredPlayer(playerId);
++			if (rewiredPlayer != null)
++			{
++				return rewiredPlayer.GetAxis(actionId);
++			}
++#if UNITY_ANDROID
++			// Rewired unavailable: the Legacy-input adapter is the only source.
++			return AndroidPort.AndroidGamepadInput.GetAxis(actionId);
++#else
++			return 0f;
++#endif
+ 		}
+ 
+ 		public float GetAxisPreviousFrame(int action, int playerId = 0)
+ 		{
+-			return GetRewiredPlayer(playerId)?.GetAxisPrev(action) ?? 0f;
++#if UNITY_ANDROID
++			// Virtual axes are continuous (the overlay rewrites them every
++			// frame), so the current virtual value stands in for the previous
++			// one; the physical fallback tracks real frame samples below.
++			if (AndroidPort.VirtualAndroidInput.Shared.Enabled)
++			{
++				float virtualValue = AndroidPort.VirtualAndroidInput.Shared.GetAxis(action);
++				if (!Mathf.Approximately(virtualValue, 0f))
++				{
++					return virtualValue;
++				}
++			}
++#endif
++			Rewired.Player rewiredPlayer = GetRewiredPlayer(playerId);
++			if (rewiredPlayer != null)
++			{
++				return rewiredPlayer.GetAxisPrev(action);
++			}
++#if UNITY_ANDROID
++			return AndroidPort.AndroidGamepadInput.GetAxisPreviousFrame(action);
++#else
++			return 0f;
++#endif
++		}
++
++#if UNITY_ANDROID
++		// Button-style actions a virtual overlay can inject. GetAnyButtonNew
++		// needs them because IAndroidInputSource has no "any button" query.
++		private static readonly int[] VirtualButtonActions =
++		{
++			TRInputId.jump, TRInputId.slide, TRInputId.spray, TRInputId.switchStyle,
++			TRInputId.trick1, TRInputId.trick2, TRInputId.trick3, TRInputId.walk,
++			TRInputId.dance, TRInputId.boost, TRInputId.pause,
++			TRInputId.menuConfirm, TRInputId.menuCancel, TRInputId.menuCycleLeft,
++			TRInputId.menuCycleRight, TRInputId.menuReset, TRInputId.menuSkip,
++			TRInputId.PhoneSelect, TRInputId.PhoneReturn, TRInputId.PhoneMoveUp,
++			TRInputId.PhoneMoveRight, TRInputId.PhoneMoveDown, TRInputId.PhoneMoveLeft,
++			TRInputId.PhoneRemove, TRInputId.GraffitiGameCancel, TRInputId.RemappingCancel
++		};
++
++		private static bool AnyVirtualButtonDown()
++		{
++			AndroidPort.VirtualAndroidInput source = AndroidPort.VirtualAndroidInput.Shared;
++			for (int i = 0; i < VirtualButtonActions.Length; i++)
++			{
++				if (source.GetButtonDown(VirtualButtonActions[i]))
++				{
++					return true;
++				}
++			}
++			return false;
++		}
++
++		// ==================================================================
++		// Canonical Android gamepad maps — the single root-cause fix.
++		// ==================================================================
++		//
++		// Rewired ships WITHOUT its Android backend in this project (the GOG
++		// build carries Windows-only Rewired_Core.dll, Rewired/InputManager.cs
++		// falls back to Platform.Unknown), so every physical pad ends up on the
++		// zero-GUID ("UNKNOWN") template maps of the Rewired Input Manager
++		// prefab: maps 30 (gameplay), 31 (menu), 32 (debug), 33 (graffiti),
++		// 35 (remapping) and 37 (phone). Those maps were authored against
++		// DIRECTINPUT element ids, where:
++		//
++		//   buttons 32..45 = A, B, X, Y, LB, RB, LT, RT, Start, Back,
++		//                    D-Pad Up, D-Pad Right, D-Pad Down, D-Pad Left
++		//   axes    4/5    = the two analog triggers
++		//
++		// Unity's documented, universal Android mapping reuses the SAME numeric
++		// space for DIFFERENT physical controls (Rewired's Unity-input fallback
++		// element ids are literally "Axis N" for axes 0..31 and "Button N" for
++		// buttons 32+n — see Rewired_Core Consts.CreateElementIdentifier):
++		//
++		//   buttons 32..43 = A(32) B(33) X(34) Y(35) LB(36) RB(37)
++		//                    LT-digital(38) RT-digital(39) L3(40) R3(41)
++		//                    START(42) SELECT(43)
++		//   axes    0..5   = LeftX(0) LeftY(1) RightX(2) RightY(3)
++		//                    HAT_X(4) HAT_Y(5)        [-1 = Left/Up, +1 = Right/Down]
++		//   axes    11/12  = GAS(11, RT) BRAKE(12, LT)
++		//                    (Android has mirrored AXIS_RTRIGGER->GAS and
++		//                     AXIS_LTRIGGER->BRAKE since API 18, so axes 12/13
++		//                     in Unity's 1-based numbering are universal)
++		//
++		// That one mismatch — DirectInput ids interpreted as Android ids — was
++		// the root cause of EVERY "RP6 shim" this pass deletes:
++		//   * slide/boost were bound to HAT_X/HAT_Y, so the d-pad bled into
++		//     gameplay and the real LT/RT never reached the game,
++		//   * pause was bound to button 40 (= L3 on Android) so the stick click
++		//     opened the pause menu and START did nothing,
++		//   * the phone cursor was bound to buttons 42..45 (= START/SELECT/MODE),
++		//     so START opened the phone,
++		//   * the menu category bound the d-pad to buttons 42..45 instead of the
++		//     HAT axes, so the d-pad could not navigate menus.
++		//
++		// Fix strategy: rewrite each zero-GUID ControllerMap ONCE to the
++		// canonical Android layout, then let Rewired be the single authoritative
++		// poll source (no per-action fallback ORs in GetButton* any more).
++		//
++		// User remaps are preserved: a map restored from a v3 InputSettings save
++		// is stamped as user-owned before this pass can see it, and
++		// Reset-to-Defaults invalidates the stamp for the reset category so the
++		// canonical layout always comes back. A changed ControllerMap instance id
++		// (Rewired's LoadMap / layout manager can replace maps) invalidates the
++		// stamp automatically, so a replaced map is canonicalised again.
++		private const int AndroidElementLeftX = 0;
++		private const int AndroidElementLeftY = 1;
++		private const int AndroidElementRightX = 2;
++		private const int AndroidElementRightY = 3;
++		private const int AndroidElementHatX = 4;
++		private const int AndroidElementHatY = 5;
++		private const int AndroidElementGas = 11;
++		private const int AndroidElementBrake = 12;
++
++		private const int AndroidButtonA = 32;
++		private const int AndroidButtonB = 33;
++		private const int AndroidButtonX = 34;
++		private const int AndroidButtonY = 35;
++		private const int AndroidButtonLb = 36;
++		private const int AndroidButtonRb = 37;
++		private const int AndroidButtonLtDigital = 38;
++		private const int AndroidButtonRtDigital = 39;
++		private const int AndroidButtonL3 = 40;
++		private const int AndroidButtonR3 = 41;
++		private const int AndroidButtonStart = 42;
++		private const int AndroidButtonSelect = 43;
++
++		// Map categories that exist on a joystick in the Rewired Input Manager
++		// prefab. Everything else (modded categories) is left untouched.
++		private static readonly int[] AndroidJoystickMapCategories = { 0, 1, 3, 4, 5, 6 };
++
++		private struct AndroidMapStamp
++		{
++			public int playerId;
++			public int controllerId;
++			public int categoryId;
++			// The ControllerMap OBJECT (not an id): Rewired's LoadMap / layout
++			// manager can replace a map with a new instance that reuses the same
++			// map id, so only a reference comparison reliably detects "this is a
++			// different map now".
++			public ControllerMap map;
++		}
++
++		// Stamps of ControllerMap instances that must not be rewritten again:
++		// either already canonicalised by us, or restored from a user save.
++		private readonly List<AndroidMapStamp> androidMapStamps = new List<AndroidMapStamp>();
++
++		/// <summary>
++		/// Rewrites every zero-GUID ("UNKNOWN") joystick ControllerMap to the
++		/// canonical Unity Android gamepad layout. Idempotent and safe to call
++		/// from every map-mutation path: an unchanged map instance is skipped via
++		/// <see cref="androidMapStamps"/>, and a map that was restored from a v3
++		/// user save was stamped beforehand, so user remaps are never clobbered.
++		/// </summary>
++		public void ApplyAndroidStandardGamepadMaps()
++		{
++			if (!ReInput.isReady)
++			{
++				return;
++			}
++			int rewritten = ApplyAndroidStandardGamepadMapsForPlayer(firstRewiredPlayer);
++			// Player 0 is usually reached twice through AllPlayers (Rewired's
++			// player ids are 1-based while GetPlayer() also accepts an index), but
++			// the stamp check makes the second visit a no-op.
++			IList<Rewired.Player> allPlayers = ReInput.players.AllPlayers;
++			for (int i = 0; i < allPlayers.Count; i++)
++			{
++				Rewired.Player player = allPlayers[i];
++				if (player == null || player == firstRewiredPlayer)
++				{
++					continue;
++				}
++				rewritten += ApplyAndroidStandardGamepadMapsForPlayer(player);
++			}
++			if (rewritten > 0)
++			{
++				Debug.Log("[Android] canonical gamepad maps applied to " + rewritten + " UNKNOWN-template controller map(s).");
++			}
++		}
++
++		private int ApplyAndroidStandardGamepadMapsForPlayer(Rewired.Player player)
++		{
++			if (player == null)
++			{
++				return 0;
++			}
++			int rewritten = 0;
++			IList<Joystick> joysticks = player.controllers.Joysticks;
++			for (int stickIndex = 0; stickIndex < joysticks.Count; stickIndex++)
++			{
++				Joystick stick = joysticks[stickIndex];
++				if (stick == null)
++				{
++					continue;
++				}
++				if (stick.hardwareTypeGuid != Guid.Empty)
++				{
++					// Named templates were authored for their own hardware and are
++					// correct as-is; only the UNKNOWN template carries the
++					// DirectInput element ids.
++					continue;
++				}
++				IList<ControllerMap> maps = player.controllers.maps.GetMaps(ControllerType.Joystick, stick.id);
++				for (int mapIndex = 0; mapIndex < maps.Count; mapIndex++)
++				{
++					ControllerMap map = maps[mapIndex];
++					if (map == null || map.hardwareGuid != Guid.Empty)
++					{
++						continue;
++					}
++					if (!IsCanonicalAndroidMapCategory(map.categoryId))
++					{
++						continue;
++					}
++					if (IsAndroidMapStampCurrent(player.id, stick.id, map.categoryId, map))
++					{
++						continue;
++					}
++					if (WriteCanonicalAndroidMap(map, stick))
++					{
++						StampAndroidMap(player.id, stick.id, map.categoryId, map);
++						rewritten++;
++					}
++				}
++			}
++			return rewritten;
++		}
++
++		// Self-heals the canonical Y inversion on zero-GUID ("UNKNOWN") pads.
++		// A v3 save written by an earlier build can hold invert=false on the
++		// full-axis stick bindings (CreateBindingElementAssignment used to force
++		// full axes to invert:false), and that restored map is stamped as a
++		// user map, so ApplyAndroidStandardGamepadMaps() never rewrites it.
++		// Re-assert invert=true for exactly the canonical left-stick full-axis
++		// moveY (element 1) and menuY (element 1 or HAT_Y = 5) bindings, and
++		// nothing else: split-axis D-Pad remaps, other actions and named
++		// (non-zero-GUID) hardware keep whatever polarity their save/template
++		// carries. Idempotent: only writes bindings that are un-inverted.
++		private void EnsureAndroidCanonicalYInvert()
++		{
++			int healed = EnsureAndroidCanonicalYInvertForPlayer(firstRewiredPlayer);
++			// Player 0 is usually reached twice through AllPlayers; the healed
++			// check makes the second visit a no-op.
++			IList<Rewired.Player> allPlayers = ReInput.players.AllPlayers;
++			for (int i = 0; i < allPlayers.Count; i++)
++			{
++				Rewired.Player player = allPlayers[i];
++				if (player == null || player == firstRewiredPlayer)
++				{
++					continue;
++				}
++				healed += EnsureAndroidCanonicalYInvertForPlayer(player);
++			}
++			if (healed > 0)
++			{
++				Debug.Log("[Android] canonical Y-invert restored on " + healed + " full-axis binding(s).");
++			}
++		}
++
++		private static int EnsureAndroidCanonicalYInvertForPlayer(Rewired.Player player)
++		{
++			if (player == null)
++			{
++				return 0;
++			}
++			int healed = 0;
++			IList<Joystick> joysticks = player.controllers.Joysticks;
++			for (int stickIndex = 0; stickIndex < joysticks.Count; stickIndex++)
++			{
++				Joystick stick = joysticks[stickIndex];
++				if (stick == null || stick.hardwareTypeGuid != Guid.Empty)
++				{
++					continue;
++				}
++				IList<ControllerMap> maps = player.controllers.maps.GetMaps(ControllerType.Joystick, stick.id);
++				for (int mapIndex = 0; mapIndex < maps.Count; mapIndex++)
++				{
++					ControllerMap map = maps[mapIndex];
++					if (map == null || map.hardwareGuid != Guid.Empty || !IsCanonicalAndroidMapCategory(map.categoryId))
++					{
++						continue;
++					}
++					healed += EnsureAndroidCanonicalYInvertForMap(map);
++				}
++			}
++			return healed;
++		}
++
++		private static int EnsureAndroidCanonicalYInvertForMap(ControllerMap map)
++		{
++			int healed = 0;
++			ActionElementMap[] elementMaps = map.GetElementMaps();
++			for (int i = 0; i < elementMaps.Length; i++)
++			{
++				ActionElementMap elementMap = elementMaps[i];
++				if (elementMap == null || elementMap.elementType != ControllerElementType.Axis || elementMap.axisRange != AxisRange.Full || elementMap.invert)
++				{
++					continue;
++				}
++				bool isMoveY = elementMap.actionId == TRInputId.moveY && elementMap.elementIdentifierId == AndroidElementLeftY;
++				bool isMenuY = elementMap.actionId == TRInputId.menuY && (elementMap.elementIdentifierId == AndroidElementLeftY || elementMap.elementIdentifierId == AndroidElementHatY);
++				if (!isMoveY && !isMenuY)
++				{
++					continue;
++				}
++				elementMap.invert = true;
++				healed++;
++			}
++			return healed;
++		}
++
++		private static bool IsCanonicalAndroidMapCategory(int categoryId)
++		{
++			for (int i = 0; i < AndroidJoystickMapCategories.Length; i++)
++			{
++				if (AndroidJoystickMapCategories[i] == categoryId)
++				{
++					return true;
++				}
++			}
++			return false;
++		}
++
++		/// <summary>
++		/// Rebuilds one map category with the canonical Android bindings. Returns
++		/// false (without touching the map) for unknown categories.
++		/// </summary>
++		private static bool WriteCanonicalAndroidMap(ControllerMap map, Joystick stick)
++		{
++			if (map == null || !IsCanonicalAndroidMapCategory(map.categoryId))
++			{
++				return false;
++			}
++			// Element presence gates keep Rewired from creating a binding for an
++			// element the pad does not expose (a digital-only pad has no GAS/BRAKE
++			// axes; a minimal pad may expose fewer than 12 buttons).
++			int axisCount = stick != null ? stick.axisCount : 0;
++			int buttonCount = stick != null ? stick.buttonCount : 0;
++			map.ClearElementMaps();
++			switch (map.categoryId)
++			{
++			case 0:
++				WriteCanonicalAndroidGameplayMap(map, axisCount, buttonCount);
++				break;
++			case 1:
++				WriteCanonicalAndroidMenuMap(map, axisCount, buttonCount);
++				break;
++			case 3:
++				WriteCanonicalAndroidDebugMap(map, axisCount, buttonCount);
++				break;
++			case 4:
++				WriteCanonicalAndroidGraffitiMap(map, axisCount, buttonCount);
++				break;
++			case 5:
++				WriteCanonicalAndroidRemappingMap(map, buttonCount);
++				break;
++			case 6:
++				WriteCanonicalAndroidPhoneMap(map, axisCount, buttonCount);
++				break;
++			}
++			return true;
++		}
++
++		// Category 0 — gameplay.
++		private static void WriteCanonicalAndroidGameplayMap(ControllerMap map, int axisCount, int buttonCount)
++		{
++			AddAndroidAxisMap(map, TRInputId.moveX, AndroidElementLeftX, AxisRange.Full, invert: false, axisCount);
++			// Android AXIS_Y is negative-up, Rewired expects up-positive.
++			AddAndroidAxisMap(map, TRInputId.moveY, AndroidElementLeftY, AxisRange.Full, AndroidPort.AndroidGamepadInput.InvertLeftY, axisCount);
++			AddAndroidAxisMap(map, TRInputId.cameraX, AndroidElementRightX, AxisRange.Full, invert: false, axisCount);
++			// Right stick polarity is correct on device as-is (CameraYInvert=false).
++			AddAndroidAxisMap(map, TRInputId.cameraY, AndroidElementRightY, AxisRange.Full, AndroidPort.AndroidGamepadInput.CameraYInvert, axisCount);
++			AddAndroidButtonMap(map, TRInputId.jump, AndroidButtonA, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.trick3, AndroidButtonB, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.trick1, AndroidButtonX, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.trick2, AndroidButtonY, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.switchStyle, AndroidButtonLb, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.spray, AndroidButtonRb, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.walk, AndroidButtonL3, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.pause, AndroidButtonStart, buttonCount);
++			// LT/RT: analog (GAS/BRAKE) when the pad has the axis, plus the
++			// digital trigger button every Android pad reports. The analog half is
++			// gated by Rewired's buttonDeadZone (0.5), which reproduces the
++			// full-press feel the earlier bring-up hand-tuned on device.
++			AddAndroidAxisMap(map, TRInputId.boost, AndroidElementGas, AxisRange.Positive, invert: false, axisCount);
++			AddAndroidButtonMap(map, TRInputId.boost, AndroidButtonRtDigital, buttonCount);
++			AddAndroidAxisMap(map, TRInputId.slide, AndroidElementBrake, AxisRange.Positive, invert: false, axisCount);
++			AddAndroidButtonMap(map, TRInputId.slide, AndroidButtonLtDigital, buttonCount);
++			// D-pad = HAT axes. Negative half + Pole.Positive is the verified
++			// Rewired contract for "button pressed while the axis is negative":
++			// ControllerWithAxes.ATrChnVorBGcYLsIGHgcEEYDUgBH turns the negative
++			// half into +|value| when the contribution is Positive, and
++			// ActionState.UpdateButtonState (buttonDeadZone = 0.5, from the
++			// prefab's Default InputBehavior) only latches the positive button
++			// when the value exceeds 0.5 — so HAT_Y = -1 (Up) reads as a clean
++			// digital press. invert is ignored for split axes.
++			AddAndroidAxisMap(map, TRInputId.PhoneMoveUp, AndroidElementHatY, AxisRange.Negative, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.PhoneMoveDown, AndroidElementHatY, AxisRange.Positive, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.PhoneMoveLeft, AndroidElementHatX, AxisRange.Negative, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.PhoneMoveRight, AndroidElementHatX, AxisRange.Positive, invert: false, axisCount);
++			// Dance = D-Pad Down (same physical press as PhoneMoveDown, exactly the
++			// binding the device playtests confirmed working).
++			AddAndroidAxisMap(map, TRInputId.dance, AndroidElementHatY, AxisRange.Positive, invert: false, axisCount);
++		}
++
++		// Category 1 — menu / UI (polled by RewiredStandaloneInputModule).
++		private static void WriteCanonicalAndroidMenuMap(ControllerMap map, int axisCount, int buttonCount)
++		{
++			AddAndroidAxisMap(map, TRInputId.menuX, AndroidElementLeftX, AxisRange.Full, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.menuY, AndroidElementLeftY, AxisRange.Full, AndroidPort.AndroidGamepadInput.InvertLeftY, axisCount);
++			// D-pad navigation: HAT_X is -1 Left / +1 Right and HAT_Y -1 Up / +1
++			// Down, so a Full-axis binding with the same polarity as the stick
++			// navigates menus natively (this is the missing piece that made the
++			// d-pad dead in every menu).
++			AddAndroidAxisMap(map, TRInputId.menuX, AndroidElementHatX, AxisRange.Full, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.menuY, AndroidElementHatY, AxisRange.Full, invert: true, axisCount);
++			AddAndroidAxisMap(map, TRInputId.cameraX, AndroidElementRightX, AxisRange.Full, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.cameraY, AndroidElementRightY, AxisRange.Full, AndroidPort.AndroidGamepadInput.CameraYInvert, axisCount);
++			// menuZoom kept from the authored template (zoom in on RT, out on LT).
++			AddAndroidAxisMap(map, TRInputId.menuZoom, AndroidElementGas, AxisRange.Positive, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.menuZoom, AndroidElementBrake, AxisRange.Positive, invert: false, axisCount, Pole.Negative);
++			AddAndroidButtonMap(map, TRInputId.menuConfirm, AndroidButtonA, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.menuCancel, AndroidButtonB, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.menuSkip, AndroidButtonX, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.menuReset, AndroidButtonSelect, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.pause, AndroidButtonStart, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.menuCycleLeft, AndroidButtonLb, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.menuCycleRight, AndroidButtonRb, buttonCount);
+ 		}
+ 
++		// Category 3 — debug (never enabled in a shipping build; normalised anyway
++		// so the remap screen and any debug tooling see valid Android elements).
++		private static void WriteCanonicalAndroidDebugMap(ControllerMap map, int axisCount, int buttonCount)
++		{
++			AddAndroidButtonMap(map, TRInputId.ToggleDebugMenu, AndroidButtonLb, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.ToggleDebugMenuCombo1, AndroidButtonLb, buttonCount);
++			AddAndroidAxisMap(map, TRInputId.ToggleDebugMenuCombo2, AndroidElementHatY, AxisRange.Positive, invert: false, axisCount);
++			AddAndroidButtonMap(map, TRInputId.SlowMo, AndroidButtonY, buttonCount);
++			AddAndroidAxisMap(map, TRInputId.LogScroll, AndroidElementLeftY, AxisRange.Full, invert: true, axisCount);
++			AddAndroidButtonMap(map, TRInputId.LogScrollToStart, AndroidButtonL3, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.LogScrollToEnd, AndroidButtonR3, buttonCount);
++		}
++
++		// Category 4 — graffiti minigame.
++		private static void WriteCanonicalAndroidGraffitiMap(ControllerMap map, int axisCount, int buttonCount)
++		{
++			AddAndroidButtonMap(map, TRInputId.GraffitiGameCancel, AndroidButtonB, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.pause, AndroidButtonStart, buttonCount);
++			AddAndroidAxisMap(map, TRInputId.moveX, AndroidElementLeftX, AxisRange.Full, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.moveY, AndroidElementLeftY, AxisRange.Full, AndroidPort.AndroidGamepadInput.InvertLeftY, axisCount);
++			AddAndroidAxisMap(map, TRInputId.cameraX, AndroidElementRightX, AxisRange.Full, invert: false, axisCount);
++			// The authored graffiti map inverts camera Y (template map 33); keep that
++			// authored polarity instead of the gameplay one.
++			AddAndroidAxisMap(map, TRInputId.cameraY, AndroidElementRightY, AxisRange.Full, invert: true, axisCount);
++		}
++
++		// Category 5 — remapping screen.
++		private static void WriteCanonicalAndroidRemappingMap(ControllerMap map, int buttonCount)
++		{
++			AddAndroidButtonMap(map, TRInputId.RemappingCancel, AndroidButtonStart, buttonCount);
++		}
++
++		// Category 6 — phone.
++		private static void WriteCanonicalAndroidPhoneMap(ControllerMap map, int axisCount, int buttonCount)
++		{
++			AddAndroidButtonMap(map, TRInputId.PhoneSelect, AndroidButtonA, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.PhoneReturn, AndroidButtonB, buttonCount);
++			AddAndroidButtonMap(map, TRInputId.PhoneRemove, AndroidButtonX, buttonCount);
++			AddAndroidAxisMap(map, TRInputId.PhoneMoveUp, AndroidElementHatY, AxisRange.Negative, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.PhoneMoveDown, AndroidElementHatY, AxisRange.Positive, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.PhoneMoveLeft, AndroidElementHatX, AxisRange.Negative, invert: false, axisCount);
++			AddAndroidAxisMap(map, TRInputId.PhoneMoveRight, AndroidElementHatX, AxisRange.Positive, invert: false, axisCount);
++		}
++
++		private static void AddAndroidAxisMap(ControllerMap map, int actionId, int elementId, AxisRange axisRange, bool invert, int axisCount, Pole pole = Pole.Positive)
++		{
++			if (!AndroidHasAxis(elementId, axisCount))
++			{
++				return;
++			}
++			if (axisRange == AxisRange.Full)
++			{
++				map.CreateElementMap(ElementAssignment.FullAxisAssignment(elementId, actionId, invert));
++				return;
++			}
++			// Split half: the pole is the ACTION's output side (Pole.Positive =
++			// GetButton, Pole.Negative = GetNegativeButton), independent of which
++			// half is bound. Verified against Rewired_Core (see the AxisRange
++			// comment in ApplyAndroidStandardGamepadMaps).
++			map.CreateElementMap(ElementAssignment.SplitAxisAssignment(elementId, axisRange, actionId, pole));
++		}
++
++		private static void AddAndroidButtonMap(ControllerMap map, int actionId, int elementId, int buttonCount)
++		{
++			if (!AndroidHasButton(elementId, buttonCount))
++			{
++				return;
++			}
++			map.CreateElementMap(ElementAssignment.ButtonAssignment(elementId, actionId, Pole.Positive));
++		}
++
++		/// <summary>
++		/// Element id N exists when the pad exposes more than N axes. An unknown
++		/// axis count (0) is treated as "create it": a dangling binding is inert,
++		/// while a missing one would silently drop a control.
++		/// </summary>
++		private static bool AndroidHasAxis(int elementId, int axisCount)
++		{
++			return axisCount <= 0 || axisCount > elementId;
++		}
++
++		/// <summary>Same rule for buttons (element ids start at 32).</summary>
++		private static bool AndroidHasButton(int elementId, int buttonCount)
++		{
++			if (buttonCount <= 0)
++			{
++				return true;
++			}
++			return buttonCount > (elementId - AndroidButtonA);
++		}
++
++		private bool IsAndroidMapStampCurrent(int playerId, int controllerId, int categoryId, ControllerMap map)
++		{
++			for (int i = 0; i < androidMapStamps.Count; i++)
++			{
++				AndroidMapStamp stamp = androidMapStamps[i];
++				if (stamp.playerId == playerId && stamp.controllerId == controllerId && stamp.categoryId == categoryId && object.ReferenceEquals(stamp.map, map))
++				{
++					return true;
++				}
++			}
++			return false;
++		}
++
++		private void StampAndroidMap(int playerId, int controllerId, int categoryId, ControllerMap map)
++		{
++			for (int i = 0; i < androidMapStamps.Count; i++)
++			{
++				AndroidMapStamp stamp = androidMapStamps[i];
++				if (stamp.playerId == playerId && stamp.controllerId == controllerId && stamp.categoryId == categoryId)
++				{
++					stamp.map = map;
++					androidMapStamps[i] = stamp;
++					return;
++				}
++			}
++			AndroidMapStamp created;
++			created.playerId = playerId;
++			created.controllerId = controllerId;
++			created.categoryId = categoryId;
++			created.map = map;
++			androidMapStamps.Add(created);
++		}
++
++		/// <summary>
++		/// Stamps the one ControllerMap a v3 user save just rebuilt so the
++		/// canonicalisation pass never overwrites the player's own bindings.
++		/// Only the exact controller/category pair is stamped — a save that does
++		/// not match the currently assigned controller must not freeze unrelated
++		/// categories in their (un-canonicalised) template state.
++		/// </summary>
++		private void MarkAndroidUserControllerMap(ControllerType controllerType, int controllerId, int categoryId, int playerId)
++		{
++			if (controllerType != ControllerType.Joystick)
++			{
++				// Keyboard/Mouse/Custom maps are never canonicalised.
++				return;
++			}
++			Rewired.Player player = GetRewiredPlayer(playerId);
++			if (player == null)
++			{
++				return;
++			}
++			IList<ControllerMap> maps = player.controllers.maps.GetMaps(ControllerType.Joystick, controllerId);
++			for (int i = 0; i < maps.Count; i++)
++			{
++				ControllerMap map = maps[i];
++				if (map == null || map.categoryId != categoryId)
++				{
++					continue;
++				}
++				StampAndroidMap(player.id, controllerId, categoryId, map);
++			}
++		}
++
++		/// <summary>
++		/// Drops the stamps of one map category so the next canonicalisation pass
++		/// rewrites the freshly loaded template (Reset-to-Defaults must always
++		/// produce the clean Android standard layout).
++		/// </summary>
++		private void InvalidateAndroidMapStamps(int categoryId)
++		{
++			for (int i = androidMapStamps.Count - 1; i >= 0; i--)
++			{
++				if (androidMapStamps[i].categoryId == categoryId)
++				{
++					androidMapStamps.RemoveAt(i);
++				}
++			}
++		}
++#endif
++
+ 		public bool GetButtonHeld(int actionId, int playerId = 0)
+ 		{
++#if UNITY_ANDROID
++			// Phase 5 virtual-overlay seam: while the overlay is enabled its
++			// state is OR'd in for EVERY action. One static bool read while
++			// disabled — zero cost in normal play.
++			if (AndroidPort.VirtualAndroidInput.Shared.Enabled && AndroidPort.VirtualAndroidInput.Shared.GetButton(actionId))
++			{
++				return true;
++			}
++			Rewired.Player rewiredPlayer = GetRewiredPlayer(playerId);
++			if (rewiredPlayer == null)
++			{
++				// Rewired unavailable (no Android backend in this build): the
++				// Legacy-input adapter is the only source.
++				return AndroidPort.AndroidGamepadInput.GetButton(actionId);
++			}
++			// Rewired is the single authoritative source: the canonical Android
++			// maps (ApplyAndroidStandardGamepadMaps) bind every action to its real
++			// Android element, so no per-action fallback OR is needed any more.
++			return rewiredPlayer.GetButton(actionId);
++#else
+ 			return GetRewiredPlayer(playerId)?.GetButton(actionId) ?? false;
++#endif
+ 		}
+ 
+ 		public bool GetButtonHeldPrevFrame(int actionId, int playerId = 0)
+ 		{
++#if UNITY_ANDROID
++			// The virtual source exposes no previous-frame button state; an
++			// injected hold answers here so edge consumers do not see a
++			// phantom release while the overlay keeps the button down.
++			if (AndroidPort.VirtualAndroidInput.Shared.Enabled && AndroidPort.VirtualAndroidInput.Shared.GetButton(actionId))
++			{
++				return true;
++			}
++			Rewired.Player rewiredPlayer = GetRewiredPlayer(playerId);
++			if (rewiredPlayer == null)
++			{
++				return AndroidPort.AndroidGamepadInput.GetButtonPreviousFrame(actionId);
++			}
++			return rewiredPlayer.GetButtonPrev(actionId);
++#else
+ 			return GetRewiredPlayer(playerId)?.GetButtonPrev(actionId) ?? false;
++#endif
+ 		}
+ 
+ 		public bool GetButtonHeldForControllerType(ControllerType controllerType, int actionId, int playerId = 0)
+@@ -198,7 +927,23 @@ namespace Reptile
+ 
+ 		public bool GetButtonNew(int actionId, int playerId = 0)
+ 		{
++#if UNITY_ANDROID
++			// Virtual overlay press edge (all actions), disabled by default.
++			if (AndroidPort.VirtualAndroidInput.Shared.Enabled && AndroidPort.VirtualAndroidInput.Shared.GetButtonDown(actionId))
++			{
++				return true;
++			}
++			Rewired.Player rewiredPlayer = GetRewiredPlayer(playerId);
++			if (rewiredPlayer == null)
++			{
++				// Rewired unavailable: the Legacy-input adapter serves every action.
++				return AndroidPort.AndroidGamepadInput.GetButtonDown(actionId);
++			}
++			// Single authoritative source (see GetButtonHeld).
++			return rewiredPlayer.GetButtonDown(actionId);
++#else
+ 			return GetRewiredPlayer(playerId)?.GetButtonDown(actionId) ?? false;
++#endif
+ 		}
+ 
+ 		public bool GetButtonNewForControllerType(ControllerType controllerType, int actionId, int playerId = 0)
+@@ -222,15 +967,44 @@ namespace Reptile
+ 
+ 		public bool GetButtonUp(int actionId, int playerId = 0)
+ 		{
++#if UNITY_ANDROID
++			// Virtual overlay release edge (all actions), disabled by default.
++			if (AndroidPort.VirtualAndroidInput.Shared.Enabled && AndroidPort.VirtualAndroidInput.Shared.GetButtonUp(actionId))
++			{
++				return true;
++			}
++			Rewired.Player rewiredPlayer = GetRewiredPlayer(playerId);
++			if (rewiredPlayer == null)
++			{
++				// Rewired unavailable: the Legacy-input adapter serves every action.
++				return AndroidPort.AndroidGamepadInput.GetButtonUp(actionId);
++			}
++			// Single authoritative source (see GetButtonHeld).
++			return rewiredPlayer.GetButtonUp(actionId);
++#else
+ 			return GetRewiredPlayer(playerId)?.GetButtonUp(actionId) ?? false;
++#endif
+ 		}
+ 
+ 		public bool GetAnyButtonNew(int playerId = 0)
+ 		{
++#if UNITY_ANDROID
++			// Virtual overlay: any injected press edge counts (the interface
++			// has no "any button" query, so poll the action table).
++			if (AndroidPort.VirtualAndroidInput.Shared.Enabled && AnyVirtualButtonDown())
++			{
++				return true;
++			}
++#endif
+ 			Rewired.Player rewiredPlayer = GetRewiredPlayer(playerId);
+ 			if (rewiredPlayer == null)
+ 			{
++#if UNITY_ANDROID
++				// Rewired unavailable: physical keys + HAT/trigger edges.
++				return AndroidPort.AndroidGamepadInput.GetAnyButtonDown();
++#else
+ 				return false;
++#endif
+ 			}
+ 			if (!rewiredPlayer.GetAnyButtonDown())
+ 			{
+@@ -303,6 +1077,10 @@ namespace Reptile
+ 		public void SetUICursorMode()
+ 		{
+ 			SetCursorVisibility(visible: true);
++#if UNITY_ANDROID
++			// Android windows are never ExclusiveFullScreen; confine the cursor.
++			SetCursorLockMode(CursorLockMode.Confined);
++#else
+ 			if (Screen.fullScreenMode == FullScreenMode.ExclusiveFullScreen)
+ 			{
+ 				SetCursorLockMode(CursorLockMode.Confined);
+@@ -311,12 +1089,19 @@ namespace Reptile
+ 			{
+ 				SetCursorLockMode(CursorLockMode.None);
+ 			}
++#endif
+ 		}
+ 
+ 		public void SetGameCursorMode()
+ 		{
+ 			SetCursorVisibility(visible: false);
++#if UNITY_ANDROID
++			// Hidden cursor with no lock: gamepad drives the camera, touch (Phase 5)
++			// must not fight a confined desktop cursor.
++			SetCursorLockMode(CursorLockMode.None);
++#else
+ 			SetCursorLockMode(CursorLockMode.Confined);
++#endif
+ 		}
+ 
+ 		public void EnableMouse(int playerId = 0)
+@@ -339,17 +1124,30 @@ namespace Reptile
+ 
+ 		public Vector2 GetMousePosition()
+ 		{
++			if (!ReInput.isReady)
++			{
++				return Vector2.zero;
++			}
+ 			return ReInput.controllers.Mouse.screenPosition;
+ 		}
+ 
+ 		public Vector2 GetMouseDelta()
+ 		{
++			if (!ReInput.isReady)
++			{
++				return Vector2.zero;
++			}
+ 			return ReInput.controllers.Mouse.screenPositionDelta;
+ 		}
+ 
+ 		public void EnableControllerMap(int controllerMapCategoryID, int playerId = 0)
+ 		{
+ 			rewiredMappingHandler.EnableControllerMap(controllerMapCategoryID, playerId);
++#if UNITY_ANDROID
++			// Map instances/switches happen here (menu {1} vs gameplay {0,6});
++			// re-apply so newly-enabled categories carry the Y fix.
++			ReapplyAndroidInputFixes();
++#endif
+ 		}
+ 
+ 		public void EnableControllerMaps(int[] controllerMapCategoryIDs, int playerId = 0)
+@@ -358,6 +1156,13 @@ namespace Reptile
+ 			{
+ 				rewiredMappingHandler.EnableControllerMap(controllerMapCategoryIDs[i], playerId);
+ 			}
++#if UNITY_ANDROID
++			// Plural path bypasses the singular EnableControllerMap wrapper above,
++			// but stage entry (BaseModule.EnablePlayerInput), StageManager, and the
++			// menu-map switch all come through here — re-apply so newly-enabled
++			// categories carry the Y fix.
++			ReapplyAndroidInputFixes();
++#endif
+ 		}
+ 
+ 		public void EnablePlayerControllerMapIDCollection(PlayerControllerMapIDCollection playerControllerMapCollection)
+@@ -410,24 +1215,73 @@ namespace Reptile
+ 
+ 		public void SetVibrationOnCurrentController(float leftMotor, float rightMotor, float duration, int playerId = 0)
+ 		{
++			float rumbleScale = 1f;
++			SaveManager saveManager = Core.Instance.SaveManager;
++			if (saveManager != null && saveManager.Settings != null)
++			{
++				rumbleScale = (saveManager.Settings.gameplaySettings.rumble ? 1f : 0f);
++			}
++			float scaledLeft = rumbleScale * leftMotor;
++			float scaledRight = rumbleScale * rightMotor;
+ 			if (GetRewiredPlayer(playerId) != null && GetCurrentControllerType(playerId) == ControllerType.Joystick)
+ 			{
+-				float num = 1f;
+-				SaveManager saveManager = Core.Instance.SaveManager;
+-				if (saveManager != null && saveManager.Settings != null)
++#if UNITY_ANDROID
++				// Rewired runs on its Unity-input fallback here, which never exposes
++				// motor rumble (supportsVibration == false for every pad), so route
++				// the request to the platform vibrator service instead of dropping
++				// it silently. When Rewired DOES own a vibrating pad, keep using it.
++				Joystick rewiredJoystick = rewiredControllerHandler.GetPlayerCurrentJoystick(playerId);
++				if (rewiredJoystick == null || !rewiredJoystick.supportsVibration || rewiredJoystick.vibrationMotorCount <= 0)
+ 				{
+-					num = (saveManager.Settings.gameplaySettings.rumble ? 1f : 0f);
++					AndroidPort.AndroidInputDeviceProbe.TriggerVibration(scaledLeft, scaledRight, duration);
++					return;
+ 				}
+-				rewiredControllerHandler.SetVibrationOnCurrentJoystick(num * leftMotor, num * rightMotor, duration, playerId);
++#endif
++				rewiredControllerHandler.SetVibrationOnCurrentJoystick(scaledLeft, scaledRight, duration, playerId);
++				return;
+ 			}
++#if UNITY_ANDROID
++			// No Rewired joystick at all: same platform haptics path.
++			AndroidPort.AndroidInputDeviceProbe.TriggerVibration(scaledLeft, scaledRight, duration);
++#endif
+ 		}
+ 
+ 		public void StopVibrationOnCurrentController(int playerId = 0)
+ 		{
+ 			if (GetRewiredPlayer(playerId) != null && GetCurrentControllerType(playerId) == ControllerType.Joystick)
+ 			{
++#if UNITY_ANDROID
++				Joystick rewiredJoystick = rewiredControllerHandler.GetPlayerCurrentJoystick(playerId);
++				if (rewiredJoystick == null || !rewiredJoystick.supportsVibration || rewiredJoystick.vibrationMotorCount <= 0)
++				{
++					AndroidPort.AndroidInputDeviceProbe.CancelVibration();
++					return;
++				}
++#endif
+ 				rewiredControllerHandler.StopVibrationOnCurrentJoystick(playerId);
++				return;
+ 			}
++#if UNITY_ANDROID
++			AndroidPort.AndroidInputDeviceProbe.CancelVibration();
++#endif
++		}
++
++		/// <summary>
++		/// Restore template-default bindings for one map category, then re-apply
++		/// the Android fixes (fresh defaults carry invert=false, wiping the
++		/// stick-Y fix). Used by the options-menu reset-to-defaults flow.
++		/// Desktop behaviour is unchanged (the Reapply call is Android-only).
++		/// </summary>
++		public void RestoreDefaultControllerMapForCurrentController(int controllerMapCategoryId, ControllerType controllerType, int playerId = 0)
++		{
++			rewiredMappingHandler.RestoreDefaultControllerMapForCurrentController(controllerMapCategoryId, controllerType, playerId);
++#if UNITY_ANDROID
++			// Reset-to-defaults must always come back as the clean Android standard
++			// layout: drop the stamps of that category (even when Rewired reused the
++			// same ControllerMap instance) and rewrite the freshly loaded template.
++			InvalidateAndroidMapStamps(controllerMapCategoryId);
++			ReapplyAndroidInputFixes();
++#endif
+ 		}
+ 
+ 		public void RestoreSavedInputMap(ControllerType controllerType, int controllerId, int playerId = 0)
+@@ -437,6 +1291,9 @@ namespace Reptile
+ 			{
+ 				ApplySavedControllerMapsToController(rewiredPlayer, controllerType, controllerId);
+ 			}
++#if UNITY_ANDROID
++			ReapplyAndroidInputFixes();
++#endif
+ 		}
+ 
+ 		public void ApplyLayoutManagerRuleSet(string ruleSetTag, int playerId = 0)
+@@ -446,6 +1303,9 @@ namespace Reptile
+ 			{
+ 				rewiredMappingHandler.ApplyLayoutManagerRuleSet(ruleSetTag, rewiredPlayer);
+ 			}
++#if UNITY_ANDROID
++			ReapplyAndroidInputFixes();
++#endif
+ 		}
+ 
+ 		private void InitializeRewiredPrefab()
+@@ -471,6 +1331,13 @@ namespace Reptile
+ 		{
+ 			ApplySavedControllerMapsToConnectedController(controllerStatusChangedEventArgs);
+ 			rewiredMappingHandler.SetEnabledInputMapsOnConnectedController(controllerStatusChangedEventArgs.controller);
++#if UNITY_ANDROID
++			// Late/hot-plugged sticks (and saved-map restores) need the same
++			// canonical maps as boot-time sticks; re-scan the Android device table
++			// too so the slot/trigger telemetry follows the active pad.
++			AndroidPort.AndroidInputDeviceProbe.Refresh();
++			ReapplyAndroidInputFixes();
++#endif
+ 			if (OnControllerConnected != null)
+ 			{
+ 				OnControllerConnected(controllerStatusChangedEventArgs.controllerType, controllerStatusChangedEventArgs.controllerId);
+@@ -496,12 +1363,25 @@ namespace Reptile
+ 			foreach (ControllerMap allMap in rewiredPlayer.controllers.maps.GetAllMaps(controllerType))
+ 			{
+ 				ControllerSaveMap savedControllerMap = saveManager.Settings.inputSettings.GetSavedControllerMap(controllerType, controllerId, rewiredPlayer.id, allMap.categoryId);
++				if (!saveManager.Settings.inputSettings.HasSavedControllerMap(controllerType, controllerId, rewiredPlayer.id, allMap.categoryId))
++				{
++					continue;
++				}
+ 				rewiredMappingHandler.AddSavedControllerMapToPlayer(savedControllerMap);
++#if UNITY_ANDROID
++				// A restored user map must survive the canonicalisation pass that
++				// runs right after this (ReapplyAndroidInputFixes in the caller).
++				MarkAndroidUserControllerMap(controllerType, controllerId, allMap.categoryId, rewiredPlayer.id);
++#endif
+ 			}
+ 		}
+ 
+ 		private void OnRewiredControllerDisconnected(ControllerStatusChangedEventArgs controllerStatusChangedEventArgs)
+ 		{
++#if UNITY_ANDROID
++			// Keep the device table in sync with the active pad.
++			AndroidPort.AndroidInputDeviceProbe.Refresh();
++#endif
+ 			if (OnControllerDisconnected != null)
+ 			{
+ 				OnControllerDisconnected(controllerStatusChangedEventArgs.controllerType, controllerStatusChangedEventArgs.controllerId);
+@@ -522,6 +1402,40 @@ namespace Reptile
+ 			EnableControllerMap(1);
+ 		}
+ 
++#if UNITY_ANDROID
++		// Single entry point for the Android input layer. Called from the ctor,
++		// the controller-connected handler and every map-mutation path
++		// (ApplyInputSettings, EnableControllerMap(s), RestoreSavedInputMap,
++		// RestoreDefaultControllerMapForCurrentController,
++		// ApplyLayoutManagerRuleSet): any of those can (re)create ControllerMaps
++		// with template (DirectInput) bindings, so the canonical Android layout
++		// has to be re-asserted afterwards.
++		public void ReapplyAndroidInputFixes()
++		{
++			if (!ReInput.isReady)
++			{
++				return;
++			}
++			ApplyAndroidStandardGamepadMaps();
++			// A stamped/restored v3 map survives the rewrite above; heal the
++			// full-axis Y inversion the old save path dropped.
++			EnsureAndroidCanonicalYInvert();
++			ApplyAndroidTouchCameraGate();
++		}
++
++		// BRC binds cameraX/cameraY to the Mouse controller; on Android,
++		// touchscreen drags arrive as mouse input and would orbit the camera
++		// during gamepad play. Gate it off unless the Phase 5 overlay opts in
++		// via AndroidGamepadInput.TouchCameraEnabled. Desktop unaffected.
++		private void ApplyAndroidTouchCameraGate()
++		{
++			if (!AndroidPort.AndroidGamepadInput.TouchCameraEnabled && firstRewiredPlayer != null && firstRewiredPlayer.controllers.hasMouse)
++			{
++				DisableMouse();
++			}
++		}
++#endif
++
+ 		private void DisposeRewired()
+ 		{
+ 			ReInput.ControllerConnectedEvent -= OnRewiredControllerConnected;
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/InputSelectionRowController.cs b/Assets/Scripts/Assembly-CSharp/Reptile/InputSelectionRowController.cs
+index 6a2850250..5638295f7 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/InputSelectionRowController.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/InputSelectionRowController.cs
+@@ -182,7 +182,16 @@ namespace Reptile
+ 			}
+ 			else
+ 			{
++#if UNITY_ANDROID
++				// Display-only cleanup: Rewired's UNKNOWN-controller naming leaks
++				// axis-family vocabulary ("stick L", "brake", "gas", "Axis 13")
++				// into this row on the RP6. AndroidGlyphLabels maps the known
++				// names to the physical controls and leaves ordinary keyboard
++				// labels untouched. No binding/map/guard is modified.
++				keyboardMouseBindingText.text = AndroidPort.AndroidGlyphLabels.Normalize(keyboardMouseActionElementMap.elementIdentifierName);
++#else
+ 				keyboardMouseBindingText.text = keyboardMouseActionElementMap.elementIdentifierName.ToString();
++#endif
+ 			}
+ 		}
+ 
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/InputSettings.cs b/Assets/Scripts/Assembly-CSharp/Reptile/InputSettings.cs
+index a551807bc..1a77a7b25 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/InputSettings.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/InputSettings.cs
+@@ -7,10 +7,27 @@ namespace Reptile
+ {
+ 	public class InputSettings : ISaveable
+ 	{
+-		private int INPUT_SETTINGS_SAVE_VERSION = 1;
++		// v2 adds a trailing axis-extension block (per joystick action element
++		// map: axisRange + invert). v0/v1 files never contain it, so their
++		// byte layouts and read paths are unchanged.
++		//
++		// v3 (Pass 9 / P9-Input-Clean) marks "these joystick maps were written
++		// against the canonical Android gamepad layout". The layout on disk is
++		// unchanged (no new payload) — only the version number moves, because a
++		// pre-v3 Android save can only contain Rewired UNKNOWN-template element
++		// ids authored for DirectInput (pause = button 40, phone = buttons
++		// 42..45, slide/boost = hat axes 4/5). Those are meaningless on Android,
++		// so <see cref="OnReadComplete"/> discards joystick maps coming from a
++		// pre-v3 file and lets GameInput regenerate the canonical layout. Every
++		// other setting (video, audio, gameplay, keyboard/mouse/custom maps) is
++		// preserved byte-for-byte.
++		private const int INPUT_SETTINGS_SAVE_VERSION = 3;
+ 
+ 		private int saveFileVersion = -1;
+ 
++		/// <summary>Version of the last successfully read file (-1 = defaults).</summary>
++		public int SaveFileVersion => saveFileVersion;
++
+ 		public List<GameInput.ControllerSaveMap> savedMaps = new List<GameInput.ControllerSaveMap>();
+ 
+ 		public void Write(BinaryWriter writer)
+@@ -44,6 +61,42 @@ namespace Reptile
+ 			}
+ 		}
+ 
++		/// <summary>
++		/// Called by <see cref="SettingsData.Read"/> after every versioned block
++		/// has been consumed (the v1/v2 extensions rewrite entries of
++		/// <see cref="savedMaps"/> in place, so the migration must run last).
++		///
++		/// On Android a file older than v3 carries joystick maps serialized from
++		/// the DirectInput UNKNOWN-template element ids, which do not describe
++		/// Android hardware at all. They are discarded so the pad comes up with
++		/// the canonical Android layout ("reset to defaults on first launch after
++		/// the update"); keyboard, mouse and custom-controller maps are kept, as
++		/// is every non-input setting in the settings file.
++		/// </summary>
++		public void OnReadComplete(int settingsFileVersion)
++		{
++#if UNITY_ANDROID
++			int fileVersion = saveFileVersion >= 0 ? saveFileVersion : settingsFileVersion;
++			if (fileVersion < 3)
++			{
++				int removed = savedMaps.RemoveAll(IsJoystickSaveMap);
++				if (removed > 0)
++				{
++					UnityEngine.Debug.Log("[Android] InputSettings v" + fileVersion +
++						" -> v3 migration: discarded " + removed +
++						" legacy joystick map(s); the canonical Android gamepad layout is generated fresh. Keyboard/mouse/custom maps and all other settings preserved.");
++				}
++			}
++#endif
++		}
++
++#if UNITY_ANDROID
++		private static bool IsJoystickSaveMap(GameInput.ControllerSaveMap savedMap)
++		{
++			return savedMap.controllerType == ControllerType.Joystick;
++		}
++#endif
++
+ 		public void WriteVersionOne(BinaryWriter writer)
+ 		{
+ 			PlayerSaveData inputSaveData = Core.Instance.GameInput.GetInputSaveData(userAssignableMapsOnly: true);
+@@ -60,6 +113,29 @@ namespace Reptile
+ 			}
+ 		}
+ 
++		// Version 2 extension: axisRange (Full/Positive/Negative) + invert for
++		// every action element map of every joystick map, in the same order
++		// the base block and v1 extension were written. Required to round-trip
++		// split-axis remaps (Android D-Pad half-axes): the base block only
++		// carried element id/type/contribution, so restores recreated them as
++		// Full-axis bindings. Reads are bounds-guarded so a damaged file
++		// degrades to v1 behaviour instead of throwing.
++		public void WriteVersionTwo(BinaryWriter writer)
++		{
++			PlayerSaveData inputSaveData = Core.Instance.GameInput.GetInputSaveData(userAssignableMapsOnly: true);
++			int joystickMapCount = inputSaveData.joystickMapCount;
++			ControllerMapSaveData[] joystickMapSaveData = inputSaveData.joystickMapSaveData;
++			WriteMapAxisExtension(writer, joystickMapCount, joystickMapSaveData);
++		}
++
++		public void ReadVersionTwo(BinaryReader reader)
++		{
++			if (saveFileVersion >= 2)
++			{
++				ReadMapAxisExtension(reader);
++			}
++		}
++
+ 		public GameInput.ControllerSaveMap GetSavedControllerMap(ControllerType controllerType, int controllerId, int playerId, int mapCategoryId)
+ 		{
+ 			foreach (GameInput.ControllerSaveMap savedMap in savedMaps)
+@@ -72,6 +148,25 @@ namespace Reptile
+ 			return GameInput.ControllerSaveMap.INVALID_CONTROLLERMAP;
+ 		}
+ 
++		/// <summary>
++		/// True when this exact controller/category was restored from a user save.
++		/// <see cref="GameInput.ControllerSaveMap.INVALID_CONTROLLERMAP"/> cannot be
++		/// told apart from a legitimate entry (its fields are all defaults, and
++		/// category 0 is valid), so callers that need to know whether a map was
++		/// user-authored must ask this instead.
++		/// </summary>
++		public bool HasSavedControllerMap(ControllerType controllerType, int controllerId, int playerId, int mapCategoryId)
++		{
++			foreach (GameInput.ControllerSaveMap savedMap in savedMaps)
++			{
++				if (savedMap.controllerType == controllerType && savedMap.controllerId == controllerId && savedMap.playerId == playerId && savedMap.mapCategoryId == mapCategoryId)
++				{
++					return true;
++				}
++			}
++			return false;
++		}
++
+ 		private void WriteMap(BinaryWriter writer, int count, ControllerMapSaveData[] mapSaveData)
+ 		{
+ 			writer.Write(count);
+@@ -114,6 +209,21 @@ namespace Reptile
+ 			}
+ 		}
+ 
++		private void WriteMapAxisExtension(BinaryWriter writer, int count, ControllerMapSaveData[] mapSaveData)
++		{
++			writer.Write(count);
++			for (int i = 0; i < count; i++)
++			{
++				IList<ActionElementMap> allMaps = mapSaveData[i].map.AllMaps;
++				writer.Write(allMaps.Count);
++				for (int j = 0; j < allMaps.Count; j++)
++				{
++					writer.Write((int)allMaps[j].axisRange);
++					writer.Write(allMaps[j].invert);
++				}
++			}
++		}
++
+ 		private void ReadMap(BinaryReader reader, ControllerType controllerType)
+ 		{
+ 			int num = reader.ReadInt32();
+@@ -162,5 +272,47 @@ namespace Reptile
+ 				savedMaps.Insert(i, item);
+ 			}
+ 		}
++
++		private void ReadMapAxisExtension(BinaryReader reader)
++		{
++			int num = reader.ReadInt32();
++			for (int i = 0; i < num; i++)
++			{
++				int elementMapCount = reader.ReadInt32();
++				List<GameInput.ControllerActionElementSaveMap> elementMaps = FindJoystickActionElementMaps(i);
++				for (int j = 0; j < elementMapCount; j++)
++				{
++					AxisRange axisRange = (AxisRange)reader.ReadInt32();
++					bool invert = reader.ReadBoolean();
++					if (elementMaps != null && j < elementMaps.Count)
++					{
++						GameInput.ControllerActionElementSaveMap elementMap = elementMaps[j];
++						elementMap.axisRange = axisRange;
++						elementMap.invert = invert;
++						elementMaps[j] = elementMap;
++					}
++				}
++			}
++		}
++
++		// Joystick maps are appended in write order after the custom maps; the
++		// v1/v2 extensions are joystick-only, so resolve by joystick ordinal
++		// instead of indexing savedMaps directly (custom maps would shift it).
++		private List<GameInput.ControllerActionElementSaveMap> FindJoystickActionElementMaps(int joystickIndex)
++		{
++			int num = 0;
++			foreach (GameInput.ControllerSaveMap savedMap in savedMaps)
++			{
++				if (savedMap.controllerType == ControllerType.Joystick)
++				{
++					if (num == joystickIndex)
++					{
++						return savedMap.controllerActionElementSaveMaps;
++					}
++					num++;
++				}
++			}
++			return null;
++		}
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/OptionsMenuInputTab.cs b/Assets/Scripts/Assembly-CSharp/Reptile/OptionsMenuInputTab.cs
+index 0476a6cc6..7fdf49136 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/OptionsMenuInputTab.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/OptionsMenuInputTab.cs
+@@ -578,7 +578,10 @@ namespace Reptile
+ 			int[] allCurrentBindableCategories = GetAllCurrentBindableCategories();
+ 			for (int i = 0; i < allCurrentBindableCategories.Length; i++)
+ 			{
+-				rewiredMappingHandler.RestoreDefaultControllerMapForCurrentController(allCurrentBindableCategories[i], controllerType);
++				// Route through GameInput so the Android stick-Y/slide/boost fixes
++				// are re-applied after template defaults wipe them (desktop: same
++				// LoadMap call, Reapply is a no-op off Android).
++				gameInput.RestoreDefaultControllerMapForCurrentController(allCurrentBindableCategories[i], controllerType);
+ 			}
+ 		}
+ 
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/RewiredControllerHandler.cs b/Assets/Scripts/Assembly-CSharp/Reptile/RewiredControllerHandler.cs
+index 143f1409b..6d850d4ad 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/RewiredControllerHandler.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/RewiredControllerHandler.cs
+@@ -199,6 +199,10 @@ namespace Reptile
+ 
+ 		public int GetAssignedPlayerIDForController(Controller controller)
+ 		{
++			if (!ReInput.isReady)
++			{
++				return -1;
++			}
+ 			int allPlayerCount = ReInput.players.allPlayerCount;
+ 			IList<Rewired.Player> allPlayers = ReInput.players.AllPlayers;
+ 			for (int i = 0; i < allPlayerCount; i++)
+@@ -288,7 +292,7 @@ namespace Reptile
+ 
+ 		private Controller GetPlayerKeyboardController(Rewired.Player rewiredPlayer)
+ 		{
+-			if (rewiredPlayer == null)
++			if (rewiredPlayer == null || !ReInput.isReady)
+ 			{
+ 				return null;
+ 			}
+@@ -301,7 +305,7 @@ namespace Reptile
+ 
+ 		private Controller GetPlayerMouseController(Rewired.Player rewiredPlayer)
+ 		{
+-			if (rewiredPlayer == null)
++			if (rewiredPlayer == null || !ReInput.isReady)
+ 			{
+ 				return null;
+ 			}
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/RewiredStructUtility.cs b/Assets/Scripts/Assembly-CSharp/Reptile/RewiredStructUtility.cs
+index 1afc3bff3..adffe2366 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/RewiredStructUtility.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/RewiredStructUtility.cs
+@@ -11,7 +11,19 @@ namespace Reptile
+ 			ElementAssignment result = default;
+ 			if (controllerType == ControllerType.Joystick)
+ 			{
++#if UNITY_ANDROID
++				// Pass BOTH the polled pole (it picks which half of an axis is
++				// bound: AxisRange.Negative/Positive) AND the action's own
++				// axisContribution. Previously the polled pole was passed as
++				// the contribution too, so remapping a button action onto a
++				// Negative hardware pole (e.g. D-Pad Up/Left) produced
++				// axisContribution = Negative — and GetButton(), which reads
++				// the POSITIVE action output, never fired. Desktop keeps the
++				// original call (FullAxisAssignment ignores the contribution).
++				result = CreateJoystickElementReassignment(info.elementType, actionId, info.elementIdentifierId, info.axisPole, axisContribution, elementMapId);
++#else
+ 				result = CreateJoystickElementReassignment(info.elementType, actionId, info.elementIdentifierId, info.axisPole, elementMapId);
++#endif
+ 			}
+ 			if (controllerType == ControllerType.Keyboard)
+ 			{
+@@ -25,6 +37,14 @@ namespace Reptile
+ 		}
+ 
+ 		public static ElementAssignment CreateJoystickElementReassignment(ControllerElementType elementType, int actionId, int elementIdentifierId, Pole axisPole, int elementMapId)
++		{
++			// Signature kept for direct callers (e.g. GameInput's slide trigger
++			// repair): those are axis-path code, and an axis action always
++			// contributes on the positive output.
++			return CreateJoystickElementReassignment(elementType, actionId, elementIdentifierId, axisPole, Pole.Positive, elementMapId);
++		}
++
++		private static ElementAssignment CreateJoystickElementReassignment(ControllerElementType elementType, int actionId, int elementIdentifierId, Pole axisPole, Pole axisContribution, int elementMapId)
+ 		{
+ 			ElementAssignment result = default;
+ 			if (elementType == ControllerElementType.Button)
+@@ -33,7 +53,27 @@ namespace Reptile
+ 			}
+ 			if (elementType == ControllerElementType.Axis)
+ 			{
++#if UNITY_ANDROID
++				// Android remap fix: a button action (dance, tricks, ...) mapped
++				// onto a hat/stick axis must bind ONLY the pressed pole, or one
++				// direction fires both ways (e.g. D-Pad Down remapped as a FULL
++				// axis also fires on D-Pad Up) and the element-level conflict
++				// check flags every other action sharing the element (the bogus
++				// dance-vs-boost conflict). SplitAxisAssignment with the polled
++				// pole keeps the half binding the user actually pressed.
++				// The 4th argument is the ACTION's contribution (Positive for
++				// button actions), independent of the pressed pole: passing the
++				// pole here made actions remapped onto Negative hardware poles
++				// contribute on the negative output, so GetButton() (positive
++				// output) never fired.
++				// Verified against Rewired_Core.dll: SplitAxisAssignment(int,
++				// AxisRange, int, Pole) + (..., int elementMapId) exist.
++				// Desktop keeps FullAxisAssignment (Windows-authentic).
++				AxisRange range = axisPole == Pole.Negative ? AxisRange.Negative : AxisRange.Positive;
++				result = ElementAssignment.SplitAxisAssignment(elementIdentifierId, range, actionId, axisContribution, elementMapId);
++#else
+ 				result = ElementAssignment.FullAxisAssignment(elementIdentifierId, actionId, invert: false, elementMapId);
++#endif
+ 			}
+ 			return result;
+ 		}
+@@ -53,7 +93,14 @@ namespace Reptile
+ 			ElementAssignment result = default;
+ 			if (controllerType == ControllerType.Joystick)
+ 			{
++#if UNITY_ANDROID
++				// Same rule as CreateElementReassignmentFromPollingInfo above:
++				// polled pole -> AxisRange half, caller's axisContribution ->
++				// the action's own output side (Positive for button actions).
++				result = CreateNewJoystickElementAssignment(info.elementType, actionId, info.elementIdentifierId, info.axisPole, axisContribution);
++#else
+ 				result = CreateNewJoystickElementAssignment(info.elementType, actionId, info.elementIdentifierId, info.axisPole);
++#endif
+ 			}
+ 			if (controllerType == ControllerType.Keyboard)
+ 			{
+@@ -67,6 +114,11 @@ namespace Reptile
+ 		}
+ 
+ 		public static ElementAssignment CreateNewJoystickElementAssignment(ControllerElementType elementType, int actionId, int elementIdentifierId, Pole axisPole)
++		{
++			return CreateNewJoystickElementAssignment(elementType, actionId, elementIdentifierId, axisPole, Pole.Positive);
++		}
++
++		private static ElementAssignment CreateNewJoystickElementAssignment(ControllerElementType elementType, int actionId, int elementIdentifierId, Pole axisPole, Pole axisContribution)
+ 		{
+ 			ElementAssignment result = default;
+ 			if (elementType == ControllerElementType.Button)
+@@ -75,7 +127,15 @@ namespace Reptile
+ 			}
+ 			if (elementType == ControllerElementType.Axis)
+ 			{
++#if UNITY_ANDROID
++				// Same half-axis rule as CreateJoystickElementReassignment
++				// above: bind only the polled pole, contribute on the action's
++				// own output side (desktop unchanged).
++				AxisRange range = axisPole == Pole.Negative ? AxisRange.Negative : AxisRange.Positive;
++				result = ElementAssignment.SplitAxisAssignment(elementIdentifierId, range, actionId, axisContribution);
++#else
+ 				result = ElementAssignment.FullAxisAssignment(elementIdentifierId, actionId, invert: false);
++#endif
+ 			}
+ 			return result;
+ 		}
+@@ -134,12 +194,38 @@ namespace Reptile
+ 
+ 		public static ElementAssignment CreateExistingBindingElementAssignment(GameInput.ControllerActionElementSaveMap controllerActionElementSaveMap, ControllerType controllerType, int elementMapId)
+ 		{
+-			return new ElementAssignment(controllerType, controllerActionElementSaveMap.elementType, controllerActionElementSaveMap.elementIdentifierId, AxisRange.Full, controllerActionElementSaveMap.keyCode, ModifierKeyFlags.None, controllerActionElementSaveMap.actionId, controllerActionElementSaveMap.axisContribution, false, elementMapId);
++			return CreateBindingElementAssignment(controllerActionElementSaveMap, controllerType, elementMapId);
+ 		}
+ 
+ 		public static ElementAssignment CreateNewBindingElementAssignment(GameInput.ControllerActionElementSaveMap controllerActionElementSaveMap, ControllerType controllerType)
+ 		{
+-			return new ElementAssignment(controllerType, controllerActionElementSaveMap.elementType, controllerActionElementSaveMap.elementIdentifierId, AxisRange.Full, controllerActionElementSaveMap.keyCode, ModifierKeyFlags.None, controllerActionElementSaveMap.actionId, controllerActionElementSaveMap.axisContribution, false);
++			return CreateBindingElementAssignment(controllerActionElementSaveMap, controllerType, -1);
++		}
++
++		// Rebuilds a saved binding from disk. Axis bindings must be recreated
++		// with their saved axisRange AND invert:
++		//   - Split-axis bindings (Positive/Negative half — e.g. an Android
++		//     D-Pad remap) previously lost their half and became Full-axis,
++		//     so D-Pad Down also fired Up on the next launch.
++		//   - Full-axis bindings previously had invert forced to false, which
++		//     wiped the canonical Android left-stick/D-pad Y inversion
++		//     (moveY/menuY invert=true) on every boot after one v3 save round-
++		//     trip.
++		// Both fields are now carried through verbatim; the Full/Full-default
++		// behaviour for older saves is unchanged because the serializer emits
++		// AxisRange.Full/invert:false when the v0/v1 layout had no extension.
++		// Verified against Rewired_Core.dll: SplitAxisAssignment has no invert
++		// overload (it hardcodes invert:false), so the full ControllerType
++		// constructor is used — it derives ElementAssignmentType.FullAxis for
++		// AxisRange.Full and ElementAssignmentType.SplitAxis for
++		// Positive/Negative.
++		private static ElementAssignment CreateBindingElementAssignment(GameInput.ControllerActionElementSaveMap controllerActionElementSaveMap, ControllerType controllerType, int elementMapId)
++		{
++			bool isAxis = controllerActionElementSaveMap.elementType == ControllerElementType.Axis;
++			bool isSplitAxis = isAxis && controllerActionElementSaveMap.axisRange != AxisRange.Full;
++			AxisRange axisRange = isSplitAxis ? controllerActionElementSaveMap.axisRange : AxisRange.Full;
++			bool invert = isAxis && controllerActionElementSaveMap.invert;
++			return new ElementAssignment(controllerType, controllerActionElementSaveMap.elementType, controllerActionElementSaveMap.elementIdentifierId, axisRange, controllerActionElementSaveMap.keyCode, ModifierKeyFlags.None, controllerActionElementSaveMap.actionId, controllerActionElementSaveMap.axisContribution, invert, elementMapId);
+ 		}
+ 
+ 		public static GameInput.ControllerActionElementSaveMap CreateControllerActionElementSaveMap(ActionElementMap actionElementMap)
+@@ -150,6 +236,8 @@ namespace Reptile
+ 			result.elementIdentifierId = actionElementMap.elementIdentifierId;
+ 			result.elementType = actionElementMap.elementType;
+ 			result.keyCode = actionElementMap.keyCode;
++			result.axisRange = actionElementMap.axisRange;
++			result.invert = actionElementMap.invert;
+ 			return result;
+ 		}
+ 
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/SettingsData.cs b/Assets/Scripts/Assembly-CSharp/Reptile/SettingsData.cs
+index 54ed6d594..6221c95ea 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/SettingsData.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/SettingsData.cs
+@@ -4,7 +4,12 @@ namespace Reptile
+ {
+ 	public class SettingsData : ISaveable
+ 	{
+-		private const int SETTINGS_SAVE_VERSION = 1;
++		// v3 (Pass 9 / P9-Input-Clean) bumps the container version so the Android
++		// migration in InputSettings.OnReadComplete can tell a pre-canonical input
++		// save from a current one. The on-disk layout is identical to v2 (input,
++		// v1 extension, v2 extension); nothing new is appended, and v0/v1/v2 files
++		// keep reading through the num>=0 / num>=1 / num>=2 branches unchanged.
++		private const int SETTINGS_SAVE_VERSION = 3;
+ 
+ 		public GameplaySettings gameplaySettings;
+ 
+@@ -26,12 +31,13 @@ namespace Reptile
+ 
+ 		public void Write(BinaryWriter writer)
+ 		{
+-			writer.Write(1);
++			writer.Write(SETTINGS_SAVE_VERSION);
+ 			gameplaySettings.Write(writer);
+ 			videoSettings.Write(writer);
+ 			audioSettings.Write(writer);
+ 			inputSettings.Write(writer);
+ 			inputSettings.WriteVersionOne(writer);
++			inputSettings.WriteVersionTwo(writer);
+ 		}
+ 
+ 		public void Read(BinaryReader reader)
+@@ -49,6 +55,14 @@ namespace Reptile
+ 			{
+ 				inputSettings.ReadVersionOne(reader);
+ 			}
++			if (num >= 2)
++			{
++				inputSettings.ReadVersionTwo(reader);
++			}
++			// Must run after every versioned block: the v1/v2 extensions patch
++			// entries of inputSettings.savedMaps in place, and the Android v2->v3
++			// migration removes legacy joystick maps from that same list.
++			inputSettings.OnReadComplete(num);
+ 		}
+ 
+ 		public void ResetVideoSettings()

@@ -1,0 +1,36 @@
+<!--
+  Bomb Rush Cyberfunk — IL2CPP Managed Stripping guard (Android arm64-v8a).
+
+  The game resolves several types only at runtime (bundle-loaded ScriptableObjects,
+  DOTween tweens, EasyDecal runtime types, PostProcessing resources), which the
+  IL2CPP bytecode stripper cannot see statically. Keep stripping at Minimal during
+  bring-up AND preserve these assemblies wholesale so reflection-driven lookups
+  survive release builds.
+
+  Pass 9 (P9-05) dropped five unused preserve="all" entries:
+    - DemiLib: DOTween.dll and DOTweenPro.dll have no DemiLib AssemblyRef, and no
+      shipped script or serialized asset references the DG.DemiLib namespaces.
+    - Unity.ProBuilder.Csg / .Stl: editor-only CSG + STL tooling; no shipped DLL
+      references them (Unity.ProBuilder.dll references only KdTree + Poly2Tri).
+    - Unity.ProBuilder.KdTree / .Poly2Tri: referenced only by Unity.ProBuilder.dll;
+      because Unity.ProBuilder itself stays preserve="all", the linker keeps the
+      members it actually uses transitively, so no runtime lookup is at risk.
+  Unity.ProBuilder remains fully preserved so bundle-loaded 3D-map meshes stay
+  100% safe.
+-->
+<linker>
+  <assembly fullname="Assembly-CSharp" preserve="all"/>
+  <assembly fullname="Assembly-CSharp-firstpass" preserve="all"/>
+  <assembly fullname="DOTween" preserve="all"/>
+  <assembly fullname="DOTweenPro" preserve="all"/>
+  <assembly fullname="EasyDecal.Runtime" preserve="all"/>
+  <assembly fullname="ch.sycoforge.Logging" preserve="all"/>
+  <assembly fullname="ch.sycoforge.Unity.Runtime" preserve="all"/>
+  <assembly fullname="Unity.Postprocessing.Runtime" preserve="all"/>
+  <assembly fullname="Unity.ProBuilder" preserve="all"/>
+  <assembly fullname="Unity.TextMeshPro" preserve="all"/>
+  <assembly fullname="Unity.Timeline" preserve="all"/>
+  <assembly fullname="Unity.AI.Navigation" preserve="all"/>
+  <assembly fullname="UnityEngine.UI" preserve="all"/>
+  <assembly fullname="Rewired_Core" preserve="all"/>
+</linker>

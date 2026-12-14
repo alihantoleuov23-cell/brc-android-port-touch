@@ -1,0 +1,13 @@
+# Runtime requirements for the Unity-free GOG -> Android converter.
+#
+# Everything below is already present in tools/shader-venv (Python 3.12.15).
+# No Unity Editor is required at converter runtime.
+UnityPy==1.25.4
+Pillow==13.0.0
+astc-encoder-py==0.1.12
+lz4==4.4.5
+texture2ddecoder==1.0.6
+
+# Optional (only used by tools/shader-venv for other pipelines; not required
+# by brc-android-convert):
+# etcpak==0.9.15

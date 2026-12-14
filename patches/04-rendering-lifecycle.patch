@@ -1,0 +1,780 @@
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/AmbientManager.cs b/Assets/Scripts/Assembly-CSharp/Reptile/AmbientManager.cs
+index 6eb1ab976..8bf4a955c 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/AmbientManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/AmbientManager.cs
+@@ -40,6 +40,21 @@ namespace Reptile
+ 
+ 		private float revertCheckTimer;
+ 
++		// Cached easing curve: AnimationCurve.EaseInOut(...) allocated a new
++		// curve object on every transitioning frame.
++		private static readonly AnimationCurve EaseInOutCurve = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
++
++		// Last values pushed to the global shader state; redundant writes are
++		// skipped (the transition can re-apply identical colours many frames
++		// in a row, e.g. instant triggers and settled transitions).
++		private Color appliedLight;
++
++		private Color appliedShadow;
++
++		private float appliedShadowFadeDistance;
++
++		private bool ambientShaderStateApplied;
++
+ 		private void Awake()
+ 		{
+ 			ApplyAmbientChange(AmbientEnvLight, AmbientEnvShadow);
+@@ -54,7 +69,7 @@ namespace Reptile
+ 			if (transitioning)
+ 			{
+ 				timer += Core.dt;
+-				float t = ((transitionDuration <= 0f) ? 1f : AnimationCurve.EaseInOut(0f, 0f, 1f, 1f).Evaluate(timer / transitionDuration));
++				float t = ((transitionDuration <= 0f) ? 1f : EaseInOutCurve.Evaluate(timer / transitionDuration));
+ 				ApplyAmbientChange(Vector4.Lerp(oldLight, targetLight, t), Vector4.Lerp(oldShadow, targetShadow, t));
+ 				if (timer >= transitionDuration)
+ 				{
+@@ -67,9 +82,23 @@ namespace Reptile
+ 		{
+ 			curLight = light;
+ 			curShadow = shadow;
+-			Shader.SetGlobalColor("LightColor", curLight);
+-			Shader.SetGlobalColor("ShadowColor", curShadow);
+-			Shader.SetGlobalFloat("shadowFadeDistance", QualitySettings.shadowDistance - 5f);
++			float shadowFadeDistance = QualitySettings.shadowDistance - 5f;
++			// First apply (Awake) and any genuine change still write; identical
++			// values are skipped. QualitySettings.shadowDistance is folded into
++			// the check so a quality preset change still refreshes the global.
++			if (!ambientShaderStateApplied
++				|| light != appliedLight
++				|| shadow != appliedShadow
++				|| !Mathf.Approximately(shadowFadeDistance, appliedShadowFadeDistance))
++			{
++				ambientShaderStateApplied = true;
++				appliedLight = light;
++				appliedShadow = shadow;
++				appliedShadowFadeDistance = shadowFadeDistance;
++				Shader.SetGlobalColor("LightColor", light);
++				Shader.SetGlobalColor("ShadowColor", shadow);
++				Shader.SetGlobalFloat("shadowFadeDistance", shadowFadeDistance);
++			}
+ 		}
+ 
+ 		private void StartAmbientTransition(Color light, Color shadow, float duration, AmbientTrigger newAT)
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/CharacterVisual.cs b/Assets/Scripts/Assembly-CSharp/Reptile/CharacterVisual.cs
+index 8006d61f4..979b8c3b7 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/CharacterVisual.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/CharacterVisual.cs
+@@ -95,6 +95,14 @@ namespace Reptile
+ 
+ 		internal float lookAtWeight;
+ 
++		/// <summary>
++		/// Latched once the zero IK weights have been written for an idle frame.
++		/// While no IK source is active the per-frame IK evaluation (LookAt
++		/// position lerp, hand/foot IK and the Animator IK writes) is skipped
++		/// entirely — NPCs standing in the world cost nothing.
++		/// </summary>
++		private bool ikIdleApplied;
++
+ 		internal Vector3 lookAtPos;
+ 
+ 		internal bool phoneActive;
+@@ -992,6 +1000,28 @@ namespace Reptile
+ 
+ 		public void InverseKinematics(int layerIndex)
+ 		{
++			// Idle fast path: no phone, no look-at subject (weight already
++			// faded to 0), no hand IK and no foot IK. Write the zero weights
++			// once, then skip the whole pass until a source re-activates.
++			if (!phoneActive && !(bool)lookAtSubject && lookAtWeight <= 0f && !handIKActiveR && !handIKActiveL && !feetIK)
++			{
++				if (!ikIdleApplied)
++				{
++					ikIdleApplied = true;
++					ApplyZeroIkWeights();
++				}
++				// Keep settling the residual body offset exactly like the old
++				// feetIK-off branch (5%/frame) instead of snapping the avatar
++				// to its default position in a single frame. Once it is below
++				// 0.1 mm the idle frame does no Animator work at all.
++				if (bodyPosTarget.sqrMagnitude > 1e-8f)
++				{
++					bodyPosTarget = Vector3.Lerp(bodyPosTarget, Vector3.zero, 0.05f);
++					anim.bodyPosition += bodyPosTarget;
++				}
++				return;
++			}
++			ikIdleApplied = false;
+ 			if (phoneActive)
+ 			{
+ 				lookAtSubject = VFX.phone;
+@@ -1092,5 +1122,25 @@ namespace Reptile
+ 			}
+ 			anim.bodyPosition += bodyPosTarget;
+ 		}
++
++		/// <summary>
++		/// Writes the zero weights for every IK channel once, so the Animator
++		/// stops applying stale look-at / hand / foot IK when the character
++		/// goes idle.
++		/// </summary>
++		private void ApplyZeroIkWeights()
++		{
++			lookAtWeight = 0f;
++			anim.SetLookAtWeight(0f);
++			anim.SetLookAtPosition(lookAtPos);
++			anim.SetIKPositionWeight(AvatarIKGoal.RightHand, 0f);
++			anim.SetIKRotationWeight(AvatarIKGoal.RightHand, 0f);
++			anim.SetIKPositionWeight(AvatarIKGoal.LeftHand, 0f);
++			anim.SetIKRotationWeight(AvatarIKGoal.LeftHand, 0f);
++			anim.SetIKPositionWeight(AvatarIKGoal.RightFoot, 0f);
++			anim.SetIKRotationWeight(AvatarIKGoal.RightFoot, 0f);
++			anim.SetIKPositionWeight(AvatarIKGoal.LeftFoot, 0f);
++			anim.SetIKRotationWeight(AvatarIKGoal.LeftFoot, 0f);
++		}
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/ExplosionMaterialData.cs b/Assets/Scripts/Assembly-CSharp/Reptile/ExplosionMaterialData.cs
+index 7b695d011..ca5cd43cb 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/ExplosionMaterialData.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/ExplosionMaterialData.cs
+@@ -4,11 +4,24 @@ namespace Reptile
+ {
+ 	public class ExplosionMaterialData : MonoBehaviour
+ 	{
++		// Pass 7 (P7-09): cache the shader property IDs and the renderer/MPB
++		// instead of calling GetComponent<Renderer>().material twice per frame
++		// (which also instantiated a material copy per explosion).
++		private static readonly int ColorId = Shader.PropertyToID("_Color");
++
++		private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
++
+ 		private ParticleSystem ps;
+ 
++		private Renderer cachedRenderer;
++
++		private MaterialPropertyBlock materialPropertyBlock;
++
+ 		private void Awake()
+ 		{
+ 			ps = GetComponent<ParticleSystem>();
++			cachedRenderer = GetComponent<Renderer>();
++			materialPropertyBlock = new MaterialPropertyBlock();
+ 		}
+ 
+ 		private void Start()
+@@ -18,8 +31,11 @@ namespace Reptile
+ 		private void Update()
+ 		{
+ 			ParticleSystem.MinMaxGradient color = ps.customData.GetColor(ParticleSystemCustomData.Custom1);
+-			base.gameObject.GetComponent<Renderer>().material.SetColor("_Color", color.Evaluate(ps.time / ps.main.startLifetimeMultiplier));
+-			base.gameObject.GetComponent<Renderer>().material.SetColor("_EmissionColor", color.Evaluate(ps.time / ps.main.startLifetimeMultiplier));
++			Color value = color.Evaluate(ps.time / ps.main.startLifetimeMultiplier);
++			cachedRenderer.GetPropertyBlock(materialPropertyBlock);
++			materialPropertyBlock.SetColor(ColorId, value);
++			materialPropertyBlock.SetColor(EmissionColorId, value);
++			cachedRenderer.SetPropertyBlock(materialPropertyBlock);
+ 		}
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/Explosive.cs b/Assets/Scripts/Assembly-CSharp/Reptile/Explosive.cs
+index 4c64b14f6..1c6528fdf 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/Explosive.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/Explosive.cs
+@@ -35,6 +35,21 @@ namespace Reptile
+ 
+ 		private AudioSource audioSource;
+ 
++		/// <summary>
++		/// Pass 7 (P7-09): cached Animator + hashed state names; InitPoolable used
++		/// to GetComponent and Play(string) on every deployment.
++		/// </summary>
++		private Animator cachedAnimator;
++
++		private static readonly int incomingMissileHash = Animator.StringToHash("incomingMissile");
++
++		private static readonly int incomingMissileHiddenHash = Animator.StringToHash("incomingMissileHidden");
++
++		private void Awake()
++		{
++			cachedAnimator = GetComponent<Animator>();
++		}
++
+ 		public PoolableState State
+ 		{
+ 			get
+@@ -70,11 +85,11 @@ namespace Reptile
+ 				countDown = countDownDuration;
+ 				if (countDown > 0f)
+ 				{
+-					GetComponent<Animator>().Play("incomingMissile");
++					cachedAnimator.Play(incomingMissileHash);
+ 				}
+ 				else
+ 				{
+-					GetComponent<Animator>().Play("incomingMissileHidden");
++					cachedAnimator.Play(incomingMissileHiddenHash);
+ 				}
+ 				audioSource = GetComponent<AudioSource>();
+ 				state = PoolableState.Active;
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/MapPin.cs b/Assets/Scripts/Assembly-CSharp/Reptile/MapPin.cs
+index b5344297c..2dad57008 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/MapPin.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/MapPin.cs
+@@ -1,4 +1,3 @@
+-using System.Collections.Generic;
+ using UnityEngine;
+ 
+ namespace Reptile
+@@ -42,7 +41,7 @@ namespace Reptile
+ 		[SerializeField]
+ 		private LayerMask layerMask;
+ 
+-		private List<Vector3> positions = new List<Vector3>();
++		private readonly Vector3[] linePositions = new Vector3[2];
+ 
+ 		internal GameObject containingChapterObject;
+ 
+@@ -73,13 +72,12 @@ namespace Reptile
+ 
+ 		public virtual void OnPinEnable()
+ 		{
+-			positions.Clear();
+ 			if (Physics.SphereCast(base.transform.position + 0.2f * Vector3.up, 0.175f, -Vector3.up, out var hitInfo, 1000f, layerMask, QueryTriggerInteraction.Ignore))
+ 			{
+-				positions.Add(base.transform.position);
+-				positions.Add(new Vector3(base.transform.position.x, hitInfo.point.y, base.transform.position.z));
++				linePositions[0] = base.transform.position;
++				linePositions[1] = new Vector3(base.transform.position.x, hitInfo.point.y, base.transform.position.z);
+ 				lineRenderer.enabled = true;
+-				lineRenderer.SetPositions(positions.ToArray());
++				lineRenderer.SetPositions(linePositions);
+ 			}
+ 			else
+ 			{
+@@ -224,13 +222,19 @@ namespace Reptile
+ 
+ 		private void EnableMapPinGameObject()
+ 		{
+-			base.gameObject.SetActive(value: true);
++			if (!isMapPinActive || !base.gameObject.activeSelf)
++			{
++				base.gameObject.SetActive(value: true);
++			}
+ 			isMapPinActive = true;
+ 		}
+ 
+ 		private void DisableMapPinGameObject()
+ 		{
+-			base.gameObject.SetActive(value: false);
++			if (isMapPinActive || base.gameObject.activeSelf)
++			{
++				base.gameObject.SetActive(value: false);
++			}
+ 			isMapPinActive = false;
+ 		}
+ 
+@@ -241,11 +245,14 @@ namespace Reptile
+ 
+ 		public virtual void UpdateLocation()
+ 		{
+-			Vector3 localPosition = myTransform.localPosition;
+-			myTransform.localPosition = objectiveTransform.position;
+-			if (localPosition != myTransform.localPosition && lineRenderer.enabled)
++			Vector3 targetPos = objectiveTransform.position;
++			if ((myTransform.localPosition - targetPos).sqrMagnitude > 1e-6f)
+ 			{
+-				lineRenderer.enabled = false;
++				myTransform.localPosition = targetPos;
++				if (lineRenderer.enabled)
++				{
++					lineRenderer.enabled = false;
++				}
+ 			}
+ 		}
+ 
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/Mapcontroller.cs b/Assets/Scripts/Assembly-CSharp/Reptile/Mapcontroller.cs
+index f40b9355f..2fd539ac0 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/Mapcontroller.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/Mapcontroller.cs
+@@ -163,6 +163,22 @@ namespace Reptile
+ 			obj.layer = 27;
+ 			obj.transform.localPosition = map.PositionOffset;
+ 			obj.transform.localEulerAngles = map.EulerOffset;
++#if UNITY_ANDROID
++			// Permanent regression detector for the pause/phone map export damage
++			// (RP6_OPTIMIZATION_AUDIT.md §1.9 Fix B). Zero behaviour change: only
++			// counts MeshFilters that actually carry a mesh on the instantiated
++			// map hierarchy and logs once per InitMap call.
++			MeshFilter[] mapMeshFilters = obj.GetComponentsInChildren<MeshFilter>(includeInactive: true);
++			int populatedMeshFilters = 0;
++			for (int i = 0; i < mapMeshFilters.Length; i++)
++			{
++				if (mapMeshFilters[i].sharedMesh != null)
++				{
++					populatedMeshFilters++;
++				}
++			}
++			Debug.Log($"[Android][Map] {map.name}: {populatedMeshFilters}/{mapMeshFilters.Length} MeshFilters have meshes");
++#endif
+ 			m_MapPins = new List<MapPin>();
+ 			CurrentCameraMode = CameraModes.Widget;
+ 			mapUpdateCoroutine = StartCoroutine(MapUpdate());
+@@ -365,6 +381,7 @@ namespace Reptile
+ 				if (!m_Camera.enabled)
+ 				{
+ 					yield return waitForEndOfFrame;
++					continue;
+ 				}
+ 				UpdatePlayer(m_Player.transform.position, m_Player.transform.eulerAngles.y);
+ 				UpdateCamera();
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/PlayerPhoneCameras.cs b/Assets/Scripts/Assembly-CSharp/Reptile/PlayerPhoneCameras.cs
+index 0296fd4a4..e8dd3225c 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/PlayerPhoneCameras.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/PlayerPhoneCameras.cs
+@@ -21,6 +21,18 @@ namespace Reptile
+ 		[SerializeField]
+ 		private PostProcessVolume m_PostProcessVolume;
+ 
++		/// <summary>
++		/// <see cref="PostProcessLayer"/> of the rear/front viewfinder cameras.
++		/// Resolved in <see cref="Awake"/> and used to disable PPv2 while the
++		/// active phone filter is the empty <c>Filter_None</c> profile (Android
++		/// player only, see <see cref="ApplyPostProcessLayerState"/>).
++		/// </summary>
++#if UNITY_ANDROID && !UNITY_EDITOR
++		private PostProcessLayer m_RearPostProcessLayer;
++
++		private PostProcessLayer m_FrontPostProcessLayer;
++#endif
++
+ 		private bool m_IsActive;
+ 
+ 		private PhoneCam m_CurrentCamera;
+@@ -62,9 +74,25 @@ namespace Reptile
+ 			};
+ 			if (CameraTexture == null || !CameraTexture.IsCreated())
+ 			{
++#if UNITY_ANDROID && !UNITY_EDITOR
++				// Track 2 / T2.3 — phone viewfinder RT. Two changes from the
++				// desktop asset:
++				//  * 24-bit depth instead of 32. D32_Float is what disables
++				//    Adreno's AFBC (framebuffer compression) for the whole
++				//    render target; the viewfinder only ever needs depth to
++				//    resolve the world behind the phone UI, so 24 bits is
++				//    plenty and keeps the surface compressible.
++				//  * no enableRandomWrite. The RT is consumed as a texture
++				//    (AppCamera's RawImage + PhotosManager.SavePhoto); nothing
++				//    in the project dispatches a compute shader into it, and a
++				//    UAV binding would force a tiled GPU out of AFBC anyway.
++				CameraTexture = new RenderTexture(m_TextureSize.x, m_TextureSize.y, 24, RenderTextureFormat.Default);
++				CameraTexture.name = "CameraRenderTexture";
++#else
+ 				CameraTexture = new RenderTexture(m_TextureSize.x, m_TextureSize.y, 32, RenderTextureFormat.Default);
+ 				CameraTexture.name = "CameraRenderTexture";
+ 				CameraTexture.enableRandomWrite = true;
++#endif
+ 				CameraTexture.Create();
+ 			}
+ 			foreach (KeyValuePair<PhoneCam, Camera> camera in Cameras)
+@@ -75,6 +103,19 @@ namespace Reptile
+ 			Cameras[PhoneCam.FRONT].cullingMask = WorldHandler.GetGameplayCameraCullingMask();
+ 			Cameras[PhoneCam.REAR].enabled = false;
+ 			Cameras[PhoneCam.FRONT].enabled = false;
++#if UNITY_ANDROID && !UNITY_EDITOR
++			// Phone viewfinder post-processing. Filter_None is an EMPTY profile
++			// (settings.Count == 0), and a PPv2 layer with no effects still
++			// allocates its working render texture and runs the Uber pass every
++			// frame the camera renders. Enabling the layer only while the active
++			// filter actually has effects keeps Filter_B&W / Filter_DOF /
++			// Filter_Vivid pixel-identical and removes the entire cost for the
++			// default (no filter) case. AppCamera.ApplyFilter re-runs this on
++			// every filter change.
++			m_RearPostProcessLayer = Cameras[PhoneCam.REAR].GetComponent<PostProcessLayer>();
++			m_FrontPostProcessLayer = Cameras[PhoneCam.FRONT].GetComponent<PostProcessLayer>();
++			ApplyPostProcessLayerState(m_PostProcessVolume != null ? m_PostProcessVolume.profile : null);
++#endif
+ 			WorldHandler instance = WorldHandler.instance;
+ 			if (instance != null)
+ 			{
+@@ -114,6 +155,29 @@ namespace Reptile
+ 			}
+ 			Core.OnCoreUpdatePaused -= Core_OnCoreUpdatePaused;
+ 			Core.OnCoreUpdateUnPaused -= Core_OnCoreUpdateUnPaused;
++			// VRAM leak fix (Pass 7 / P7-06): both viewfinder cameras hold
++			// CameraTexture as their render target and the phone UI keeps it as
++			// RawImage.texture, so destroying the player (and with it this rig) on a
++			// stage transition never freed the RT or its depth buffer: a fresh
++			// 1080p-class colour+depth surface leaked per stage load. Detach the
++			// target from every camera first, then release and destroy the texture.
++			if (Cameras != null)
++			{
++				foreach (KeyValuePair<PhoneCam, Camera> camera in Cameras)
++				{
++					if (camera.Value != null)
++					{
++						camera.Value.targetTexture = null;
++					}
++				}
++				Cameras.Clear();
++			}
++			if (CameraTexture != null)
++			{
++				CameraTexture.Release();
++				UnityEngine.Object.Destroy(CameraTexture);
++				CameraTexture = null;
++			}
+ 		}
+ 
+ 		public void SetActive(bool IsActive)
+@@ -144,6 +208,35 @@ namespace Reptile
+ 		public void ApplyFilter(PostProcessProfile filterProfile)
+ 		{
+ 			m_PostProcessVolume.profile = filterProfile;
++#if UNITY_ANDROID && !UNITY_EDITOR
++			// Keep the PPv2 layer off while the active filter is the empty
++			// Filter_None profile: a layer with zero effects still pays its
++			// working RT + Uber blit whenever the viewfinder renders.
++			ApplyPostProcessLayerState(filterProfile);
++#endif
++		}
++
++#if UNITY_ANDROID && !UNITY_EDITOR
++		/// <summary>
++		/// Turns the rear/front viewfinder <see cref="PostProcessLayer"/>s on only
++		/// while the active filter profile actually contains effects. Filter_None
++		/// ships zero settings; Filter_B&amp;W, Filter_DOF and Filter_Vivid all ship
++		/// at least one, so switching to them re-enables the layer unchanged.
++		/// </summary>
++		private void ApplyPostProcessLayerState(PostProcessProfile filterProfile)
++		{
++			bool hasEffects = filterProfile != null
++				&& filterProfile.settings != null
++				&& filterProfile.settings.Count > 0;
++			if (m_RearPostProcessLayer != null)
++			{
++				m_RearPostProcessLayer.enabled = hasEffects;
++			}
++			if (m_FrontPostProcessLayer != null)
++			{
++				m_FrontPostProcessLayer.enabled = hasEffects;
++			}
+ 		}
++#endif
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/SkyboxRotate.cs b/Assets/Scripts/Assembly-CSharp/Reptile/SkyboxRotate.cs
+index e29aa7543..5f6893682 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/SkyboxRotate.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/SkyboxRotate.cs
+@@ -4,6 +4,10 @@ namespace Reptile
+ {
+ 	public class SkyboxRotate : MonoBehaviour
+ 	{
++		// Pass 7 (P7-09): cache the shader property ID instead of hashing the
++		// "_Rotation" string on every frame.
++		private static readonly int RotationId = Shader.PropertyToID("_Rotation");
++
+ 		private void Awake()
+ 		{
+ 		}
+@@ -14,7 +18,7 @@ namespace Reptile
+ 
+ 		private void Update()
+ 		{
+-			RenderSettings.skybox.SetFloat("_Rotation", Time.time);
++			RenderSettings.skybox.SetFloat(RotationId, Time.time);
+ 		}
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/SunFlareGPU.cs b/Assets/Scripts/Assembly-CSharp/Reptile/SunFlareGPU.cs
+index 55cb0f405..77ec9dcdb 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/SunFlareGPU.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/SunFlareGPU.cs
+@@ -23,12 +23,57 @@ namespace Reptile
+ 
+ 		private Camera currentCamera;
+ 
++#if UNITY_ANDROID && !UNITY_EDITOR
++		/// <summary>
++		/// Hard 15 Hz ceiling between two occlusion renders. At 120 fps the old
++		/// path issued 120 <see cref="Camera.RenderWithShader"/> calls per second
++		/// (each one a full synchronous main-thread render of ~7.7k renderers);
++		/// the 64x64 lens-flare occlusion mask is completely indistinguishable at
++		/// 15 Hz (66.7 ms cadence, still smooth for the blurred sun-flare fade),
++		/// and the saved stalls are exactly the 10-12 ms p95 spikes seen while
++		/// the low 35-degree sun is in view in Brink Terminal.
++		/// </summary>
++		private const float AndroidOcclusionMinInterval = 1f / 15f;
++
++		/// <summary>
++		/// Periodic safety refresh even when the camera and the sun direction are
++		/// both static: cars, blimps and other moving occluders between the
++		/// player and the sun must eventually enter/leave the mask.
++		/// </summary>
++		private const float AndroidOcclusionMaxInterval = 0.35f;
++
++		/// <summary>
++		/// Minimum camera translation (5 cm, squared) that makes the stale mask
++		/// visibly wrong; anything below is sub-pixel for a 64x64 mask at the
++		/// authored sun distance.
++		/// </summary>
++		private const float AndroidOcclusionCameraMoveSqr = 0.0025f;
++
++		/// <summary>
++		/// Sun-direction dot-product threshold (~0.81 degrees). A stage sun is a
++		/// serialized transform and effectively static, but a stage that rotates
++		/// its sun still gets an immediate refresh.
++		/// </summary>
++		private const float AndroidOcclusionSunDirectionDot = 0.9999f;
++
++		private float androidLastOcclusionRenderTime = -10f;
++
++		private Vector3 androidLastOcclusionCameraPosition;
++
++		private Vector3 androidLastOcclusionSunDirection;
++
++		private bool androidHasRenderedOcclusion;
++#endif
++
+ 		public void Awake()
+ 		{
+ 			if (sunOcclusionCamera.enabled)
+ 			{
+ 				sunOcclusionCamera.enabled = false;
+ 			}
++#if UNITY_ANDROID && !UNITY_EDITOR
++			ApplyAndroidOcclusionCameraSettings();
++#endif
+ 			Shader.SetGlobalTexture("_RenderTexture", sunRenderTexture);
+ 			canvasWillRenderFieldInfo = typeof(Canvas).GetField("willRenderCanvases", BindingFlags.Static | BindingFlags.NonPublic);
+ 			StageManager.OnStageInitialized += StageManager_OnStageInitialized;
+@@ -54,13 +99,50 @@ namespace Reptile
+ 		{
+ 			Vector3 position = sunOcclusionCamera.transform.position;
+ 			Vector3 vector = base.transform.back();
++#if UNITY_ANDROID && !UNITY_EDITOR
++			// Pass 7 (P7-09): only re-aim the occlusion camera on frames that
++			// actually render the mask (15 Hz cadence). Between renders the
++			// camera and sun are stable enough that the stale orientation would
++			// project the sun to the same pixel on a 64x64 mask.
++			bool shouldRenderOcclusion = AndroidShouldRenderOcclusion(position, vector);
++			if (shouldRenderOcclusion)
++			{
++				sunOcclusionCamera.transform.LookAt(position + vector);
++			}
++#else
+ 			sunOcclusionCamera.transform.LookAt(position + vector);
+-			sunFlareTransform.position = position + vector * 1000f;
+-			sunFlareTransform.LookAt(position);
+-			Vector3 vector2 = currentCamera.WorldToViewportPoint(sunFlareTransform.position);
++#endif
++			Vector3 flarePosition = position + vector * 1000f;
++			Vector3 vector2 = currentCamera.WorldToViewportPoint(flarePosition);
++			// Pass 7 (P7-09): WorldToViewportPoint mirrors the coordinates of
++			// points behind the camera; writing the flare transform in that case
++			// only dirties the hierarchy (the flare is not drawn anyway), so keep
++			// the last valid transform until the sun is in front again.
++			if (vector2.z >= 0f)
++			{
++				sunFlareTransform.position = flarePosition;
++				sunFlareTransform.LookAt(position);
++			}
+ 			if (vector2.x >= 0f && vector2.x <= 1f && vector2.y >= 0f && vector2.y <= 1f && vector2.z >= 0f)
+ 			{
++#if UNITY_ANDROID && !UNITY_EDITOR
++				// Sun is in view. The replacement shader paints occluders black and
++				// the sun billboard white into a 64x64 RT that
++				// Reptile/ReptileLensFlare samples for its occlusion term. Skipping
++				// a frame simply leaves the previous 64x64 frame in the RT (it is a
++				// persistent RenderTexture that only changes when the camera
++				// renders), so the flare keeps fading exactly as it did.
++				if (shouldRenderOcclusion)
++				{
++					CameraUtility.RenderCameraWithShaderWithoutUIEvents(sunOcclusionCamera, sunFlareReplacementShader, canvasWillRenderFieldInfo);
++					androidLastOcclusionRenderTime = Time.unscaledTime;
++					androidLastOcclusionCameraPosition = position;
++					androidLastOcclusionSunDirection = vector;
++					androidHasRenderedOcclusion = true;
++				}
++#else
+ 				CameraUtility.RenderCameraWithShaderWithoutUIEvents(sunOcclusionCamera, sunFlareReplacementShader, canvasWillRenderFieldInfo);
++#endif
+ 			}
+ 		}
+ 
+@@ -83,5 +165,112 @@ namespace Reptile
+ 				_ = Core.Instance.BaseModule == null;
+ 			}
+ 		}
++
++#if UNITY_ANDROID && !UNITY_EDITOR
++		/// <summary>
++		/// Trims the GPU work of the occlusion render. The camera only ever draws
++		/// the scene through <see cref="Reptile/SunFlareReplacement"/>, whose pass
++		/// is <c>ZWrite Off / ZTest Off / Cull Off</c> and samples nothing but the
++		/// material's albedo alpha, so:
++		/// <list type="bullet">
++		/// <item><c>allowHDR = false</c>: the mask is pure black/white, an HDR
++		/// RGBA16F target only doubles the bandwidth (the RT keeps its authored
++		/// format).</item>
++		/// <item><c>allowMSAA = false</c>: the 64x64 mask is sampled with bilinear
++		/// filtering by the flare, so multisampled resolve is wasted work.</item>
++		/// <item><c>useOcclusionCulling = false</c>: every renderer contributes to
++		/// the black occluder mask regardless of baked PVS, and the query itself
++		/// is not free while the flare render is normally skipped now.</item>
++		/// <item><c>depthTextureMode = None</c>: no pass samples depth (ZTest is
++		/// off), so the depth/normals prepass is pure overhead.</item>
++		/// <item>Narrowed culling mask: only layers that can meaningfully occlude
++		/// the sun in a 64x64 mask stay on — <c>Default</c> (0),
++		/// <c>TransparentFX</c> (1), <c>Water</c> (4), <c>Sun</c> (8),
++		/// <c>NonStableSurface</c> (10, buildings/fences/overpasses) and
++		/// <c>Wallrun</c> (13, billboards/walls) plus any unnamed bit the gameplay
++		/// mask already had set. Every small/dynamic non-occluder layer is masked
++		/// out (PlayerInteract 9, Grinding 11, CameraIgnore 12,
++		/// TriggerDetectDefault 14, Player 15, Pickups 16, Enemies 17,
++		/// PlayerHitbox 18, TriggerDetectPlayer 19, EnemyHitbox 20, Junk 21,
++		/// DetectObstructions 22, VertSurface 23, Phone 24, StreetLife 25,
++		/// DetectGrind 26, Minimap 27, Projectile 28, NonCollidingJunk 29,
++		/// TriggerDetectDynamic 30), which drops the ~7.5k-renderer full gameplay
++		/// mask (incl. all ~1.2k StreetLife crowd SMRs, ~1k Junk, ~500 Enemies,
++		/// ~255 Pickups and the player) to the static occluder set. The
++		/// <c>Sun</c> layer (8) is NEVER excluded by construction.</item>
++		/// </list>
++		/// </summary>
++		private void ApplyAndroidOcclusionCameraSettings()
++		{
++			if (sunOcclusionCamera == null)
++			{
++				return;
++			}
++			sunOcclusionCamera.allowHDR = false;
++			sunOcclusionCamera.allowMSAA = false;
++			sunOcclusionCamera.useOcclusionCulling = false;
++			sunOcclusionCamera.depthTextureMode = DepthTextureMode.None;
++			int originalMask = sunOcclusionCamera.cullingMask;
++			int excludeMask = (1 << Layers.PlayerInteract)
++				| (1 << Layers.Grinding)
++				| (1 << Layers.CameraIgnore)
++				| (1 << Layers.TriggerDetectDefault)
++				| (1 << Layers.Player)
++				| (1 << Layers.Pickups)
++				| (1 << Layers.Enemies)
++				| (1 << Layers.PlayerHitbox)
++				| (1 << Layers.TriggerDetectPlayer)
++				| (1 << Layers.EnemyHitbox)
++				| (1 << Layers.Junk)
++				| (1 << Layers.DetectObstructions)
++				| (1 << Layers.VertSurface)
++				| (1 << Layers.Phone)
++				| (1 << Layers.StreetLife)
++				| (1 << Layers.DetectGrind)
++				| (1 << Layers.Minimap)
++				| (1 << Layers.Projectile)
++				| (1 << Layers.NonCollidingJunk)
++				| (1 << Layers.TriggerDetectDynamic);
++			// Safety: the Sun layer carries the sun billboard the
++			// RenderType = SunFlare subshader paints WHITE; stripping it would
++			// silently break occlusion accuracy.
++			excludeMask &= ~(1 << Layers.Sun);
++			int narrowedMask = originalMask & ~excludeMask;
++			sunOcclusionCamera.cullingMask = narrowedMask;
++			Debug.Log($"[Android] sunflare: occlusion camera HDR=off MSAA=off occlusionCulling=off depth=None, cullingMask 0x{originalMask:X8} -> 0x{narrowedMask:X8}");
++		}
++
++		/// <summary>
++		/// Decides whether this frame needs a fresh occlusion render.
++		/// <list type="bullet">
++		/// <item>Always on the first frame the sun is visible, so the flare never
++		/// starts from an uninitialised mask.</item>
++		/// <item>At most 15 Hz (a stiff 66.7 ms floor), which is 8x fewer stalls than
++		/// 120 Hz while reading identically on a smooth lens flare.</item>
++		/// <item>Past the floor only when the camera actually moved 5 cm or the sun
++		/// direction rotated by more than ~0.8 degrees.</item>
++		/// <item>Every 0.35 s regardless, so moving occluders (traffic, blimps)
++		/// are picked up.</item>
++		/// </list>
++		/// </summary>
++		private bool AndroidShouldRenderOcclusion(Vector3 cameraPosition, Vector3 sunDirection)
++		{
++			if (!androidHasRenderedOcclusion)
++			{
++				return true;
++			}
++			float elapsed = Time.unscaledTime - androidLastOcclusionRenderTime;
++			if (elapsed < AndroidOcclusionMinInterval)
++			{
++				return false;
++			}
++			if (elapsed >= AndroidOcclusionMaxInterval)
++			{
++				return true;
++			}
++			return (cameraPosition - androidLastOcclusionCameraPosition).sqrMagnitude > AndroidOcclusionCameraMoveSqr
++				|| Vector3.Dot(sunDirection, androidLastOcclusionSunDirection) < AndroidOcclusionSunDirectionDot;
++		}
++#endif
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/SunGlare.cs b/Assets/Scripts/Assembly-CSharp/Reptile/SunGlare.cs
+index 13a25be18..1042a4c75 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/SunGlare.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/SunGlare.cs
+@@ -30,6 +30,18 @@ namespace Reptile
+ 
+ 		private bool isLensFlareVisible;
+ 
++#if UNITY_ANDROID && !UNITY_EDITOR
++		/// <summary>
++		/// Pass 7 (P7-09): the lens-flare occlusion raycast only needs to run at
++		/// ~15 Hz; at 50 Hz fixed steps the long ray was casting six times per
++		/// window that cannot visibly change the flare.
++		/// </summary>
++		private float androidNextLensFlareRaycastTime;
++
++		/// <summary>Raycast cadence (~15 Hz) on Android.</summary>
++		private const float AndroidLensFlareRaycastInterval = 1f / 15f;
++#endif
++
+ 		public void Awake()
+ 		{
+ 			lightComponent = base.gameObject.GetComponent<Light>();
+@@ -54,7 +66,13 @@ namespace Reptile
+ 		{
+ 			DetermineFactorByLookAtAngle();
+ 			currentFactor = SmoothFactor(currentFactor, targetFactor, smoothValue);
+-			lightComponent.intensity = Mathf.Lerp(minLightIntensityFactor, maxLightIntensityFactor, currentFactor);
++			float targetIntensity = Mathf.Lerp(minLightIntensityFactor, maxLightIntensityFactor, currentFactor);
++			// Pass 7 (P7-09): only push the light intensity when it changed; the
++			// smooth factor is usually already at its target.
++			if (Mathf.Abs(lightComponent.intensity - targetIntensity) > 1e-4f)
++			{
++				lightComponent.intensity = targetIntensity;
++			}
+ 		}
+ 
+ 		private void OnCoreFixedUpdate()
+@@ -114,10 +132,23 @@ namespace Reptile
+ 		{
+ 			if (currentLookAtAngle <= minLookAtAngle)
+ 			{
++#if UNITY_ANDROID && !UNITY_EDITOR
++				float androidNow = Time.unscaledTime;
++				if (androidNow < androidNextLensFlareRaycastTime)
++				{
++					return;
++				}
++				androidNextLensFlareRaycastTime = androidNow + AndroidLensFlareRaycastInterval;
++#endif
+ 				isLensFlareVisible = !Physics.Raycast(WorldHandler.instance.CurrentCameraPosition, base.transform.back(), float.PositiveInfinity, 1);
+ 			}
+ 			else
+ 			{
++#if UNITY_ANDROID && !UNITY_EDITOR
++				// Re-arm so the first frame the sun re-enters the look-at cone
++				// raycasts immediately instead of waiting out a stale window.
++				androidNextLensFlareRaycastTime = 0f;
++#endif
+ 				isLensFlareVisible = true;
+ 			}
+ 		}

@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brc-android-convert"
+version = "1.2.0"
+description = "Unity-free GOG -> Android (ARM64, GLES3/Vulkan) AssetBundle converter for Bomb Rush Cyberfunk"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "PolyForm-Noncommercial-1.0.0" }
+authors = [{ name = "Bomb Rush Cyberfunk Android port" }]
+keywords = ["bomb-rush-cyberfunk", "unity", "android", "assetbundle", "modding"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Topic :: Multimedia :: Graphics",
+]
+dependencies = [
+    "UnityPy==1.25.4",
+    "Pillow==13.0.0",
+    "astc-encoder-py==0.1.12",
+    "lz4==4.4.5",
+    "texture2ddecoder==1.0.6",
+]
+
+[project.scripts]
+brc-android-convert = "brc_android_convert.__main__:main"
+
+[tool.setuptools]
+# The source directory is hyphenated (``tools/brc-android-convert``) so it can
+# be imported as ``python -m "brc-android-convert"`` from ``tools/``; the
+# installed package is the conventional ``brc_android_convert``.
+packages = ["brc_android_convert"]
+
+[tool.setuptools.package-dir]
+brc_android_convert = "."
+
+[tool.setuptools.package-data]
+brc_android_convert = ["donor/*.zip"]

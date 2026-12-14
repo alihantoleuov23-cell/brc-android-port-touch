@@ -1,0 +1,421 @@
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/APlatform.cs b/Assets/Scripts/Assembly-CSharp/Reptile/APlatform.cs
+index be0e60c61..34ac73613 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/APlatform.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/APlatform.cs
+@@ -74,7 +74,11 @@ namespace Reptile
+ 
+ 		public static APlatform CreatePlatformInstance()
+ 		{
++#if UNITY_ANDROID
++			return new AndroidPort.PlatformAndroid();
++#else
+ 			return new PlatformGogGalaxy();
++#endif
+ 		}
+ 
+ 		public AGameDebug CreateDebugInstanceForPlatform(BaseModule baseModule, SaveManager saveManager, GameInput gameInput, UIManager uIManager)
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/Bootstrap.cs b/Assets/Scripts/Assembly-CSharp/Reptile/Bootstrap.cs
+index f4b177f21..193b89180 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/Bootstrap.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/Bootstrap.cs
+@@ -47,6 +47,9 @@ namespace Reptile
+ 			InitializeGogGalaxy();
+ 			InitializeDoTween();
+ 			InitializeAssets();
++#if UNITY_ANDROID
++			AndroidPort.AndroidBoot.EnsureLifecycle();
++#endif
+ 			LaunchGame();
+ 		}
+ 
+@@ -57,7 +60,11 @@ namespace Reptile
+ 
+ 		private void InitializeGogGalaxy()
+ 		{
++#if UNITY_ANDROID
++			Object.Destroy(gogGalaxyManagerGameObject);
++#else
+ 			gogGalaxyManagerGameObject.GetComponent<GogGalaxyManager>().InitializeGogGalaxy();
++#endif
+ 		}
+ 
+ 		private void InitializeDoTween()
+@@ -68,16 +75,38 @@ namespace Reptile
+ 
+ 		private void InitializeAssets()
+ 		{
++#if UNITY_ANDROID
++			// Android-safe loader: manifest enumeration + UnityWebRequest bundle
++			// fetches + persistentDataPath dev overrides (see AndroidPort).
++			assets = base.gameObject.AddComponent<AndroidPort.AndroidAssets>();
++#else
+ 			assets = base.gameObject.AddComponent<Assets>();
++#endif
+ 			assets.Init(assetBundleLibrary, assetsToLoadDataLibrary);
+ 		}
+ 
+ 		private IEnumerator SetupGame()
+ 		{
++#if UNITY_ANDROID
++			// Extract APK-hosted language files before Core builds the localizer.
++			// "Languages"/".fods" match FodsLocalizationData.asset in coreassets.
++			yield return AndroidPort.AndroidContent.EnsureAndroidContentReady("Languages");
++#endif
++#if UNITY_ANDROID && !UNITY_EDITOR
++			// D3-01/D3-02/D3-03 first-run gate: when the converted asset set (or
++			// a language document) is missing, or the shader/asset ABI stamp does
++			// not match this APK, show the setup screen with the in-app SAF
++			// importer instead of booting into a black screen and failing every
++			// bundle load. Returns in ZERO frames when everything is already in
++			// place and compatible. Runs before the first bundle load on purpose
++			// (the import rewrites persistentDataPath/Assets, so the registry must
++			// be refreshed before LoadSceneAssets).
++			yield return AndroidPort.AndroidSetupScreen.WaitUntilAssetsReadyAsync(assets as AndroidPort.AndroidAssets);
++#endif
+ 			string introSceneName = Path.GetFileNameWithoutExtension(sceneLibrary.introScenePath);
+ 			string coreSceneName = Path.GetFileNameWithoutExtension(sceneLibrary.coreScenePath);
+ 			yield return LoadSceneAssets(introSceneName);
+-			SceneManager.SetActiveScene(SceneManager.GetSceneByName(introSceneName));
++			SetActiveSceneChecked(introSceneName, "intro");
+ 			yield return LoadSceneAssets(coreSceneName);
+ 			Core.Instance.StartCore(assets, gameVersion);
+ 			Core.Instance.StartGame();
+@@ -85,9 +114,16 @@ namespace Reptile
+ 
+ 		private IEnumerator SetupGameToStage(Stage stage)
+ 		{
++#if UNITY_ANDROID
++			yield return AndroidPort.AndroidContent.EnsureAndroidContentReady("Languages");
++#endif
++#if UNITY_ANDROID && !UNITY_EDITOR
++			// Same D3-01/D3-02/D3-03 gate as SetupGame (fast-resume launch path).
++			yield return AndroidPort.AndroidSetupScreen.WaitUntilAssetsReadyAsync(assets as AndroidPort.AndroidAssets);
++#endif
+ 			string coreSceneName = Path.GetFileNameWithoutExtension(sceneLibrary.coreScenePath);
+ 			yield return LoadSceneAssets(coreSceneName);
+-			SceneManager.SetActiveScene(SceneManager.GetSceneByName(coreSceneName));
++			SetActiveSceneChecked(coreSceneName, "core");
+ 			Core.Instance.StartCore(assets, gameVersion);
+ 			Core.Instance.StartGameToStage(stage);
+ 		}
+@@ -102,5 +138,21 @@ namespace Reptile
+ 		{
+ 			yield return sceneLoader.LoadSceneAsync(sceneName, LoadSceneMode.Additive);
+ 		}
++
++		/// <summary>
++		/// Logcat-friendly SetActiveScene: names the expected scene + bundle instead
++		/// of throwing ArgumentException on an invalid handle (e.g. AssetBundle
++		/// without a BuildPlayer payload, or a name/casing mismatch).
++		/// </summary>
++		private static void SetActiveSceneChecked(string sceneName, string bundleHint)
++		{
++			Scene scene = SceneManager.GetSceneByName(sceneName);
++			if (!scene.IsValid())
++			{
++				Debug.LogError("[Boot] Cannot set active scene '" + sceneName + "': scene not loaded. Expected it inside AssetBundle '" + bundleHint + "' (check BuildPlayer payload + exact name casing).");
++				return;
++			}
++			SceneManager.SetActiveScene(scene);
++		}
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/Core.cs b/Assets/Scripts/Assembly-CSharp/Reptile/Core.cs
+index bcc9c0c9f..855d14c1c 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/Core.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/Core.cs
+@@ -252,7 +252,14 @@ namespace Reptile
+ 
+ 		private void SetApplicationParameters()
+ 		{
++#if UNITY_ANDROID
++			// Frame-rate cap lives in AndroidFrameRate.TargetFrameRate (default 60;
++			// 120 opt-in) so the boot log and the knob stay in one place.
++			// AndroidLifecycle re-asserts it after boot (see AndroidBoot).
++			Application.targetFrameRate = AndroidPort.AndroidFrameRate.TargetFrameRate;
++#else
+ 			Application.targetFrameRate = -1;
++#endif
+ 		}
+ 
+ 		private void CreateSubSystems()
+@@ -277,7 +284,12 @@ namespace Reptile
+ 		{
+ 			OnUpdate += () =>
+ 			{
+-				DOTween.ManualUpdate(dt, 1f / 60f);
++				// Pass 7 (P7-09): the fixed 1/60f step made every unscaled tween
++				// (pause menu, phone UI) run at 2x speed on 120 Hz panels because
++				// DOTween was advanced twice per 60 Hz reference second. Feed it
++				// the real frame delta instead, clamped so a hitch cannot skip a
++				// whole animation.
++				DOTween.ManualUpdate(dt, Mathf.Min(Time.unscaledDeltaTime, 0.1f));
+ 			};
+ 		}
+ 
+@@ -406,6 +418,9 @@ namespace Reptile
+ 
+ 		private void OnApplicationPause(bool pause)
+ 		{
++#if UNITY_ANDROID
++			Debug.Log("[Android] OnApplicationPause pause=" + pause);
++#endif
+ 			if (isCoreInitialized)
+ 			{
+ 				if (pause)
+@@ -450,7 +465,18 @@ namespace Reptile
+ 		{
+ 			try
+ 			{
+-				InteruptWorkOnSubSystems();
++				// ORDER MATTERS: flush the save files FIRST, interrupt the subsystems
++				// afterwards. InteruptWorkOnSubSystems() forwards to
++				// AStorage.InterruptWork(), which clears the pending transaction queue, so
++				// running it first threw away every queued write (an in-flight stage exit
++				// save, the delayed 2.5 s progress save, a settings write) and then
++				// WriteToSaveFiles() only had the four files it enqueues itself to wait
++				// for. Flushing first lets the existing queue drain and still leaves the
++				// later interrupt to stop the delayed save task and anything that wakes up
++				// while the flush is running.
++				// WriteToSaveFiles() only needs platform.Storage to keep its thread alive
++				// (IsAllowedToDoFileOperations), the queue object and saveManager: none of
++				// those are torn down by InteruptWorkOnSubSystems(), so the swap is safe.
+ 				WriteToSaveFiles();
+ 			}
+ 			catch (Exception exception)
+@@ -460,6 +486,18 @@ namespace Reptile
+ 			}
+ 			finally
+ 			{
++				// Still interrupt after a failed/aborted flush: the delayed save task must
++				// not keep running while the subsystems below are being destroyed. Kept in
++				// its own guard so an interrupt failure can never skip DestroySubSystems().
++				try
++				{
++					InteruptWorkOnSubSystems();
++				}
++				catch (Exception exception)
++				{
++					Debug.Log("Core.HandleApplicationQuit(): Found exception while interrupting subsystems: ");
++					Debug.LogException(exception);
++				}
+ 				DestroySubSystems();
+ 			}
+ 		}
+@@ -484,6 +522,40 @@ namespace Reptile
+ 			}
+ 			Debug.Log("Flushing save files...");
+ 			SaveAllPlayerFiles();
++#if UNITY_ANDROID
++			// OnApplicationPause/OnApplicationQuit run on the UI thread: never spin
++			// forever. The TransactionThread normally drains in well under a second
++			// (local flash writes), so a two second ceiling is generous for the
++			// normal path while keeping the Activity far away from Android's ~5 s
++			// input-dispatch ANR window. Desktop keeps the legacy blocking
++			// behaviour. Anything still pending when the deadline hits keeps
++			// draining on the background TransactionThread, which finishes the
++			// atomic .tmp -> .bak write on its own; the only thing the deadline
++			// bounds is how long the UI thread waits for it.
++#if UNITY_ANDROID && !UNITY_EDITOR
++			DateTime deadline = DateTime.Now + TimeSpan.FromSeconds(2.0);
++#else
++			DateTime deadline = DateTime.Now + TimeSpan.FromSeconds(15.0);
++#endif
++			while (platform.Storage.IsAnyTransactionPending || platform.Storage.IsSaving || saveManager.IsSaving)
++			{
++				if (!platform.Storage.IsAllowedToDoFileOperations)
++				{
++					Debug.LogWarning("[Android] Save flush aborted: storage thread stopped.");
++					break;
++				}
++				if (DateTime.Now > deadline)
++				{
++#if UNITY_ANDROID && !UNITY_EDITOR
++					Debug.LogWarning("[Android] Save flush timed out after 2 s, continuing without blocking pause/quit (background writer keeps draining).");
++#else
++					Debug.LogWarning("[Android] Save flush timed out after 15 s, continuing without blocking pause/quit.");
++#endif
++					break;
++				}
++				Thread.Sleep(50);
++			}
++#else
+ 			_ = DateTime.Now + TimeSpan.FromSeconds(15.0);
+ 			_ = DateTime.Now;
+ 			while (platform.Storage.IsAnyTransactionPending || platform.Storage.IsSaving || saveManager.IsSaving)
+@@ -494,6 +566,10 @@ namespace Reptile
+ 					throw new Exception("Could not finish saving to safe file, the thread was aborted prematurely!");
+ 				}
+ 			}
++#endif
++#if UNITY_ANDROID
++			Debug.Log("[Android] Save flush complete.");
++#endif
+ 		}
+ 
+ 		internal void ReturnToIntroFromThread(string errorMessage)
+@@ -511,8 +587,12 @@ namespace Reptile
+ 			{
+ 				yield break;
+ 			}
++#if UNITY_ANDROID
++			DateTime deadline = DateTime.Now + TimeSpan.FromSeconds(15.0);
++#else
+ 			_ = DateTime.Now + TimeSpan.FromSeconds(15.0);
+ 			_ = DateTime.Now;
++#endif
+ 			while (platform.Storage.IsAnyTransactionPending || platform.Storage.IsSaving || saveManager.IsSaving)
+ 			{
+ 				bool flag = false;
+@@ -520,6 +600,13 @@ namespace Reptile
+ 				{
+ 					break;
+ 				}
++#if UNITY_ANDROID
++				if (DateTime.Now > deadline)
++				{
++					Debug.LogWarning("[Android] WaitForSavingToBeDone timed out after 15 s.");
++					break;
++				}
++#endif
+ 				yield return null;
+ 			}
+ 		}
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/GogGalaxyManager.cs b/Assets/Scripts/Assembly-CSharp/Reptile/GogGalaxyManager.cs
+index 2cd0f0674..43b0d5d9a 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/GogGalaxyManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/GogGalaxyManager.cs
+@@ -1,4 +1,6 @@
++#if !UNITY_ANDROID
+ using Galaxy.Api;
++#endif
+ using UnityEngine;
+ 
+ namespace Reptile
+@@ -7,6 +9,7 @@ namespace Reptile
+ 	{
+ 		[SerializeField]
+ 		private DownloadableContentLibrary downloadableContentLibrary;
++#if !UNITY_ANDROID
+ 
+ 		private const string clientID = "56632657260055795";
+ 
+@@ -108,5 +111,6 @@ namespace Reptile
+ 			GalaxyListenersUtility.Dispose(ref authenticationListener);
+ 			GalaxyListenersUtility.Dispose(ref gogServicesConnectionStateListener);
+ 		}
++#endif
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/AuthenticationListener.cs b/Assets/Scripts/Assembly-CSharp/Reptile/AuthenticationListener.cs
+index d503e7674..1bd016f28 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/AuthenticationListener.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/AuthenticationListener.cs
+@@ -1,3 +1,4 @@
++#if !UNITY_ANDROID
+ using Galaxy.Api;
+ 
+ namespace Reptile
+@@ -34,3 +35,4 @@ namespace Reptile
+ 		}
+ 	}
+ }
++#endif
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/DownloadableContentGogGalaxy.cs b/Assets/Scripts/Assembly-CSharp/Reptile/DownloadableContentGogGalaxy.cs
+index f050fb854..cfa06a40b 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/DownloadableContentGogGalaxy.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/DownloadableContentGogGalaxy.cs
+@@ -1,3 +1,4 @@
++#if !UNITY_ANDROID
+ using System.Collections;
+ 
+ namespace Reptile
+@@ -26,3 +27,4 @@ namespace Reptile
+ 		}
+ 	}
+ }
++#endif
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/GalaxyListenersUtility.cs b/Assets/Scripts/Assembly-CSharp/Reptile/GalaxyListenersUtility.cs
+index 95bd9f7a8..eaefaaf98 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/GalaxyListenersUtility.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/GalaxyListenersUtility.cs
+@@ -1,3 +1,4 @@
++#if !UNITY_ANDROID
+ using System;
+ 
+ namespace Reptile
+@@ -22,3 +23,4 @@ namespace Reptile
+ 		}
+ 	}
+ }
++#endif
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/GogGalaxyDLCManager.cs b/Assets/Scripts/Assembly-CSharp/Reptile/GogGalaxyDLCManager.cs
+index 5a4c70eeb..c0a0ea556 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/GogGalaxyDLCManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/GogGalaxyDLCManager.cs
+@@ -1,3 +1,4 @@
++#if !UNITY_ANDROID
+ using System.Collections.Generic;
+ using Galaxy.Api;
+ 
+@@ -33,3 +34,4 @@ namespace Reptile
+ 		}
+ 	}
+ }
++#endif
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/GogServicesConnectionStateListener.cs b/Assets/Scripts/Assembly-CSharp/Reptile/GogServicesConnectionStateListener.cs
+index d0000e41a..e70109104 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/GogServicesConnectionStateListener.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/GogServicesConnectionStateListener.cs
+@@ -1,3 +1,4 @@
++#if !UNITY_ANDROID
+ using Galaxy.Api;
+ 
+ namespace Reptile
+@@ -9,3 +10,4 @@ namespace Reptile
+ 		}
+ 	}
+ }
++#endif
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/PlatformGogGalaxy.cs b/Assets/Scripts/Assembly-CSharp/Reptile/PlatformGogGalaxy.cs
+index 4e9550bed..8fa155da6 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/PlatformGogGalaxy.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/PlatformGogGalaxy.cs
+@@ -1,3 +1,4 @@
++#if !UNITY_ANDROID
+ using System;
+ using Rewired.Integration.UnityUI;
+ using UnityEngine;
+@@ -33,3 +34,4 @@ namespace Reptile
+ 		}
+ 	}
+ }
++#endif
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/UserGogGalaxy.cs b/Assets/Scripts/Assembly-CSharp/Reptile/UserGogGalaxy.cs
+index 0fe76c4f8..4f5e1daab 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/UserGogGalaxy.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/UserGogGalaxy.cs
+@@ -1,3 +1,4 @@
++#if !UNITY_ANDROID
+ using System.Collections;
+ using Galaxy.Api;
+ using UnityEngine;
+@@ -54,3 +55,4 @@ namespace Reptile
+ 		}
+ 	}
+ }
++#endif
+diff --git a/Assets/Scripts/Assembly-CSharp/Reptile/UserIdGogGalaxy.cs b/Assets/Scripts/Assembly-CSharp/Reptile/UserIdGogGalaxy.cs
+index c334afc2d..c7470c69c 100644
+--- a/Assets/Scripts/Assembly-CSharp/Reptile/UserIdGogGalaxy.cs
++++ b/Assets/Scripts/Assembly-CSharp/Reptile/UserIdGogGalaxy.cs
+@@ -1,3 +1,4 @@
++#if !UNITY_ANDROID
+ using System;
+ using Galaxy.Api;
+ 
+@@ -27,3 +28,4 @@ namespace Reptile
+ 		}
+ 	}
+ }
++#endif
