@@ -29,14 +29,14 @@ jobs:
           - os: ubuntu-22.04
             tag: linux-x86_64
           # macOS Intel and Apple Silicon are separate builds.
-          - os: macos-13
+          - os: macos-15-intel
             tag: macos-x86_64
-          - os: macos-14
+          - os: macos-15
             tag: macos-arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -58,7 +58,7 @@ jobs:
           --tag ${{ matrix.tag }}
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: brc-android-convert-${{ matrix.tag }}
           path: build/converter-binaries/*.zip

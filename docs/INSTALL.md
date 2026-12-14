@@ -53,7 +53,7 @@ No Unity Editor. No `adb`. No root. No storage permissions.
 | Requirement | Detail |
 |---|---|
 | OS | Windows 10/11, macOS 12+, or any modern Linux |
-| Python | **3.11 or newer** (`python3 --version` / `py --version`) |
+| Python | **Not required** for the standalone OS binary zips (`win64`, `linux-x86_64`, `macos-arm64`, `macos-x86_64`); **3.11+** only if using the small source zip (`brc-android-convert-1.2.0.zip`) |
 | Disk | ~4 GB free (GOG copy + converted output) |
 | RAM | 8 GB recommended |
 | Time | ~2–3 minutes on a 16-core machine; ~10 minutes on 4 cores |
@@ -74,14 +74,15 @@ are not supported (different bundle layout).
 
 ## 2. Download and verify the release
 
-Grab these from the **Releases** page:
+Grab **`brc-android-v1.0.0.apk`** plus **one** converter zip from the **Releases** page:
 
-| File | Size | Purpose |
-|---|---:|---|
-| `brc-android-v1.0.0.apk` | **26.84 MiB** | Thin player — install on the device |
-| `brc-android-convert-1.2.0.zip` | **~5.3 MiB** | Converter + donor pack + launchers (unzip on your PC) |
-| `brc-android-donor-pack.zip` | **5.28 MiB** | Standalone engine-shader pack (already inside the zip) |
-| `SHA256SUMS.txt` | — | Checksums for all of the above |
+| File | Size | Python needed? | Purpose |
+|---|---:|:---:|---|
+| **`brc-android-v1.0.0.apk`** | **~27.9 MiB** | — | Thin player — install on the Android device |
+| **`brc-android-convert-1.2.0-<platform>.zip`** (`win64`, `linux-x86_64`, `macos-arm64`, `macos-x86_64`) | **~42 MiB** | **No** | **Recommended** self-contained executable + bundled donor pack — unzip and run |
+| `brc-android-convert-1.2.0.zip` | **~5.4 MiB** | **Yes (3.11+)** | Smaller cross-platform Python source + `run-converter` launchers + donor pack (installs 5 deps into a local `.venv` on first run) |
+| `brc-android-donor-pack.zip` | **5.28 MiB** | — | Standalone engine-shader pack (already inside every converter zip above) |
+| `SHA256SUMS.txt` | — | — | Checksums for all of the above |
 
 > A file named `…-DEBUG-STAGING-DO-NOT-PUBLISH.apk` is an **internal staging
 > build**, not a release. Only install `brc-android-v1.0.0.apk` from the official

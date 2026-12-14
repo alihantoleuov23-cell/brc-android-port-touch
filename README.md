@@ -57,9 +57,9 @@ localized string — is generated **on your machine from your own copy**.
 - A legally owned **DRM-free GOG Windows** copy of Bomb Rush Cyberfunk.
 - An Android device running **Android 7.0 (API 24)** or newer, `arm64-v8a`,
   with **Vulkan** or **OpenGL ES 3.0**.
-- *(End-user path)* A PC with **Python 3.11+** — Windows, macOS or Linux.
+- *(End-user path)* A Windows, macOS, or Linux PC to run the converter — **no Python required** when using the standalone OS binary zips (`Python 3.11+` only if using the small source zip).
 - *(Builder path)* **Unity Editor `2021.3.27f1` (changeset `ca3ffb99bcc6`)** with
-  Android Build Support, plus `AssetRipper` and `ilspycmd`.
+  Android Build Support and **AssetRipper 2.0.0**.
 
 **Supported conversion sources:**
 
@@ -77,16 +77,21 @@ CAB identities and the shader ABI before touching anything.
 
 ### 1. Download from [Releases](../../releases)
 
-| Artifact | Size | What it is |
-|---|---|---|
-| `brc-android-v1.0.0.apk` | ~26.8 MiB | Thin ARM64 player — **no game data inside** |
-| `brc-android-convert-1.2.0.zip` | ~5.3 MiB | Converter + self-contained donor pack + launchers |
-| `brc-android-donor-pack.zip` | ~5.3 MiB | The 5.28 MiB clean-room engine-shader pack (already embedded in the zip above) |
-| `SHA256SUMS.txt` | — | Verify everything you downloaded |
+Grab **`brc-android-v1.0.0.apk`** plus **one** converter zip for your PC:
+
+| Artifact | Size | Python needed? | What it is |
+|---|---:|:---:|---|
+| **`brc-android-v1.0.0.apk`** | ~27.9 MiB | — | Thin ARM64 player — **no game data inside** |
+| **`brc-android-convert-1.2.0-win64.zip`** *(recommended for Windows)* | ~42 MiB | **No** | Self-contained Windows executable + bundled donor pack — just unzip and run |
+| **`brc-android-convert-1.2.0-linux-x86_64.zip`** *(recommended for Linux)* | ~42 MiB | **No** | Self-contained Linux x86_64 executable + bundled donor pack — just unzip and run |
+| **`brc-android-convert-1.2.0-macos-arm64.zip`** / **`macos-x86_64.zip`** | ~42 MiB | **No** | Self-contained macOS executable + bundled donor pack — just unzip and run |
+| `brc-android-convert-1.2.0.zip` *(Python source fallback)* | ~5.4 MiB | **Yes (3.11+)** | Cross-platform Python source + `run-converter.sh`/`.bat` launchers + donor pack (downloads 5 deps into a local `.venv` on first run; useful for other architectures like ARM Linux or inspecting the source) |
+| `brc-android-donor-pack.zip` *(optional)* | 5.28 MiB | — | Standalone engine-shader pack — **already bundled inside all converter zips above**, so you don't need to download it separately |
+| `SHA256SUMS.txt` | — | — | Checksums to verify your downloads |
 
 ```bash
-sha256sum -c SHA256SUMS.txt      # Linux / macOS
-certutil -hashfile <file> SHA256 # Windows
+sha256sum -c SHA256SUMS.txt --ignore-missing      # Linux / macOS
+certutil -hashfile <file> SHA256                  # Windows
 ```
 
 > Any file whose name contains `DEBUG-STAGING-DO-NOT-PUBLISH` is an internal
@@ -94,20 +99,31 @@ certutil -hashfile <file> SHA256 # Windows
 
 ### 2. Convert your GOG copy on your PC
 
-```bash
-# Linux / macOS
-./run-converter.sh --gog "/path/to/Bomb Rush Cyberfunk" --out ./converted --verify
+**If you downloaded a standalone OS binary zip (recommended — no Python):**
 
-# Windows
-run-converter.bat --gog "C:\GOG\Bomb Rush Cyberfunk" --out .\converted --verify
+```bash
+# Windows (inside the unzipped folder)
+brc-android-convert.exe --gog "C:\GOG\Bomb Rush Cyberfunk" --out .\converted --verify
+
+# Linux / macOS (inside the unzipped folder)
+./brc-android-convert --gog "/path/to/Bomb Rush Cyberfunk" --out ./converted --verify
 ```
 
-The launcher creates a local `.venv`, installs the five pinned dependencies on
-first run, and auto-discovers the bundled donor pack. Output is
-**85 converted bundles + 9 `.fods` + `brc_asset_version.json`** — the exact
-`Assets/` + `Languages/` tree the player expects. (`common_game_shaders` is
-already inside the APK, so it is not in the output — the version stamp records
-that as `"commonGameShadersBundledInApk": true`.)
+**If you downloaded the small Python source zip (`brc-android-convert-1.2.0.zip`):**
+
+```bash
+# Windows
+run-converter.bat --gog "C:\GOG\Bomb Rush Cyberfunk" --out .\converted --verify
+
+# Linux / macOS
+./run-converter.sh --gog "/path/to/Bomb Rush Cyberfunk" --out ./converted --verify
+```
+
+Both options auto-discover their bundled donor pack and produce **identical**
+output: **85 converted bundles + 9 `.fods` + `brc_asset_version.json`** — the
+exact `Assets/` + `Languages/` tree the player expects. (`common_game_shaders`
+is already inside the APK, so it is not in the output — the version stamp
+records that as `"commonGameShadersBundledInApk": true`.)
 
 Want one file instead of a folder? Add `--zip brc-android-assets.zip`.
 

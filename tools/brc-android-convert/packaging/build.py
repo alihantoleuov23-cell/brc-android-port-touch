@@ -182,11 +182,30 @@ def create_build_venv(venv_dir: Path, python: str, clean: bool) -> Path:
 
 
 def site_packages(python_path: Path) -> Path:
+    """Return the build venv's site-packages directory across Linux, macOS, and Windows.
+
+    Note: ``site.getsitepackages()[0]`` on Windows returns the venv *root*
+    (``...\\venv``) rather than ``...\\venv\\Lib\\site-packages``; ``sysconfig``
+    returns the actual ``site-packages`` path on every platform.
+    """
     output = subprocess.check_output(
         [
             str(python_path),
             "-c",
-            "import site; print(site.getsitepackages()[0])",
+            "import sysconfig; print(sysconfig.get_path('purelib'))",
+        ],
+        text=True,
+    ).strip()
+    return Path(output)
+
+
+def find_archspec_cpu_dir(python_path: Path) -> Path:
+    """Locate archspec's ``json/cpu`` data directory inside the build venv."""
+    output = subprocess.check_output(
+        [
+            str(python_path),
+            "-c",
+            "import archspec, pathlib; print(pathlib.Path(archspec.__file__).resolve().parent / 'json' / 'cpu')",
         ],
         text=True,
     ).strip()
@@ -264,6 +283,7 @@ def write_windows_wrapper(path: Path) -> None:
         "echo Exit code: %ERRORLEVEL%\r\n"
         "pause\r\n",
         encoding="utf-8",
+        newline="",
     )
 
 
@@ -355,8 +375,7 @@ def build_one(python_path: Path, mode: str, work_root: Path) -> Path:
         if directory.exists():
             shutil.rmtree(directory)
         directory.mkdir(parents=True)
-    sitepkgs = site_packages(python_path)
-    archspec_cpu = sitepkgs / "archspec" / "json" / "cpu"
+    archspec_cpu = find_archspec_cpu_dir(python_path)
     if not archspec_cpu.is_dir():
         raise SystemExit(f"archspec data missing in the build venv: {archspec_cpu}")
     # archspec resolves its JSON through `cpu/../json/cpu`.  PyInstaller puts
