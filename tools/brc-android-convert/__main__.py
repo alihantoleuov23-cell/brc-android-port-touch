@@ -234,7 +234,7 @@ def main(argv=None) -> int:
             donor_pack=args.donor_pack,
             progress=True,
         )
-        print(verify_mod.Verifier.report(checks))
+        print(verify_mod.Verifier.report(checks), flush=True)
         if not ok:
             exit_code = 1
 

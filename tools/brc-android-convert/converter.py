@@ -596,6 +596,7 @@ def convert(
             _log(f"  - {failure.name}: {failure.error}")
 
     # Refresh the incremental cache for everything that succeeded.
+    _log("\nFinalizing cache and writing version manifest...")
     for result in summary.results:
         if result.ok and not result.skipped:
             source = os.path.join(report.assets_dir, result.name)
@@ -842,18 +843,34 @@ def _make_zip(out: str, zip_path: str) -> str:
     if os.path.isdir(zip_path):
         zip_path = os.path.join(zip_path, "brc-android-assets.zip")
     os.makedirs(os.path.dirname(os.path.abspath(zip_path)), exist_ok=True)
-    tmp = zip_path + ".tmp"
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
-        for folder in ("Assets", "Languages"):
-            root = os.path.join(out, folder)
-            if not os.path.isdir(root):
+    files: List[tuple] = []
+    for folder in ("Assets", "Languages"):
+        root = os.path.join(out, folder)
+        if not os.path.isdir(root):
+            continue
+        for entry in sorted(os.listdir(root)):
+            path = os.path.join(root, entry)
+            if not os.path.isfile(path):
                 continue
-            for entry in sorted(os.listdir(root)):
-                path = os.path.join(root, entry)
-                if not os.path.isfile(path):
-                    continue
-                archive.write(path, arcname=f"{folder}/{entry}")
+            files.append((path, f"{folder}/{entry}"))
+
+    total = len(files)
+    width = len(str(max(total, 1)))
+    t0 = time.monotonic()
+    _log(f"\nPackaging ZIP archive {zip_path} ({total} file(s), stored)...")
+    tmp = zip_path + ".tmp"
+    # Use ZIP_STORED: UnityFS bundles are already LZ4-compressed and FSB5 audio
+    # is already Vorbis/ADPCM.  Deflating 1.5 GiB of incompressible data wastes
+    # ~1-2 minutes of single-core CPU for ~0% size gain and slows Android SAF
+    # extraction.
+    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as archive:
+        for idx, (path, arcname) in enumerate(files, 1):
+            size = os.path.getsize(path)
+            _log(f"  [zip {idx:>{width}}/{total}] {arcname:<44s} ({_human_bytes(size)})")
+            archive.write(path, arcname=arcname)
     os.replace(tmp, zip_path)
+    elapsed = time.monotonic() - t0
+    _log(f"Packaged {total} file(s) in {elapsed:.1f}s")
     return zip_path
 
 

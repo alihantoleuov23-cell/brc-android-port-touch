@@ -798,8 +798,9 @@ namespace Reptile.AndroidPort
 
 		private void DrawImportProgress(float x, ref float y, float width, float lineHeight, float scale)
 		{
+			bool indeterminate = importSnapshot.FilesTotal <= 0;
 			float fraction = 0f;
-			if (importSnapshot.FilesTotal > 0)
+			if (!indeterminate)
 			{
 				fraction = Mathf.Clamp01((float)importSnapshot.FilesCopied / importSnapshot.FilesTotal);
 			}
@@ -807,7 +808,18 @@ namespace Reptile.AndroidPort
 			Rect bar = new Rect(x, y, width, barHeight);
 			GUI.color = new Color(0.25f, 0.27f, 0.31f, 1f);
 			GUI.DrawTexture(bar, whiteTexture);
-			if (fraction > 0f)
+			if (indeterminate)
+			{
+				// Smooth animated sweep bar while scanning a folder, opening a ZIP,
+				// or streaming from a non-seekable SAF provider so the screen never
+				// looks frozen at 0/0.
+				float pulseWidth = bar.width * 0.26f;
+				float travel = Mathf.Max(0f, bar.width - pulseWidth);
+				float phase = Mathf.PingPong(Time.realtimeSinceStartup * 0.85f, 1f);
+				GUI.color = new Color(1f, 0.655f, 0.2f, 1f);
+				GUI.DrawTexture(new Rect(bar.x + travel * phase, bar.y, pulseWidth, bar.height), whiteTexture);
+			}
+			else if (fraction > 0f)
 			{
 				GUI.color = new Color(1f, 0.655f, 0.2f, 1f);
 				GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * fraction, bar.height), whiteTexture);
@@ -816,13 +828,30 @@ namespace Reptile.AndroidPort
 			y += barHeight + lineHeight * 0.25f;
 
 			float megabytes = importSnapshot.BytesCopied / (1024f * 1024f);
-			string statusText = importSnapshot.State + " - " + importSnapshot.FilesCopied + "/" + importSnapshot.FilesTotal
-				+ " files, " + megabytes.ToString("F1") + " MB";
+			string statusText;
+			if (!indeterminate)
+			{
+				statusText = importSnapshot.FilesCopied + "/" + importSnapshot.FilesTotal
+					+ " files (" + megabytes.ToString("F1") + " MB)";
+			}
+			else if (importSnapshot.FilesCopied > 0 || importSnapshot.BytesCopied > 0)
+			{
+				statusText = importSnapshot.FilesCopied + " files (" + megabytes.ToString("F1") + " MB)";
+			}
+			else
+			{
+				int dots = ((int)(Time.realtimeSinceStartup * 2.5f) % 3) + 1;
+				string suffix = new string('.', dots);
+				string msg = string.IsNullOrEmpty(importSnapshot.StatusMessage)
+					? "Preparing import"
+					: importSnapshot.StatusMessage.TrimEnd('.');
+				statusText = msg + suffix;
+			}
 			if (!string.IsNullOrEmpty(importSnapshot.CurrentFile))
 			{
 				statusText = statusText + " - " + TrimFileName(importSnapshot.CurrentFile);
 			}
-			if (!string.IsNullOrEmpty(importSnapshot.StatusMessage))
+			else if (!indeterminate && !string.IsNullOrEmpty(importSnapshot.StatusMessage))
 			{
 				statusText = statusText + " - " + importSnapshot.StatusMessage;
 			}
