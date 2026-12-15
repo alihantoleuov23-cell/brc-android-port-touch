@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.view.Choreographer;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -180,9 +181,9 @@ public class TouchControlsView extends View {
 
     // HUD FPS + RAM state
     private float currentFps = -1f;
-    private int lastFrameCount = -1;
-    private long lastFpsSampleMs = 0L;
-    private long lastRamSampleMs = 0L;
+    private int frameCounter = 0;
+    private long fpsWindowStartNs = 0L;
+    private boolean fpsLoopActive = false;
     private int appRamMb = 0;
     private float freeRamGb = 0f;
     private float totalRamGb = 0f;
@@ -193,12 +194,30 @@ public class TouchControlsView extends View {
         }
     };
 
+    private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
+        @Override public void doFrame(long frameTimeNanos) {
+            if (!fpsLoopActive) return;
+            if (fpsWindowStartNs == 0L) fpsWindowStartNs = frameTimeNanos;
+            frameCounter++;
+            long dtNs = frameTimeNanos - fpsWindowStartNs;
+            if (dtNs >= 500_000_000L) {
+                currentFps = (frameCounter * 1_000_000_000f) / dtNs;
+                frameCounter = 0;
+                fpsWindowStartNs = frameTimeNanos;
+                if (showHud && !editMode) invalidate();
+            }
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
+
     private final Runnable hudTickRunnable = new Runnable() {
         @Override public void run() {
-            sampleStats();
             syncVirtualMode();
-            if (showHud) invalidate();
-            uiHandler.postDelayed(this, 500);
+            if (showHud) {
+                sampleRam();
+                if (!editMode) invalidate();
+            }
+            uiHandler.postDelayed(this, 1000);
         }
     };
 
@@ -250,18 +269,31 @@ public class TouchControlsView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        lastFrameCount = -1;
-        lastFpsSampleMs = SystemClock.uptimeMillis();
-        lastRamSampleMs = 0L;
         uiHandler.removeCallbacks(hudTickRunnable);
-        uiHandler.postDelayed(hudTickRunnable, 500);
+        uiHandler.postDelayed(hudTickRunnable, 1000);
+        updateFpsLoop();
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        fpsLoopActive = false;
+        try { Choreographer.getInstance().removeFrameCallback(frameCallback); } catch (Throwable ignored) { }
         uiHandler.removeCallbacks(hudTickRunnable);
         uiHandler.removeCallbacks(camStopRunnable);
         super.onDetachedFromWindow();
+    }
+
+    private void updateFpsLoop() {
+        boolean want = showHud && isAttachedToWindow();
+        if (want && !fpsLoopActive) {
+            fpsLoopActive = true;
+            frameCounter = 0;
+            fpsWindowStartNs = 0L;
+            Choreographer.getInstance().postFrameCallback(frameCallback);
+        } else if (!want && fpsLoopActive) {
+            fpsLoopActive = false;
+            try { Choreographer.getInstance().removeFrameCallback(frameCallback); } catch (Throwable ignored) { }
+        }
     }
 
     private float stickCx() { return stickNx * viewW; }
@@ -298,10 +330,10 @@ public class TouchControlsView extends View {
 
         if (buttons.isEmpty()) {
             if (!loadLayout()) loadDefaultLayout();
+            updateFpsLoop();
         }
         knobX = stickCx();
         knobY = stickCy();
-        syncVirtualMode();
     }
 
     private void loadDefaultLayout() {
@@ -414,41 +446,20 @@ public class TouchControlsView extends View {
         }
     }
 
-    private void sampleStats() {
-        if (!showHud) return;
-        long now = SystemClock.uptimeMillis();
-        int fc = activity.getGameFrameCount();
-        if (fc >= 0) {
-            if (lastFrameCount >= 0 && fc >= lastFrameCount) {
-                long dt = now - lastFpsSampleMs;
-                if (dt >= 250) {
-                    float fps = ((fc - lastFrameCount) * 1000f) / dt;
-                    currentFps = currentFps < 0f ? fps : (currentFps * 0.4f + fps * 0.6f);
-                    lastFrameCount = fc;
-                    lastFpsSampleMs = now;
-                }
-            } else {
-                lastFrameCount = fc;
-                lastFpsSampleMs = now;
+    private void sampleRam() {
+        try {
+            Debug.MemoryInfo dm = new Debug.MemoryInfo();
+            Debug.getMemoryInfo(dm);
+            appRamMb = Math.max(0, dm.getTotalPss() / 1024);
+
+            ActivityManager am = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                freeRamGb = mi.availMem / (1024f * 1024f * 1024f);
+                totalRamGb = mi.totalMem / (1024f * 1024f * 1024f);
             }
-        }
-
-        if (now - lastRamSampleMs >= 1000L) {
-            lastRamSampleMs = now;
-            try {
-                Debug.MemoryInfo dm = new Debug.MemoryInfo();
-                Debug.getMemoryInfo(dm);
-                appRamMb = Math.max(0, dm.getTotalPss() / 1024);
-
-                ActivityManager am = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
-                if (am != null) {
-                    ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
-                    am.getMemoryInfo(mi);
-                    freeRamGb = mi.availMem / (1024f * 1024f * 1024f);
-                    totalRamGb = mi.totalMem / (1024f * 1024f * 1024f);
-                }
-            } catch (Throwable ignored) { }
-        }
+        } catch (Throwable ignored) { }
     }
 
     @Override
@@ -606,6 +617,7 @@ public class TouchControlsView extends View {
                 if (fpsBtnRect.contains(x, y)) {
                     if (action == MotionEvent.ACTION_DOWN) {
                         showHud = !showHud;
+                        updateFpsLoop();
                         saveLayout();
                         invalidate();
                     }
@@ -1090,7 +1102,7 @@ public class TouchControlsView extends View {
             } else {
                 float scaled = Math.min(1f, (mag - dz) / (1f - dz));
                 float jx = (nx / mag) * scaled;
-                float jy = (-ny / mag) * scaled; // Unity/Rewired: up is POSITIVE
+                float jy = (-ny / mag) * scaled;
                 setAnalogMove(jx, jy);
             }
         } else {
@@ -1111,16 +1123,12 @@ public class TouchControlsView extends View {
         if (Math.abs(x - sentMoveX) > 0.002f || (x == 0f && sentMoveX != 0f)) {
             sentMoveX = x;
             activity.setVirtualAxis(BrcTouchActivity.AXIS_MOVE_X, x);
-            if (BrcTouchActivity.AXIS_MENU_X != BrcTouchActivity.AXIS_MOVE_X) {
-                activity.setVirtualAxis(BrcTouchActivity.AXIS_MENU_X, x);
-            }
+            activity.setVirtualAxis(BrcTouchActivity.AXIS_MENU_X, x);
         }
         if (Math.abs(y - sentMoveY) > 0.002f || (y == 0f && sentMoveY != 0f)) {
             sentMoveY = y;
             activity.setVirtualAxis(BrcTouchActivity.AXIS_MOVE_Y, y);
-            if (BrcTouchActivity.AXIS_MENU_Y != BrcTouchActivity.AXIS_MOVE_Y) {
-                activity.setVirtualAxis(BrcTouchActivity.AXIS_MENU_Y, y);
-            }
+            activity.setVirtualAxis(BrcTouchActivity.AXIS_MENU_Y, y);
         }
     }
 

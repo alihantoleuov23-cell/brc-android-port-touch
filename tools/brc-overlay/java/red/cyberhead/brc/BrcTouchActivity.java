@@ -11,12 +11,12 @@ import android.view.ViewGroup;
 import com.unity3d.player.UnityPlayerActivity;
 
 public class BrcTouchActivity extends UnityPlayerActivity {
-    public static final int AXIS_MOVE_X = 269356042;
-    public static final int AXIS_MOVE_Y = 336596492;
-    public static final int AXIS_CAMERA_X = 538844186;
-    public static final int AXIS_CAMERA_Y = 572530204;
-    public static final int AXIS_MENU_X = 100925952;
-    public static final int AXIS_MENU_Y = 1510343682;
+    public static final int AXIS_MENU_X = 0;
+    public static final int AXIS_MENU_Y = 1;
+    public static final int AXIS_MOVE_X = 5;
+    public static final int AXIS_MOVE_Y = 6;
+    public static final int AXIS_CAMERA_X = 13;
+    public static final int AXIS_CAMERA_Y = 14;
 
     private static boolean nativeLoaded = false;
     static {
@@ -31,14 +31,16 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native boolean nativeIsIl2CppReady();
     private static native void nativeSetVirtualEnabled(boolean enabled);
     private static native void nativeSetVirtualAxis(int axisId, float value);
-    private static native int nativeGetRenderedFrameCount();
 
     private TouchControlsView touchOverlay;
+    private long createdAtMs = 0L;
+    private boolean bridgeConfirmed = false;
     private float virtualMouseX = -1f;
     private float virtualMouseY = -1f;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        createdAtMs = SystemClock.uptimeMillis();
         super.onCreate(savedInstanceState);
         touchOverlay = new TouchControlsView(this);
         getWindow().addContentView(
@@ -64,34 +66,28 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     boolean isBridgeReady() {
         if (!nativeLoaded) return false;
+        if (bridgeConfirmed) return true;
+        if (SystemClock.uptimeMillis() - createdAtMs < 5000L) return false;
         try {
-            return nativeIsIl2CppReady();
+            bridgeConfirmed = nativeIsIl2CppReady();
+            return bridgeConfirmed;
         } catch (Throwable t) {
             return false;
         }
     }
 
     void setVirtualEnabled(boolean enabled) {
-        if (!nativeLoaded) return;
+        if (!isBridgeReady()) return;
         try {
             nativeSetVirtualEnabled(enabled);
         } catch (Throwable ignored) { }
     }
 
     void setVirtualAxis(int axisId, float value) {
-        if (!nativeLoaded) return;
+        if (!isBridgeReady()) return;
         try {
             nativeSetVirtualAxis(axisId, value);
         } catch (Throwable ignored) { }
-    }
-
-    int getGameFrameCount() {
-        if (!nativeLoaded) return -1;
-        try {
-            return nativeGetRenderedFrameCount();
-        } catch (Throwable t) {
-            return -1;
-        }
     }
 
     private void initVirtualMouse() {
