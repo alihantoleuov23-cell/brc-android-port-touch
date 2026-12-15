@@ -2,6 +2,7 @@ package red.cyberhead.brc;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -577,9 +578,11 @@ public class TouchControlsView extends View {
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Чувствительность камеры")
             .setView(layout)
-            .setPositiveButton("Сохранить", (d, w) -> {
-                camSens = (50 + seek.getProgress()) / 100f;
-                saveLayout();
+            .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    camSens = (50 + seek.getProgress()) / 100f;
+                    saveLayout();
+                }
             })
             .setNegativeButton("Отмена", null)
             .show();
@@ -632,14 +635,16 @@ public class TouchControlsView extends View {
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Добавить кнопку")
             .setView(layout)
-            .setPositiveButton("Добавить", (d, w) -> {
-                KeyOption opt = (KeyOption) spinner.getSelectedItem();
-                String lbl = labelInput.getText().toString().trim();
-                if (lbl.isEmpty()) lbl = opt.defaultLabel;
-                float sc = (50 + sizeSeek.getProgress()) / 100f;
-                buttons.add(new Btn(lbl, 0.50f, 0.50f, sc, opt.keyCode, opt.mouseBtn));
-                saveLayout();
-                invalidate();
+            .setPositiveButton("Добавить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    KeyOption opt = (KeyOption) spinner.getSelectedItem();
+                    String lbl = labelInput.getText().toString().trim();
+                    if (lbl.isEmpty()) lbl = opt.defaultLabel;
+                    float sc = (50 + sizeSeek.getProgress()) / 100f;
+                    buttons.add(new Btn(lbl, 0.50f, 0.50f, sc, opt.keyCode, opt.mouseBtn));
+                    saveLayout();
+                    invalidate();
+                }
             })
             .setNegativeButton("Отмена", null)
             .show();
@@ -694,20 +699,24 @@ public class TouchControlsView extends View {
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Настройка кнопки: " + b.label)
             .setView(layout)
-            .setPositiveButton("Сохранить", (d, w) -> {
-                KeyOption opt = (KeyOption) spinner.getSelectedItem();
-                b.keyCode = opt.keyCode;
-                b.mouseBtn = opt.mouseBtn;
-                String lbl = labelInput.getText().toString().trim();
-                if (!lbl.isEmpty()) b.label = lbl;
-                b.scale = (50 + sizeSeek.getProgress()) / 100f;
-                saveLayout();
-                invalidate();
+            .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    KeyOption opt = (KeyOption) spinner.getSelectedItem();
+                    b.keyCode = opt.keyCode;
+                    b.mouseBtn = opt.mouseBtn;
+                    String lbl = labelInput.getText().toString().trim();
+                    if (!lbl.isEmpty()) b.label = lbl;
+                    b.scale = (50 + sizeSeek.getProgress()) / 100f;
+                    saveLayout();
+                    invalidate();
+                }
             })
-            .setNeutralButton("Удалить", (d, w) -> {
-                buttons.remove(b);
-                saveLayout();
-                invalidate();
+            .setNeutralButton("Удалить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    buttons.remove(b);
+                    saveLayout();
+                    invalidate();
+                }
             })
             .setNegativeButton("Отмена", null)
             .show();
@@ -737,15 +746,19 @@ public class TouchControlsView extends View {
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Настройка стика (WASD)")
             .setView(layout)
-            .setPositiveButton("Сохранить", (d, w) -> {
-                stickScale = (50 + sizeSeek.getProgress()) / 100f;
-                saveLayout();
-                invalidate();
+            .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    stickScale = (50 + sizeSeek.getProgress()) / 100f;
+                    saveLayout();
+                    invalidate();
+                }
             })
-            .setNeutralButton("Скрыть стик", (d, w) -> {
-                stickEnabled = false;
-                saveLayout();
-                invalidate();
+            .setNeutralButton("Скрыть стик", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    stickEnabled = false;
+                    saveLayout();
+                    invalidate();
+                }
             })
             .setNegativeButton("Отмена", null)
             .show();
@@ -755,12 +768,14 @@ public class TouchControlsView extends View {
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Сбросить раскладку?")
             .setMessage("Вернуть стандартное расположение кнопок и стика?")
-            .setPositiveButton("Сбросить", (d, w) -> {
-                loadDefaultLayout();
-                knobX = stickCx();
-                knobY = stickCy();
-                saveLayout();
-                invalidate();
+            .setPositiveButton("Сбросить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    loadDefaultLayout();
+                    knobX = stickCx();
+                    knobY = stickCy();
+                    saveLayout();
+                    invalidate();
+                }
             })
             .setNegativeButton("Отмена", null)
             .show();
