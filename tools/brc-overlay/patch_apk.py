@@ -1,9 +1,8 @@
 import os
+import struct
 import sys
 import zipfile
 
-GATE_OFF = 0x1615094
-GATE_ORIG = bytes.fromhex("fd7bbfa9")
 GATE_RET = bytes.fromhex("c0035fd6")
 
 FORCE_STORED = {
@@ -12,6 +11,159 @@ FORCE_STORED = {
     "assets/bin/Data/sharedassets0.resource",
     "assets/bin/Data/unity_app_guid",
 }
+
+
+def find_gate_offset(so_data: bytes, meta_data: bytes) -> tuple[int, int, int]:
+    hdr = struct.unpack_from("<64I", meta_data, 0)
+    if hdr[0] != 0xFAB11BAF or hdr[1] != 29:
+        raise RuntimeError(f"Unsupported global-metadata: magic=0x{hdr[0]:x} ver={hdr[1]}")
+
+    str_off, str_sz = hdr[6], hdr[7]
+    meth_off, meth_sz = hdr[12], hdr[13]
+    type_off, type_sz = hdr[40], hdr[41]
+    img_off, img_sz = hdr[42], hdr[43]
+
+    if meth_sz % 32 != 0 or type_sz % 88 != 0 or img_sz % 40 != 0:
+        raise RuntimeError("Unexpected global-metadata v29 section sizes")
+
+    def get_str(idx: int) -> str:
+        s = str_off + idx
+        e = meta_data.find(b"\x00", s)
+        return meta_data[s:e].decode("utf-8", errors="replace")
+
+    img_count = img_sz // 40
+    type_start = type_count = None
+    for i in range(img_count):
+        name_idx, _, ts, tc = struct.unpack_from("<4i", meta_data, img_off + i * 40)
+        if get_str(name_idx) == "Assembly-CSharp.dll":
+            type_start, type_count = ts, tc
+            break
+    if type_start is None:
+        raise RuntimeError("Assembly-CSharp.dll image not found in global-metadata.dat")
+
+    game_input_type = None
+    for t in range(type_start, type_start + type_count):
+        name_idx, ns_idx = struct.unpack_from("<2I", meta_data, type_off + t * 88)
+        if get_str(name_idx) == "GameInput" and get_str(ns_idx) == "Reptile":
+            game_input_type = t
+            break
+    if game_input_type is None:
+        raise RuntimeError("Reptile.GameInput type not found in global-metadata.dat")
+
+    token = None
+    meth_count = meth_sz // 32
+    for m in range(meth_count):
+        off = meth_off + m * 32
+        decl = struct.unpack_from("<i", meta_data, off + 4)[0]
+        if decl == game_input_type:
+            name_idx = struct.unpack_from("<I", meta_data, off)[0]
+            if get_str(name_idx) == "ApplyAndroidTouchCameraGate":
+                token = struct.unpack_from("<I", meta_data, off + 20)[0]
+                break
+    if token is None or (token >> 24) != 0x06:
+        raise RuntimeError(f"ApplyAndroidTouchCameraGate method token invalid: {token}")
+
+    if so_data[:4] != b"\x7fELF" or so_data[4] != 2:
+        raise RuntimeError("libil2cpp.so is not ELF64")
+
+    e_phoff, e_shoff = struct.unpack_from("<QQ", so_data, 32)
+    _, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<6H", so_data, 54)
+
+    loads = []
+    for i in range(e_phnum):
+        p_type, p_flags, p_offset, p_vaddr, _, p_filesz, p_memsz, _ = struct.unpack_from(
+            "<2I6Q", so_data, e_phoff + i * e_phentsize
+        )
+        if p_type == 1:
+            loads.append((p_offset, p_vaddr, p_filesz, p_memsz, p_flags))
+
+    def va_to_fo(va: int) -> int:
+        for p_off, p_va, p_fsz, _, _ in loads:
+            if p_va <= va < p_va + p_fsz:
+                return p_off + (va - p_va)
+        raise RuntimeError(f"VA 0x{va:x} not mapped to file")
+
+    def fo_to_va(fo: int) -> int | None:
+        for p_off, p_va, p_fsz, _, _ in loads:
+            if p_off <= fo < p_off + p_fsz:
+                return p_va + (fo - p_off)
+        return None
+
+    def is_exec_va(va: int) -> bool:
+        for _, p_va, p_fsz, _, p_flags in loads:
+            if p_va <= va < p_va + p_fsz:
+                return (p_flags & 1) != 0
+        return False
+
+    shstr_off, shstr_sz = struct.unpack_from("<QQ", so_data, e_shoff + e_shstrndx * e_shentsize + 24)
+    shstr = so_data[shstr_off:shstr_off + shstr_sz]
+    sections = {}
+    for i in range(e_shnum):
+        sh_name, sh_type, sh_flags, sh_addr, sh_off, sh_size = struct.unpack_from(
+            "<2I4Q", so_data, e_shoff + i * e_shentsize
+        )
+        end = shstr.find(b"\x00", sh_name)
+        name = shstr[sh_name:end].decode("ascii", errors="replace")
+        sections[name] = (sh_type, sh_flags, sh_addr, sh_off, sh_size)
+
+    if ".rela.dyn" not in sections or ".text" not in sections:
+        raise RuntimeError("Missing .rela.dyn or .text in libil2cpp.so")
+
+    _, _, _, rela_off, rela_sz = sections[".rela.dyn"]
+    _, text_flags, text_va, _, text_sz = sections[".text"]
+    if (text_flags & 4) == 0:
+        raise RuntimeError(".text is not SHF_EXECINSTR")
+
+    relocs = {}
+    for r_offset, r_info, r_addend in struct.iter_unpack("<QQq", so_data[rela_off:rela_off + rela_sz]):
+        if (r_info & 0xFFFFFFFF) == 1027:  # R_AARCH64_RELATIVE
+            relocs[r_offset] = r_addend
+
+    str_vas = set()
+    pos = 0
+    needle = b"Assembly-CSharp.dll\x00"
+    while True:
+        hit = so_data.find(needle, pos)
+        if hit < 0:
+            break
+        va = fo_to_va(hit)
+        if va is not None:
+            str_vas.add(va)
+        pos = hit + 1
+
+    cgm_method_count = None
+    mp_va = None
+    for r_offset, r_addend in relocs.items():
+        if r_addend in str_vas:
+            fo = va_to_fo(r_offset)
+            mc = struct.unpack_from("<I", so_data, fo + 8)[0]
+            mp = relocs.get(r_offset + 16)
+            if mp is None:
+                mp = struct.unpack_from("<Q", so_data, fo + 16)[0]
+            if 1000 < mc < 100000 and mp:
+                cgm_method_count = mc
+                mp_va = mp
+                break
+
+    if mp_va is None:
+        raise RuntimeError("Assembly-CSharp CodeGenModule not found in libil2cpp.so")
+
+    rid_idx = (token & 0x00FFFFFF) - 1
+    if not (0 <= rid_idx < cgm_method_count):
+        raise RuntimeError(f"Method RID index {rid_idx} out of range (0..{cgm_method_count})")
+
+    slot_va = mp_va + rid_idx * 8
+    func_va = relocs.get(slot_va)
+    if func_va is None:
+        func_va = struct.unpack_from("<Q", so_data, va_to_fo(slot_va))[0]
+
+    if not is_exec_va(func_va) or not (text_va <= func_va < text_va + text_sz):
+        raise RuntimeError(
+            f"Resolved VA 0x{func_va:x} is outside .text (0x{text_va:x}..0x{text_va + text_sz:x})"
+        )
+
+    func_fo = va_to_fo(func_va)
+    return token, func_va, func_fo
 
 
 def cmd_prepare(decoded_dir: str) -> None:
@@ -29,14 +181,23 @@ def cmd_prepare(decoded_dir: str) -> None:
     print("Patched AndroidManifest.xml -> red.cyberhead.brc.BrcTouchActivity")
 
     so_path = os.path.join(decoded_dir, "lib", "arm64-v8a", "libil2cpp.so")
-    with open(so_path, "r+b") as f:
-        f.seek(GATE_OFF)
-        cur = f.read(4)
-        if cur != GATE_ORIG:
-            raise RuntimeError(f"Unexpected bytes at 0x{GATE_OFF:x}: {cur.hex()} (expected {GATE_ORIG.hex()})")
-        f.seek(GATE_OFF)
-        f.write(GATE_RET)
-    print(f"Patched libil2cpp.so @ 0x{GATE_OFF:x}: {GATE_ORIG.hex()} -> {GATE_RET.hex()}")
+    meta_path = os.path.join(decoded_dir, "assets", "bin", "Data", "Managed", "Metadata", "global-metadata.dat")
+    with open(so_path, "rb") as f:
+        so_data = bytearray(f.read())
+    with open(meta_path, "rb") as f:
+        meta_data = f.read()
+
+    token, func_va, func_fo = find_gate_offset(bytes(so_data), meta_data)
+    orig = bytes(so_data[func_fo:func_fo + 4])
+    if orig == GATE_RET:
+        raise RuntimeError(f"Function at fo=0x{func_fo:x} is already RET")
+    so_data[func_fo:func_fo + 4] = GATE_RET
+    with open(so_path, "wb") as f:
+        f.write(so_data)
+    print(
+        f"Patched ApplyAndroidTouchCameraGate token=0x{token:08x} "
+        f"va=0x{func_va:x} fo=0x{func_fo:x}: {orig.hex()} -> {GATE_RET.hex()}"
+    )
 
 
 def cmd_finalize(rebuilt_apk: str, classes2_dex: str, orig_apk: str, out_apk: str) -> None:
@@ -69,7 +230,13 @@ def cmd_finalize(rebuilt_apk: str, classes2_dex: str, orig_apk: str, out_apk: st
 def cmd_verify(apk_path: str) -> None:
     with zipfile.ZipFile(apk_path, "r") as z:
         names = set(z.namelist())
-        for req in ("classes.dex", "classes2.dex", "AndroidManifest.xml", "lib/arm64-v8a/libil2cpp.so"):
+        for req in (
+            "classes.dex",
+            "classes2.dex",
+            "AndroidManifest.xml",
+            "lib/arm64-v8a/libil2cpp.so",
+            "assets/bin/Data/Managed/Metadata/global-metadata.dat",
+        ):
             if req not in names:
                 raise RuntimeError(f"Missing {req} in {apk_path}")
 
@@ -84,9 +251,13 @@ def cmd_verify(apk_path: str) -> None:
             raise RuntimeError("BrcTouchActivity not found in binary AndroidManifest.xml")
 
         so_data = z.read("lib/arm64-v8a/libil2cpp.so")
-        actual = so_data[GATE_OFF:GATE_OFF + 4]
+        meta_data = z.read("assets/bin/Data/Managed/Metadata/global-metadata.dat")
+        token, func_va, func_fo = find_gate_offset(so_data, meta_data)
+        actual = so_data[func_fo:func_fo + 4]
         if actual != GATE_RET:
-            raise RuntimeError(f"libil2cpp.so @ 0x{GATE_OFF:x} = {actual.hex()}, expected {GATE_RET.hex()}")
+            raise RuntimeError(
+                f"libil2cpp.so token=0x{token:08x} @ fo=0x{func_fo:x} = {actual.hex()}, expected {GATE_RET.hex()}"
+            )
 
         for stored in FORCE_STORED:
             if stored in names:
@@ -94,7 +265,7 @@ def cmd_verify(apk_path: str) -> None:
                 if info.compress_type != zipfile.ZIP_STORED:
                     raise RuntimeError(f"{stored} must be ZIP_STORED (got {info.compress_type})")
 
-    print("VERIFY PASS:", apk_path)
+    print(f"VERIFY PASS: {apk_path} (gate patched @ fo=0x{func_fo:x}, va=0x{func_va:x})")
 
 
 if __name__ == "__main__":
