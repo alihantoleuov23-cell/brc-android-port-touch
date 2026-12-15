@@ -67,7 +67,7 @@ def find_gate_offset(so_data: bytes, meta_data: bytes) -> tuple[int, int, int]:
         raise RuntimeError("libil2cpp.so is not ELF64")
 
     e_phoff, e_shoff = struct.unpack_from("<QQ", so_data, 32)
-    _, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<6H", so_data, 54)
+    e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<5H", so_data, 54)
 
     loads = []
     for i in range(e_phnum):
