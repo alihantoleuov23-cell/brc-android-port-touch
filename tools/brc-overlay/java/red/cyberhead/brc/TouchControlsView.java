@@ -21,6 +21,7 @@ import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -41,6 +42,23 @@ public class TouchControlsView extends View {
     private static final int MODE_HYBRID = 0;   // 360 analog stick + mouse swipe camera
     private static final int MODE_GAMEPAD = 1;  // 360 analog stick + virtual right stick camera
     private static final int MODE_PC = 2;       // WASD + mouse swipe camera
+
+    private static final String[] ASPECT_LABELS = new String[] {
+        "Полный экран (Нативный)",
+        "16:9 (Широкоэкранный)",
+        "16:10 (Wide)",
+        "4:3 (Классика / Место для кнопок)",
+        "5:4 (Квадратнее)",
+        "21:9 (Ультраширокий)"
+    };
+    private static final int[] SCALE_VALUES = new int[] { 100, 85, 75, 60, 50 };
+    private static final String[] SCALE_LABELS = new String[] {
+        "100% — Нативное качество",
+        "85% — Лёгкий буст FPS",
+        "75% — Рекомендуется (Баланс FPS)",
+        "60% — Высокий FPS",
+        "50% — Максимум FPS (Низкое)"
+    };
 
     private static class KeyOption {
         final String name;
@@ -142,6 +160,7 @@ public class TouchControlsView extends View {
     private final RectF editToggleRect = new RectF();
     private final RectF addBtnRect = new RectF();
     private final RectF modeBtnRect = new RectF();
+    private final RectF resBtnRect = new RectF();
     private final RectF fpsBtnRect = new RectF();
     private final RectF camBtnRect = new RectF();
     private final RectF resetBtnRect = new RectF();
@@ -157,6 +176,10 @@ public class TouchControlsView extends View {
     private int inputMode = MODE_HYBRID;
     private boolean showHud = true;
     private boolean camInvertY = false;
+
+    private int aspectIdx = 0;      // 0=Native, 1=16:9, 2=16:10, 3=4:3, 4=5:4, 5=21:9
+    private int renderScalePct = 100;
+    private boolean stretchDisplay = false;
 
     private boolean stickEnabled = true;
     private float stickNx = 0.12f, stickNy = 0.77f, stickScale = 1.0f;
@@ -179,7 +202,6 @@ public class TouchControlsView extends View {
     private float editDownX, editDownY, editStartNx, editStartNy;
     private boolean editMoved = false;
 
-    // HUD FPS + RAM state
     private float currentFps = -1f;
     private int frameCounter = 0;
     private long fpsWindowStartNs = 0L;
@@ -312,16 +334,17 @@ public class TouchControlsView extends View {
         strokePaint.setStrokeWidth(Math.max(2f, unit * 0.028f));
         editStrokePaint.setStrokeWidth(Math.max(3f, unit * 0.04f));
         knobRingPaint.setStrokeWidth(Math.max(2f, unit * 0.025f));
-        textPaint.setTextSize(unit * 0.25f);
+        textPaint.setTextSize(unit * 0.24f);
         hudTextPaint.setTextSize(unit * 0.23f);
         hudFpsPaint.setTextSize(unit * 0.23f);
 
-        float bw = unit * 0.94f, mw = unit * 1.12f, bh = unit * 0.46f, gap = unit * 0.09f, top = unit * 0.14f;
+        float bw = unit * 0.86f, mw = unit * 1.02f, bh = unit * 0.46f, gap = unit * 0.07f, top = unit * 0.14f;
         float cx = w * 0.5f;
         padToggleRect.set(cx - bw - gap * 0.5f, top, cx - gap * 0.5f, top + bh);
         editToggleRect.set(cx + gap * 0.5f, top, cx + bw + gap * 0.5f, top + bh);
 
-        modeBtnRect.set(padToggleRect.left - mw - gap, top, padToggleRect.left - gap, top + bh);
+        resBtnRect.set(padToggleRect.left - bw - gap, top, padToggleRect.left - gap, top + bh);
+        modeBtnRect.set(resBtnRect.left - mw - gap, top, resBtnRect.left - gap, top + bh);
         addBtnRect.set(modeBtnRect.left - bw - gap, top, modeBtnRect.left - gap, top + bh);
 
         fpsBtnRect.set(editToggleRect.right + gap, top, editToggleRect.right + bw + gap, top + bh);
@@ -334,6 +357,14 @@ public class TouchControlsView extends View {
         }
         knobX = stickCx();
         knobY = stickCy();
+
+        if (aspectIdx != 0 || renderScalePct < 100 || stretchDisplay) {
+            uiHandler.post(new Runnable() {
+                @Override public void run() {
+                    activity.applyDisplayMode(viewW, viewH, aspectIdx, renderScalePct, stretchDisplay);
+                }
+            });
+        }
     }
 
     private void loadDefaultLayout() {
@@ -374,6 +405,9 @@ public class TouchControlsView extends View {
             root.put("inputMode", inputMode);
             root.put("showHud", showHud);
             root.put("camInvertY", camInvertY);
+            root.put("aspectIdx", aspectIdx);
+            root.put("renderScalePct", renderScalePct);
+            root.put("stretchDisplay", stretchDisplay);
             JSONArray arr = new JSONArray();
             for (Btn b : buttons) {
                 JSONObject o = new JSONObject();
@@ -405,6 +439,9 @@ public class TouchControlsView extends View {
             inputMode = clampInt(root.optInt("inputMode", MODE_HYBRID), MODE_HYBRID, MODE_PC);
             showHud = root.optBoolean("showHud", true);
             camInvertY = root.optBoolean("camInvertY", false);
+            aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_LABELS.length - 1);
+            renderScalePct = clampInt(root.optInt("renderScalePct", 100), 25, 100);
+            stretchDisplay = root.optBoolean("stretchDisplay", false);
             JSONArray arr = root.getJSONArray("buttons");
             buttons.clear();
             for (int i = 0; i < arr.length(); i++) {
@@ -485,6 +522,11 @@ public class TouchControlsView extends View {
             canvas.drawRoundRect(modeBtnRect, 18f, 18f, bgPaint);
             canvas.drawRoundRect(modeBtnRect, 18f, 18f, editStrokePaint);
             drawCenteredText(canvas, shortModeLabel(), modeBtnRect.centerX(), modeBtnRect.centerY());
+
+            boolean customRes = (aspectIdx != 0 || renderScalePct < 100 || stretchDisplay);
+            canvas.drawRoundRect(resBtnRect, 18f, 18f, customRes ? activePaint : bgPaint);
+            canvas.drawRoundRect(resBtnRect, 18f, 18f, editStrokePaint);
+            drawCenteredText(canvas, "RES", resBtnRect.centerX(), resBtnRect.centerY());
 
             canvas.drawRoundRect(fpsBtnRect, 18f, 18f, showHud ? activePaint : bgPaint);
             canvas.drawRoundRect(fpsBtnRect, 18f, 18f, editStrokePaint);
@@ -612,6 +654,10 @@ public class TouchControlsView extends View {
                 }
                 if (modeBtnRect.contains(x, y)) {
                     if (action == MotionEvent.ACTION_DOWN) showModeDialog();
+                    return true;
+                }
+                if (resBtnRect.contains(x, y)) {
+                    if (action == MotionEvent.ACTION_DOWN) showDisplayDialog();
                     return true;
                 }
                 if (fpsBtnRect.contains(x, y)) {
@@ -807,6 +853,91 @@ public class TouchControlsView extends View {
         }
 
         return false;
+    }
+
+    private void showDisplayDialog() {
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (unit * 0.28f);
+        layout.setPadding(pad, pad, pad, pad);
+
+        TextView t1 = new TextView(activity);
+        t1.setText("Формат экрана (соотношение сторон):");
+        layout.addView(t1);
+
+        final Spinner aspectSpinner = new Spinner(activity);
+        aspectSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, ASPECT_LABELS));
+        aspectSpinner.setSelection(clampInt(aspectIdx, 0, ASPECT_LABELS.length - 1));
+        layout.addView(aspectSpinner);
+
+        TextView t2 = new TextView(activity);
+        t2.setText("Разрешение рендера (для FPS):");
+        layout.addView(t2);
+
+        final Spinner scaleSpinner = new Spinner(activity);
+        scaleSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, SCALE_LABELS));
+        int scaleSel = 0;
+        for (int i = 0; i < SCALE_VALUES.length; i++) {
+            if (SCALE_VALUES[i] == renderScalePct) { scaleSel = i; break; }
+        }
+        scaleSpinner.setSelection(scaleSel);
+        layout.addView(scaleSpinner);
+
+        final CheckBox stretchBox = new CheckBox(activity);
+        stretchBox.setText("Растянуть на весь экран (Stretch)");
+        stretchBox.setChecked(stretchDisplay);
+        layout.addView(stretchBox);
+
+        final TextView previewTv = new TextView(activity);
+        layout.addView(previewTv);
+
+        final Runnable updatePreview = new Runnable() {
+            @Override public void run() {
+                int a = aspectSpinner.getSelectedItemPosition();
+                int s = SCALE_VALUES[scaleSpinner.getSelectedItemPosition()];
+                boolean st = stretchBox.isChecked();
+                int[] dims = BrcTouchActivity.computeDisplayDims(viewW, viewH, a, s);
+                String onScreen = (a == 0 || st) ? (viewW + "x" + viewH + " (растянуто)") : (dims[0] + "x" + dims[1]);
+                previewTv.setText("Рендер: " + dims[2] + "x" + dims[3] + " | На экране: " + onScreen);
+            }
+        };
+        updatePreview.run();
+
+        AdapterView.OnItemSelectedListener itemListener = new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { updatePreview.run(); }
+            @Override public void onNothingSelected(AdapterView<?> p) { }
+        };
+        aspectSpinner.setOnItemSelectedListener(itemListener);
+        scaleSpinner.setOnItemSelectedListener(itemListener);
+        stretchBox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean checked) { updatePreview.run(); }
+        });
+
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Экран и разрешение")
+            .setView(layout)
+            .setPositiveButton("Применить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    aspectIdx = aspectSpinner.getSelectedItemPosition();
+                    renderScalePct = SCALE_VALUES[scaleSpinner.getSelectedItemPosition()];
+                    stretchDisplay = stretchBox.isChecked();
+                    activity.applyDisplayMode(viewW, viewH, aspectIdx, renderScalePct, stretchDisplay);
+                    saveLayout();
+                    invalidate();
+                }
+            })
+            .setNeutralButton("Сброс (Натив)", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    aspectIdx = 0;
+                    renderScalePct = 100;
+                    stretchDisplay = false;
+                    activity.applyDisplayMode(viewW, viewH, 0, 100, false);
+                    saveLayout();
+                    invalidate();
+                }
+            })
+            .setNegativeButton("Отмена", null)
+            .show();
     }
 
     private void showModeDialog() {

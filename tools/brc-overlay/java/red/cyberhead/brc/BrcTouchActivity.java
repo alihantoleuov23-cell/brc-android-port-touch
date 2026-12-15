@@ -2,11 +2,17 @@ package red.cyberhead.brc;
 
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.widget.FrameLayout;
 
 import com.unity3d.player.UnityPlayerActivity;
 
@@ -62,6 +68,88 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         if (!hasFocus && touchOverlay != null) touchOverlay.releaseAll();
         super.onWindowFocusChanged(hasFocus);
+    }
+
+    private SurfaceView findSurfaceView(View v) {
+        if (v instanceof SurfaceView) return (SurfaceView) v;
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                SurfaceView found = findSurfaceView(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    public static int[] computeDisplayDims(int screenW, int screenH, int aspectIdx, int scalePct) {
+        if (screenW <= 0 || screenH <= 0) return new int[] { 1280, 720, 1280, 720 };
+        float targetAspect;
+        if (aspectIdx == 1) targetAspect = 16f / 9f;
+        else if (aspectIdx == 2) targetAspect = 16f / 10f;
+        else if (aspectIdx == 3) targetAspect = 4f / 3f;
+        else if (aspectIdx == 4) targetAspect = 5f / 4f;
+        else if (aspectIdx == 5) targetAspect = 21f / 9f;
+        else targetAspect = (float) screenW / (float) screenH;
+
+        int boxW, boxH;
+        float screenAspect = (float) screenW / (float) screenH;
+        if (aspectIdx == 0) {
+            boxW = screenW;
+            boxH = screenH;
+        } else if (screenAspect >= targetAspect) {
+            boxH = screenH;
+            boxW = Math.round(screenH * targetAspect);
+        } else {
+            boxW = screenW;
+            boxH = Math.round(screenW / targetAspect);
+        }
+        boxW = Math.max(320, Math.min(screenW, boxW)) & ~1;
+        boxH = Math.max(240, Math.min(screenH, boxH)) & ~1;
+
+        float sc = Math.max(25, Math.min(100, scalePct)) / 100f;
+        int renderW = Math.max(320, Math.round(boxW * sc)) & ~1;
+        int renderH = Math.max(240, Math.round(boxH * sc)) & ~1;
+        return new int[] { boxW, boxH, renderW, renderH };
+    }
+
+    void applyDisplayMode(int screenW, int screenH, int aspectIdx, int scalePct, boolean stretch) {
+        try {
+            if (mUnityPlayer == null || screenW <= 0 || screenH <= 0) return;
+            ViewParent parent = mUnityPlayer.getParent();
+            if (parent instanceof View) {
+                ((View) parent).setBackgroundColor(0xFF000000);
+            }
+
+            int[] dims = computeDisplayDims(screenW, screenH, aspectIdx, scalePct);
+            int boxW = dims[0], boxH = dims[1], renderW = dims[2], renderH = dims[3];
+
+            FrameLayout.LayoutParams lp;
+            if (aspectIdx == 0 || stretch) {
+                lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Gravity.CENTER
+                );
+            } else {
+                lp = new FrameLayout.LayoutParams(boxW, boxH, Gravity.CENTER);
+            }
+            mUnityPlayer.setLayoutParams(lp);
+            mUnityPlayer.requestLayout();
+
+            SurfaceView sv = findSurfaceView(mUnityPlayer);
+            if (sv != null) {
+                SurfaceHolder holder = sv.getHolder();
+                if (holder != null) {
+                    if (aspectIdx == 0 && scalePct >= 100) {
+                        holder.setSizeFromLayout();
+                    } else {
+                        holder.setFixedSize(renderW, renderH);
+                    }
+                }
+                sv.requestLayout();
+            }
+        } catch (Throwable ignored) { }
     }
 
     boolean isBridgeReady() {
