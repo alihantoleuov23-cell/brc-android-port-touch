@@ -120,7 +120,7 @@ def find_gate_offset(so_data: bytes, meta_data: bytes) -> tuple[int, int, int]:
 
     relocs = {}
     for r_offset, r_info, r_addend in struct.iter_unpack("<QQq", so_data[rela_off:rela_off + rela_sz]):
-        if (r_info & 0xFFFFFFFF) == 1027:  # R_AARCH64_RELATIVE
+        if (r_info & 0xFFFFFFFF) == 1027:
             relocs[r_offset] = r_addend
 
     str_vas = set()
@@ -204,10 +204,13 @@ def cmd_prepare(decoded_dir: str) -> None:
 
 def cmd_finalize(rebuilt_apk: str, classes2_dex: str, orig_apk: str, out_apk: str) -> None:
     stored_names = set(FORCE_STORED)
+    store_all_so = False
     with zipfile.ZipFile(orig_apk, "r") as zorig:
         for info in zorig.infolist():
             if info.compress_type == zipfile.ZIP_STORED:
                 stored_names.add(info.filename)
+                if info.filename.endswith(".so"):
+                    store_all_so = True
 
     tmp_apk = out_apk + ".tmp"
     with zipfile.ZipFile(rebuilt_apk, "r") as zin, zipfile.ZipFile(tmp_apk, "w") as zout:
@@ -216,7 +219,8 @@ def cmd_finalize(rebuilt_apk: str, classes2_dex: str, orig_apk: str, out_apk: st
                 continue
             data = zin.read(info.filename)
             zi = zipfile.ZipInfo(info.filename, date_time=(1980, 1, 1, 0, 0, 0))
-            zi.compress_type = zipfile.ZIP_STORED if info.filename in stored_names else zipfile.ZIP_DEFLATED
+            is_stored = (info.filename in stored_names) or (store_all_so and info.filename.endswith(".so"))
+            zi.compress_type = zipfile.ZIP_STORED if is_stored else zipfile.ZIP_DEFLATED
             zout.writestr(zi, data)
 
         with open(classes2_dex, "rb") as f:
@@ -226,7 +230,7 @@ def cmd_finalize(rebuilt_apk: str, classes2_dex: str, orig_apk: str, out_apk: st
         zout.writestr(zi, dex_data)
 
     os.replace(tmp_apk, out_apk)
-    print(f"Finalized {out_apk} (added classes2.dex, preserved ZIP_STORED entries)")
+    print(f"Finalized {out_apk} (added classes2.dex, store_all_so={store_all_so})")
 
 
 def cmd_verify(apk_path: str) -> None:
@@ -237,6 +241,7 @@ def cmd_verify(apk_path: str) -> None:
             "classes2.dex",
             "AndroidManifest.xml",
             "lib/arm64-v8a/libil2cpp.so",
+            "lib/arm64-v8a/libbrcoverlay.so",
             "assets/bin/Data/Managed/Metadata/global-metadata.dat",
         ):
             if req not in names:
@@ -267,7 +272,7 @@ def cmd_verify(apk_path: str) -> None:
                 if info.compress_type != zipfile.ZIP_STORED:
                     raise RuntimeError(f"{stored} must be ZIP_STORED (got {info.compress_type})")
 
-    print(f"VERIFY PASS: {apk_path} (gate patched @ fo=0x{func_fo:x}, va=0x{func_va:x})")
+    print(f"VERIFY PASS: {apk_path} (gate patched @ fo=0x{func_fo:x}, va=0x{func_va:x}, libbrcoverlay.so ok)")
 
 
 if __name__ == "__main__":

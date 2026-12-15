@@ -29,8 +29,19 @@ jobs:
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           ANDROID_JAR=$(ls "$SDK_DIR"/platforms/android-*/android.jar | sort -V | tail -n1)
           BUILD_TOOLS=$(ls -d "$SDK_DIR"/build-tools/* | sort -V | tail -n1)
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR=$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n1 || true)
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            NDK_DIR=$(ls -d "$SDK_DIR"/ndk/* | sort -V | tail -n1)
+          fi
+          CLANG=$(ls "$NDK_DIR"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang 2>/dev/null || ls "$NDK_DIR"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android*-clang | sort -V | tail -n1)
+          STRIP="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           echo "Using ANDROID_JAR=$ANDROID_JAR"
           echo "Using BUILD_TOOLS=$BUILD_TOOLS"
+          echo "Using CLANG=$CLANG"
 
           mkdir -p work/stub_cls work/app_cls out
           curl -sL -o work/apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar"
@@ -39,25 +50,21 @@ jobs:
           java -jar work/apktool.jar d -f --no-src -o work/decoded work/orig.apk
           python3 tools/brc-overlay/patch_apk.py prepare work/decoded
 
-          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -d work/stub_cls \
-            tools/brc-overlay/stub/com/unity3d/player/*.java
-          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -cp work/stub_cls -d work/app_cls \
-            tools/brc-overlay/java/red/cyberhead/brc/*.java
+          mkdir -p work/decoded/lib/arm64-v8a
+          "$CLANG" -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra             tools/brc-overlay/jni/brc_overlay.c             -ldl -o work/decoded/lib/arm64-v8a/libbrcoverlay.so
+          "$STRIP" --strip-unneeded work/decoded/lib/arm64-v8a/libbrcoverlay.so
 
-          "$BUILD_TOOLS/d8" --min-api 24 --lib "$ANDROID_JAR" --output work/ \
-            $(find work/app_cls -name '*.class')
+          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -d work/stub_cls             tools/brc-overlay/stub/com/unity3d/player/*.java
+          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -cp work/stub_cls -d work/app_cls             tools/brc-overlay/java/red/cyberhead/brc/*.java
+
+          "$BUILD_TOOLS/d8" --min-api 24 --lib "$ANDROID_JAR" --output work/             $(find work/app_cls -name '*.class')
 
           java -jar work/apktool.jar b -o work/rebuilt.apk work/decoded
           python3 tools/brc-overlay/patch_apk.py finalize work/rebuilt.apk work/classes.dex work/orig.apk work/merged.apk
 
           "$BUILD_TOOLS/zipalign" -p -f 4 work/merged.apk work/aligned.apk
-          keytool -genkeypair -v -keystore work/debug.keystore -storepass android \
-            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=BRC Touch,O=Android,C=US"
-          "$BUILD_TOOLS/apksigner" sign --ks work/debug.keystore --ks-pass pass:android \
-            --ks-key-alias androiddebugkey --key-pass pass:android \
-            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out out/brc-android-v1.0.0-touch.apk work/aligned.apk
+          keytool -genkeypair -v -keystore work/debug.keystore -storepass android             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048             -validity 10000 -dname "CN=BRC Touch,O=Android,C=US"
+          "$BUILD_TOOLS/apksigner" sign --ks work/debug.keystore --ks-pass pass:android             --ks-key-alias androiddebugkey --key-pass pass:android             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true             --out out/brc-android-v1.0.0-touch.apk work/aligned.apk
 
           "$BUILD_TOOLS/apksigner" verify --verbose out/brc-android-v1.0.0-touch.apk
           python3 tools/brc-overlay/patch_apk.py verify out/brc-android-v1.0.0-touch.apk

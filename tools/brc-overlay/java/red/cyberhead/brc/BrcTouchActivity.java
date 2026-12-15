@@ -11,6 +11,28 @@ import android.view.ViewGroup;
 import com.unity3d.player.UnityPlayerActivity;
 
 public class BrcTouchActivity extends UnityPlayerActivity {
+    public static final int AXIS_MOVE_X = 269356042;
+    public static final int AXIS_MOVE_Y = 336596492;
+    public static final int AXIS_CAMERA_X = 538844186;
+    public static final int AXIS_CAMERA_Y = 572530204;
+    public static final int AXIS_MENU_X = 100925952;
+    public static final int AXIS_MENU_Y = 1510343682;
+
+    private static boolean nativeLoaded = false;
+    static {
+        try {
+            System.loadLibrary("brcoverlay");
+            nativeLoaded = true;
+        } catch (Throwable ignored) {
+            nativeLoaded = false;
+        }
+    }
+
+    private static native boolean nativeIsIl2CppReady();
+    private static native void nativeSetVirtualEnabled(boolean enabled);
+    private static native void nativeSetVirtualAxis(int axisId, float value);
+    private static native int nativeGetRenderedFrameCount();
+
     private TouchControlsView touchOverlay;
     private float virtualMouseX = -1f;
     private float virtualMouseY = -1f;
@@ -38,6 +60,38 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         if (!hasFocus && touchOverlay != null) touchOverlay.releaseAll();
         super.onWindowFocusChanged(hasFocus);
+    }
+
+    boolean isBridgeReady() {
+        if (!nativeLoaded) return false;
+        try {
+            return nativeIsIl2CppReady();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    void setVirtualEnabled(boolean enabled) {
+        if (!nativeLoaded) return;
+        try {
+            nativeSetVirtualEnabled(enabled);
+        } catch (Throwable ignored) { }
+    }
+
+    void setVirtualAxis(int axisId, float value) {
+        if (!nativeLoaded) return;
+        try {
+            nativeSetVirtualAxis(axisId, value);
+        } catch (Throwable ignored) { }
+    }
+
+    int getGameFrameCount() {
+        if (!nativeLoaded) return -1;
+        try {
+            return nativeGetRenderedFrameCount();
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     private void initVirtualMouse() {

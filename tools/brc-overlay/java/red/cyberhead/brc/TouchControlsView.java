@@ -1,5 +1,6 @@
 package red.cyberhead.brc;
 
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -7,12 +8,18 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -24,10 +31,15 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class TouchControlsView extends View {
     private static final String PREFS_NAME = "brc_touch_layout_v1";
     private static final String KEY_LAYOUT = "layout_json";
+
+    private static final int MODE_HYBRID = 0;   // 360 analog stick + mouse swipe camera
+    private static final int MODE_GAMEPAD = 1;  // 360 analog stick + virtual right stick camera
+    private static final int MODE_PC = 2;       // WASD + mouse swipe camera
 
     private static class KeyOption {
         final String name;
@@ -111,19 +123,28 @@ public class TouchControlsView extends View {
     }
 
     private final BrcTouchActivity activity;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint editPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint editStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint knobRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hudBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hudTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hudFpsPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF padToggleRect = new RectF();
     private final RectF editToggleRect = new RectF();
     private final RectF addBtnRect = new RectF();
+    private final RectF modeBtnRect = new RectF();
+    private final RectF fpsBtnRect = new RectF();
     private final RectF camBtnRect = new RectF();
     private final RectF resetBtnRect = new RectF();
+    private final RectF hudRect = new RectF();
 
     private final List<Btn> buttons = new ArrayList<>();
     private boolean controlsVisible = true;
@@ -131,6 +152,10 @@ public class TouchControlsView extends View {
 
     private int viewW = 1, viewH = 1;
     private float unit = 100f;
+
+    private int inputMode = MODE_HYBRID;
+    private boolean showHud = true;
+    private boolean camInvertY = false;
 
     private boolean stickEnabled = true;
     private float stickNx = 0.12f, stickNy = 0.77f, stickScale = 1.0f;
@@ -140,13 +165,42 @@ public class TouchControlsView extends View {
 
     private int camPid = -1;
     private float camLastX, camLastY;
+    private long camLastMs = 0L;
     private float camSens = 1.25f;
+
+    private float sentMoveX = 0f, sentMoveY = 0f;
+    private float sentCamX = 0f, sentCamY = 0f;
+    private boolean virtualEnabledState = false;
 
     private int editPid = -1;
     private boolean editDraggingStick = false;
     private Btn editDraggingBtn = null;
     private float editDownX, editDownY, editStartNx, editStartNy;
     private boolean editMoved = false;
+
+    // HUD FPS + RAM state
+    private float currentFps = -1f;
+    private int lastFrameCount = -1;
+    private long lastFpsSampleMs = 0L;
+    private long lastRamSampleMs = 0L;
+    private int appRamMb = 0;
+    private float freeRamGb = 0f;
+    private float totalRamGb = 0f;
+
+    private final Runnable camStopRunnable = new Runnable() {
+        @Override public void run() {
+            setAnalogCamera(0f, 0f);
+        }
+    };
+
+    private final Runnable hudTickRunnable = new Runnable() {
+        @Override public void run() {
+            sampleStats();
+            syncVirtualMode();
+            if (showHud) invalidate();
+            uiHandler.postDelayed(this, 500);
+        }
+    };
 
     public TouchControlsView(BrcTouchActivity activity) {
         super(activity);
@@ -169,18 +223,51 @@ public class TouchControlsView extends View {
         editStrokePaint.setColor(0xEEFFAA22);
         editStrokePaint.setStyle(Paint.Style.STROKE);
 
-        knobPaint.setColor(0xAAFFFFFF);
+        knobPaint.setColor(0x99E8F2FF);
         knobPaint.setStyle(Paint.Style.FILL);
+
+        knobRingPaint.setColor(0xDDFFFFFF);
+        knobRingPaint.setStyle(Paint.Style.STROKE);
 
         textPaint.setColor(0xEEFFFFFF);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setFakeBoldText(true);
+
+        hudBgPaint.setColor(0x880C1018);
+        hudBgPaint.setStyle(Paint.Style.FILL);
+
+        hudTextPaint.setColor(0xE8D8E4F0);
+        hudTextPaint.setTypeface(Typeface.MONOSPACE);
+        hudTextPaint.setFakeBoldText(true);
+        hudTextPaint.setTextAlign(Paint.Align.LEFT);
+
+        hudFpsPaint.setColor(0xFF55FF88);
+        hudFpsPaint.setTypeface(Typeface.MONOSPACE);
+        hudFpsPaint.setFakeBoldText(true);
+        hudFpsPaint.setTextAlign(Paint.Align.LEFT);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        lastFrameCount = -1;
+        lastFpsSampleMs = SystemClock.uptimeMillis();
+        lastRamSampleMs = 0L;
+        uiHandler.removeCallbacks(hudTickRunnable);
+        uiHandler.postDelayed(hudTickRunnable, 500);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        uiHandler.removeCallbacks(hudTickRunnable);
+        uiHandler.removeCallbacks(camStopRunnable);
+        super.onDetachedFromWindow();
     }
 
     private float stickCx() { return stickNx * viewW; }
     private float stickCy() { return stickNy * viewH; }
     private float stickR() { return unit * 1.40f * stickScale; }
-    private float knobR() { return unit * 0.56f * stickScale; }
+    private float knobR() { return unit * 0.50f * stickScale; }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -192,14 +279,21 @@ public class TouchControlsView extends View {
 
         strokePaint.setStrokeWidth(Math.max(2f, unit * 0.028f));
         editStrokePaint.setStrokeWidth(Math.max(3f, unit * 0.04f));
-        textPaint.setTextSize(unit * 0.28f);
+        knobRingPaint.setStrokeWidth(Math.max(2f, unit * 0.025f));
+        textPaint.setTextSize(unit * 0.25f);
+        hudTextPaint.setTextSize(unit * 0.23f);
+        hudFpsPaint.setTextSize(unit * 0.23f);
 
-        float bw = unit * 1.02f, bh = unit * 0.48f, gap = unit * 0.12f, top = unit * 0.14f;
+        float bw = unit * 0.94f, mw = unit * 1.12f, bh = unit * 0.46f, gap = unit * 0.09f, top = unit * 0.14f;
         float cx = w * 0.5f;
         padToggleRect.set(cx - bw - gap * 0.5f, top, cx - gap * 0.5f, top + bh);
         editToggleRect.set(cx + gap * 0.5f, top, cx + bw + gap * 0.5f, top + bh);
-        addBtnRect.set(padToggleRect.left - bw - gap, top, padToggleRect.left - gap, top + bh);
-        camBtnRect.set(editToggleRect.right + gap, top, editToggleRect.right + bw + gap, top + bh);
+
+        modeBtnRect.set(padToggleRect.left - mw - gap, top, padToggleRect.left - gap, top + bh);
+        addBtnRect.set(modeBtnRect.left - bw - gap, top, modeBtnRect.left - gap, top + bh);
+
+        fpsBtnRect.set(editToggleRect.right + gap, top, editToggleRect.right + bw + gap, top + bh);
+        camBtnRect.set(fpsBtnRect.right + gap, top, fpsBtnRect.right + bw + gap, top + bh);
         resetBtnRect.set(camBtnRect.right + gap, top, camBtnRect.right + bw + gap, top + bh);
 
         if (buttons.isEmpty()) {
@@ -207,6 +301,7 @@ public class TouchControlsView extends View {
         }
         knobX = stickCx();
         knobY = stickCy();
+        syncVirtualMode();
     }
 
     private void loadDefaultLayout() {
@@ -244,6 +339,9 @@ public class TouchControlsView extends View {
             root.put("stickNy", stickNy);
             root.put("stickScale", stickScale);
             root.put("camSens", camSens);
+            root.put("inputMode", inputMode);
+            root.put("showHud", showHud);
+            root.put("camInvertY", camInvertY);
             JSONArray arr = new JSONArray();
             for (Btn b : buttons) {
                 JSONObject o = new JSONObject();
@@ -272,6 +370,9 @@ public class TouchControlsView extends View {
             stickNy = (float) root.optDouble("stickNy", 0.77);
             stickScale = (float) root.optDouble("stickScale", 1.0);
             camSens = (float) root.optDouble("camSens", 1.25);
+            inputMode = clampInt(root.optInt("inputMode", MODE_HYBRID), MODE_HYBRID, MODE_PC);
+            showHud = root.optBoolean("showHud", true);
+            camInvertY = root.optBoolean("camInvertY", false);
             JSONArray arr = root.getJSONArray("buttons");
             buttons.clear();
             for (int i = 0; i < arr.length(); i++) {
@@ -288,6 +389,65 @@ public class TouchControlsView extends View {
             return true;
         } catch (Exception ignored) {
             return false;
+        }
+    }
+
+    private String shortModeLabel() {
+        if (inputMode == MODE_HYBRID) return "M:HYB";
+        if (inputMode == MODE_GAMEPAD) return "M:PAD";
+        return "M:PC";
+    }
+
+    private boolean wantsVirtualController() {
+        return controlsVisible && !editMode && (inputMode == MODE_HYBRID || inputMode == MODE_GAMEPAD);
+    }
+
+    private void syncVirtualMode() {
+        boolean want = wantsVirtualController() && activity.isBridgeReady();
+        if (want != virtualEnabledState) {
+            if (!want) {
+                setAnalogMove(0f, 0f);
+                setAnalogCamera(0f, 0f);
+            }
+            activity.setVirtualEnabled(want);
+            virtualEnabledState = want;
+        }
+    }
+
+    private void sampleStats() {
+        if (!showHud) return;
+        long now = SystemClock.uptimeMillis();
+        int fc = activity.getGameFrameCount();
+        if (fc >= 0) {
+            if (lastFrameCount >= 0 && fc >= lastFrameCount) {
+                long dt = now - lastFpsSampleMs;
+                if (dt >= 250) {
+                    float fps = ((fc - lastFrameCount) * 1000f) / dt;
+                    currentFps = currentFps < 0f ? fps : (currentFps * 0.4f + fps * 0.6f);
+                    lastFrameCount = fc;
+                    lastFpsSampleMs = now;
+                }
+            } else {
+                lastFrameCount = fc;
+                lastFpsSampleMs = now;
+            }
+        }
+
+        if (now - lastRamSampleMs >= 1000L) {
+            lastRamSampleMs = now;
+            try {
+                Debug.MemoryInfo dm = new Debug.MemoryInfo();
+                Debug.getMemoryInfo(dm);
+                appRamMb = Math.max(0, dm.getTotalPss() / 1024);
+
+                ActivityManager am = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
+                if (am != null) {
+                    ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                    am.getMemoryInfo(mi);
+                    freeRamGb = mi.availMem / (1024f * 1024f * 1024f);
+                    totalRamGb = mi.totalMem / (1024f * 1024f * 1024f);
+                }
+            } catch (Throwable ignored) { }
         }
     }
 
@@ -311,6 +471,14 @@ public class TouchControlsView extends View {
             canvas.drawRoundRect(addBtnRect, 18f, 18f, editStrokePaint);
             drawCenteredText(canvas, "+ ADD", addBtnRect.centerX(), addBtnRect.centerY());
 
+            canvas.drawRoundRect(modeBtnRect, 18f, 18f, bgPaint);
+            canvas.drawRoundRect(modeBtnRect, 18f, 18f, editStrokePaint);
+            drawCenteredText(canvas, shortModeLabel(), modeBtnRect.centerX(), modeBtnRect.centerY());
+
+            canvas.drawRoundRect(fpsBtnRect, 18f, 18f, showHud ? activePaint : bgPaint);
+            canvas.drawRoundRect(fpsBtnRect, 18f, 18f, editStrokePaint);
+            drawCenteredText(canvas, "FPS", fpsBtnRect.centerX(), fpsBtnRect.centerY());
+
             canvas.drawRoundRect(camBtnRect, 18f, 18f, bgPaint);
             canvas.drawRoundRect(camBtnRect, 18f, 18f, editStrokePaint);
             drawCenteredText(canvas, "CAM", camBtnRect.centerX(), camBtnRect.centerY());
@@ -320,16 +488,23 @@ public class TouchControlsView extends View {
             drawCenteredText(canvas, "RESET", resetBtnRect.centerX(), resetBtnRect.centerY());
         }
 
+        if (showHud && !editMode) {
+            drawHud(canvas);
+        }
+
         if (!controlsVisible && !editMode) return;
 
         Paint st = editMode ? editStrokePaint : strokePaint;
         Paint fill = editMode ? editPaint : bgPaint;
 
         if (stickEnabled) {
-            float scx = stickCx(), scy = stickCy(), sr = stickR();
+            float scx = stickCx(), scy = stickCy(), sr = stickR(), kr = knobR();
             canvas.drawCircle(scx, scy, sr, fill);
             canvas.drawCircle(scx, scy, sr, st);
-            canvas.drawCircle(editMode ? scx : knobX, editMode ? scy : knobY, knobR(), stickPid != -1 ? activePaint : knobPaint);
+            float kx = editMode ? scx : knobX;
+            float ky = editMode ? scy : knobY;
+            canvas.drawCircle(kx, ky, kr, stickPid != -1 ? activePaint : knobPaint);
+            canvas.drawCircle(kx, ky, kr, knobRingPaint);
         }
 
         for (Btn b : buttons) {
@@ -339,6 +514,44 @@ public class TouchControlsView extends View {
             canvas.drawCircle(cx, cy, r, st);
             drawCenteredText(canvas, b.label, cx, cy);
         }
+    }
+
+    private void drawHud(Canvas canvas) {
+        String fpsStr;
+        if (currentFps >= 0f) {
+            int f = Math.round(currentFps);
+            float ms = currentFps > 0.5f ? (1000f / currentFps) : 99.9f;
+            fpsStr = String.format(Locale.US, "%d FPS %.1fms", f, ms);
+            if (f >= 50) hudFpsPaint.setColor(0xFF55FF88);
+            else if (f >= 30) hudFpsPaint.setColor(0xFFFFCC33);
+            else hudFpsPaint.setColor(0xFFFF5555);
+        } else {
+            fpsStr = "-- FPS";
+            hudFpsPaint.setColor(0xFFCCCCCC);
+        }
+
+        String ramStr;
+        if (appRamMb >= 1024) {
+            ramStr = String.format(Locale.US, " | RAM %.2fG (%.1f/%.0fG)", appRamMb / 1024f, freeRamGb, totalRamGb);
+        } else {
+            ramStr = String.format(Locale.US, " | RAM %dM (%.1f/%.0fG)", appRamMb, freeRamGb, totalRamGb);
+        }
+
+        float w1 = hudFpsPaint.measureText(fpsStr);
+        float w2 = hudTextPaint.measureText(ramStr);
+        float padX = unit * 0.16f;
+        float boxW = w1 + w2 + padX * 2f;
+        float boxH = unit * 0.42f;
+        float right = viewW - unit * 0.18f;
+        float top = unit * 0.14f;
+        hudRect.set(right - boxW, top, right, top + boxH);
+        canvas.drawRoundRect(hudRect, 14f, 14f, hudBgPaint);
+        canvas.drawRoundRect(hudRect, 14f, 14f, strokePaint);
+
+        Paint.FontMetrics fm = hudTextPaint.getFontMetrics();
+        float baseline = hudRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
+        canvas.drawText(fpsStr, hudRect.left + padX, baseline, hudFpsPaint);
+        canvas.drawText(ramStr, hudRect.left + padX + w1, baseline, hudTextPaint);
     }
 
     private void drawCenteredText(Canvas c, String s, float cx, float cy) {
@@ -360,6 +573,7 @@ public class TouchControlsView extends View {
                 if (action == MotionEvent.ACTION_DOWN) {
                     controlsVisible = !controlsVisible;
                     if (!controlsVisible) { editMode = false; releaseAll(); }
+                    syncVirtualMode();
                     invalidate();
                 }
                 return true;
@@ -374,6 +588,7 @@ public class TouchControlsView extends View {
                     } else {
                         saveLayout();
                     }
+                    syncVirtualMode();
                     invalidate();
                 }
                 return true;
@@ -382,6 +597,18 @@ public class TouchControlsView extends View {
             if (editMode) {
                 if (addBtnRect.contains(x, y)) {
                     if (action == MotionEvent.ACTION_DOWN) showAddDialog();
+                    return true;
+                }
+                if (modeBtnRect.contains(x, y)) {
+                    if (action == MotionEvent.ACTION_DOWN) showModeDialog();
+                    return true;
+                }
+                if (fpsBtnRect.contains(x, y)) {
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        showHud = !showHud;
+                        saveLayout();
+                        invalidate();
+                    }
                     return true;
                 }
                 if (camBtnRect.contains(x, y)) {
@@ -428,6 +655,7 @@ public class TouchControlsView extends View {
 
             if (stickEnabled && stickPid == -1 && dist(x, y, stickCx(), stickCy()) <= stickR() * 1.35f) {
                 stickPid = pid;
+                syncVirtualMode();
                 updateStick(x, y);
                 invalidate();
                 return true;
@@ -446,6 +674,7 @@ public class TouchControlsView extends View {
                 camPid = pid;
                 camLastX = x;
                 camLastY = y;
+                camLastMs = SystemClock.uptimeMillis();
             }
             return true;
         }
@@ -492,9 +721,20 @@ public class TouchControlsView extends View {
                     float y = e.getY(cIdx);
                     float dx = x - camLastX;
                     float dy = y - camLastY;
+                    long now = SystemClock.uptimeMillis();
                     camLastX = x;
                     camLastY = y;
-                    if (dx != 0f || dy != 0f) {
+
+                    if (inputMode == MODE_GAMEPAD && activity.isBridgeReady()) {
+                        long dt = Math.max(8L, now - camLastMs);
+                        camLastMs = now;
+                        float scale = (16f / dt) * (camSens / (unit * 0.16f));
+                        float cx = clamp(dx * scale, -1f, 1f);
+                        float cy = clamp((camInvertY ? dy : -dy) * scale, -1f, 1f);
+                        setAnalogCamera(cx, cy);
+                        uiHandler.removeCallbacks(camStopRunnable);
+                        uiHandler.postDelayed(camStopRunnable, 60);
+                    } else if (dx != 0f || dy != 0f) {
                         activity.moveMouseBy(dx * camSens, dy * camSens);
                     }
                 }
@@ -522,6 +762,8 @@ public class TouchControlsView extends View {
 
             if (pid == camPid) {
                 camPid = -1;
+                uiHandler.removeCallbacks(camStopRunnable);
+                setAnalogCamera(0f, 0f);
                 return true;
             }
 
@@ -547,11 +789,34 @@ public class TouchControlsView extends View {
             editDraggingBtn = null;
             editDraggingStick = false;
             camPid = -1;
+            uiHandler.removeCallbacks(camStopRunnable);
             releaseAll();
             return true;
         }
 
         return false;
+    }
+
+    private void showModeDialog() {
+        final String[] labels = new String[] {
+            "Гибрид: 360\u00B0 стик + мышь (Рекомендуется)",
+            "Геймпад: 360\u00B0 стик + R-стик камеры",
+            "ПК: клавиши WASD + мышь"
+        };
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Режим управления (Touch)")
+            .setSingleChoiceItems(labels, inputMode, new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int which) {
+                    inputMode = which;
+                    releaseAll();
+                    syncVirtualMode();
+                    saveLayout();
+                    invalidate();
+                    d.dismiss();
+                }
+            })
+            .setNegativeButton("Закрыть", null)
+            .show();
     }
 
     private void showCamSensDialog() {
@@ -575,12 +840,18 @@ public class TouchControlsView extends View {
         });
         layout.addView(seek);
 
+        final CheckBox invBox = new CheckBox(activity);
+        invBox.setText("Инверсия Y (для R-стика геймпада)");
+        invBox.setChecked(camInvertY);
+        layout.addView(invBox);
+
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Чувствительность камеры")
+            .setTitle("Настройка камеры")
             .setView(layout)
             .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     camSens = (50 + seek.getProgress()) / 100f;
+                    camInvertY = invBox.isChecked();
                     saveLayout();
                 }
             })
@@ -744,7 +1015,7 @@ public class TouchControlsView extends View {
         layout.addView(sizeSeek);
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Настройка стика (WASD)")
+            .setTitle("Настройка стика")
             .setView(layout)
             .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
@@ -781,6 +1052,10 @@ public class TouchControlsView extends View {
             .show();
     }
 
+    private static int clampInt(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
     private static float clamp(float v, float min, float max) {
         return Math.max(min, Math.min(max, v));
     }
@@ -791,27 +1066,73 @@ public class TouchControlsView extends View {
     }
 
     private void updateStick(float x, float y) {
-        float scx = stickCx(), scy = stickCy(), sr = stickR();
+        float scx = stickCx(), scy = stickCy(), sr = stickR(), kr = knobR();
+        float maxTravel = Math.max(1f, sr - kr);
         float dx = x - scx;
         float dy = y - scy;
         float d = (float) Math.hypot(dx, dy);
-        if (d > sr && d > 0f) {
-            dx = dx / d * sr;
-            dy = dy / d * sr;
+        if (d > maxTravel && d > 0f) {
+            dx = dx / d * maxTravel;
+            dy = dy / d * maxTravel;
         }
         knobX = scx + dx;
         knobY = scy + dy;
 
-        float nx = sr > 0f ? dx / sr : 0f;
-        float ny = sr > 0f ? dy / sr : 0f;
-        float dz = 0.28f;
-        setStickKeys(ny < -dz, nx < -dz, ny > dz, nx > dz);
+        float nx = dx / maxTravel;
+        float ny = dy / maxTravel;
+
+        if ((inputMode == MODE_HYBRID || inputMode == MODE_GAMEPAD) && activity.isBridgeReady()) {
+            setStickKeys(false, false, false, false);
+            float mag = (float) Math.hypot(nx, ny);
+            float dz = 0.10f;
+            if (mag <= dz) {
+                setAnalogMove(0f, 0f);
+            } else {
+                float scaled = Math.min(1f, (mag - dz) / (1f - dz));
+                float jx = (nx / mag) * scaled;
+                float jy = (-ny / mag) * scaled; // Unity/Rewired: up is POSITIVE
+                setAnalogMove(jx, jy);
+            }
+        } else {
+            setAnalogMove(0f, 0f);
+            float dz = 0.28f;
+            setStickKeys(ny < -dz, nx < -dz, ny > dz, nx > dz);
+        }
     }
 
     private void resetStick() {
         knobX = stickCx();
         knobY = stickCy();
+        setAnalogMove(0f, 0f);
         setStickKeys(false, false, false, false);
+    }
+
+    private void setAnalogMove(float x, float y) {
+        if (Math.abs(x - sentMoveX) > 0.002f || (x == 0f && sentMoveX != 0f)) {
+            sentMoveX = x;
+            activity.setVirtualAxis(BrcTouchActivity.AXIS_MOVE_X, x);
+            if (BrcTouchActivity.AXIS_MENU_X != BrcTouchActivity.AXIS_MOVE_X) {
+                activity.setVirtualAxis(BrcTouchActivity.AXIS_MENU_X, x);
+            }
+        }
+        if (Math.abs(y - sentMoveY) > 0.002f || (y == 0f && sentMoveY != 0f)) {
+            sentMoveY = y;
+            activity.setVirtualAxis(BrcTouchActivity.AXIS_MOVE_Y, y);
+            if (BrcTouchActivity.AXIS_MENU_Y != BrcTouchActivity.AXIS_MOVE_Y) {
+                activity.setVirtualAxis(BrcTouchActivity.AXIS_MENU_Y, y);
+            }
+        }
+    }
+
+    private void setAnalogCamera(float x, float y) {
+        if (Math.abs(x - sentCamX) > 0.002f || (x == 0f && sentCamX != 0f)) {
+            sentCamX = x;
+            activity.setVirtualAxis(BrcTouchActivity.AXIS_CAMERA_X, x);
+        }
+        if (Math.abs(y - sentCamY) > 0.002f || (y == 0f && sentCamY != 0f)) {
+            sentCamY = y;
+            activity.setVirtualAxis(BrcTouchActivity.AXIS_CAMERA_Y, y);
+        }
     }
 
     private void setStickKeys(boolean w, boolean a, boolean s, boolean d) {
@@ -828,7 +1149,9 @@ public class TouchControlsView extends View {
 
     public void releaseAll() {
         camPid = -1;
-        if (stickPid != -1 || wHeld || aHeld || sHeld || dHeld) {
+        uiHandler.removeCallbacks(camStopRunnable);
+        setAnalogCamera(0f, 0f);
+        if (stickPid != -1 || wHeld || aHeld || sHeld || dHeld || sentMoveX != 0f || sentMoveY != 0f) {
             stickPid = -1;
             resetStick();
         }
@@ -838,6 +1161,7 @@ public class TouchControlsView extends View {
                 pressBtn(b, false);
             }
         }
+        syncVirtualMode();
         invalidate();
     }
 }
