@@ -1,7 +1,14 @@
 package red.cyberhead.brc;
 
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Process;
 import android.os.SystemClock;
+import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
@@ -13,8 +20,23 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import com.unity3d.player.UnityPlayerActivity;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 public class BrcTouchActivity extends UnityPlayerActivity {
     public static final int AXIS_MENU_X = 0;
@@ -23,6 +45,10 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     public static final int AXIS_MOVE_Y = 6;
     public static final int AXIS_CAMERA_X = 13;
     public static final int AXIS_CAMERA_Y = 14;
+
+    private static final int REQ_SAVE_EXPORT = 0x5A01;
+    private static final int REQ_SAVE_IMPORT = 0x5A02;
+    private static final boolean DEFAULT_EXTERNAL_FILES = false;
 
     private static boolean nativeLoaded = false;
     static {
@@ -68,6 +94,236 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         if (!hasFocus && touchOverlay != null) touchOverlay.releaseAll();
         super.onWindowFocusChanged(hasFocus);
+    }
+
+    private static boolean hasBrFiles(File dir) {
+        if (dir == null || !dir.isDirectory()) return false;
+        File[] list = dir.listFiles();
+        if (list == null) return false;
+        for (File f : list) {
+            if (f.isFile() && isBrcSaveFileName(f.getName())) return true;
+        }
+        return false;
+    }
+
+    private static boolean isBrcSaveFileName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.US);
+        if (lower.startsWith("._") || lower.startsWith(".")) return false;
+        int dot = lower.lastIndexOf('.');
+        if (dot <= 0) return false;
+        String ext = lower.substring(dot);
+        return ext.equals(".brp") || ext.equals(".brps") || ext.equals(".bra")
+            || ext.equals(".brss") || ext.equals(".brs");
+    }
+
+    File resolveSaveDataDir() {
+        File extRoot = getExternalFilesDir(null);
+        File extSave = extRoot != null ? new File(extRoot, "SaveData") : null;
+        File intSave = new File(getFilesDir(), "SaveData");
+
+        if (hasBrFiles(extSave)) return extSave;
+        if (hasBrFiles(intSave)) return intSave;
+        if (extSave != null && extSave.isDirectory()) return extSave;
+        if (intSave.isDirectory()) return intSave;
+        return (DEFAULT_EXTERNAL_FILES && extSave != null) ? extSave : intSave;
+    }
+
+    List<File> listSaveFiles() {
+        List<File> out = new ArrayList<>();
+        File dir = resolveSaveDataDir();
+        if (dir != null && dir.isDirectory()) {
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile() && isBrcSaveFileName(f.getName())) {
+                        out.add(f);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    void launchSaveExport() {
+        List<File> files = listSaveFiles();
+        if (files.isEmpty()) {
+            Toast.makeText(this, "Сейвы ещё не созданы (папка SaveData пуста)", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_TITLE, "brc-saves-" + ts + ".zip");
+        try {
+            startActivityForResult(intent, REQ_SAVE_EXPORT);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Не удалось открыть выбор файла: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void launchSaveImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_SAVE_IMPORT);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Не удалось открыть выбор файла: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_SAVE_EXPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                handleSaveExport(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQ_SAVE_IMPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                handleSaveImport(data.getData());
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    private void handleSaveExport(Uri uri) {
+        List<File> files = listSaveFiles();
+        if (files.isEmpty()) {
+            Toast.makeText(this, "Нет файлов для экспорта", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try (OutputStream os = getContentResolver().openOutputStream(uri);
+             ZipOutputStream zos = new ZipOutputStream(os)) {
+            byte[] buf = new byte[16384];
+            int count = 0;
+            for (File f : files) {
+                ZipEntry ze = new ZipEntry("SaveData/" + f.getName());
+                ze.setTime(f.lastModified());
+                zos.putNextEntry(ze);
+                try (FileInputStream fis = new FileInputStream(f)) {
+                    int n;
+                    while ((n = fis.read(buf)) > 0) zos.write(buf, 0, n);
+                }
+                zos.closeEntry();
+                count++;
+            }
+            zos.finish();
+            Toast.makeText(this, "Экспортировано файлов: " + count, Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Ошибка экспорта: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                return c.getString(0);
+            }
+        } catch (Throwable ignored) { }
+        String last = uri.getLastPathSegment();
+        return last != null ? new File(last).getName() : "";
+    }
+
+    private static void writeStreamAtomic(InputStream in, File target) throws Exception {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(parent, target.getName() + ".tmp");
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                fos.write(buf, 0, n);
+            }
+            fos.getFD().sync();
+        }
+        if (target.exists()) target.delete();
+        if (!tmp.renameTo(target)) {
+            try (FileInputStream fis = new FileInputStream(tmp);
+                 FileOutputStream fos = new FileOutputStream(target)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+            }
+            tmp.delete();
+        }
+    }
+
+    private void handleSaveImport(Uri uri) {
+        File saveDir = resolveSaveDataDir();
+        if (!saveDir.exists()) saveDir.mkdirs();
+
+        String pickedName = queryDisplayName(uri);
+        int imported = 0;
+        StringBuilder names = new StringBuilder();
+
+        try {
+            if (isBrcSaveFileName(pickedName)) {
+                String safeName = new File(pickedName).getName();
+                try (InputStream is = getContentResolver().openInputStream(uri)) {
+                    writeStreamAtomic(is, new File(saveDir, safeName));
+                    imported = 1;
+                    names.append(safeName);
+                }
+            } else {
+                try (InputStream is = getContentResolver().openInputStream(uri);
+                     ZipInputStream zis = new ZipInputStream(is)) {
+                    ZipEntry ze;
+                    while ((ze = zis.getNextEntry()) != null) {
+                        if (ze.isDirectory()) { zis.closeEntry(); continue; }
+                        String entryPath = ze.getName().replace('\\', '/');
+                        if (entryPath.contains("__MACOSX")) { zis.closeEntry(); continue; }
+                        String baseName = new File(entryPath).getName();
+                        if (!isBrcSaveFileName(baseName)) { zis.closeEntry(); continue; }
+                        writeStreamAtomic(zis, new File(saveDir, baseName));
+                        if (imported > 0) names.append(", ");
+                        names.append(baseName);
+                        imported++;
+                        zis.closeEntry();
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "Ошибка импорта: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        if (imported == 0) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Сейвы не найдены")
+                .setMessage("В выбранном файле нет .brp / .brps / .bra / .brss / .brs файлов Bomb Rush Cyberfunk.")
+                .setPositiveButton("ОК", null)
+                .show();
+            return;
+        }
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Импорт завершён (" + imported + " файл.)")
+            .setMessage("Загружены: " + names.toString() + "\n\nПерезапустить игру сейчас, чтобы автосейв при выходе не перезаписал новый прогресс?")
+            .setCancelable(false)
+            .setPositiveButton("Перезапустить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    restartGame();
+                }
+            })
+            .setNegativeButton("Позже", null)
+            .show();
+    }
+
+    void restartGame() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                startActivity(launch);
+            }
+        } catch (Throwable ignored) { }
+        Process.killProcess(Process.myPid());
+        System.exit(0);
     }
 
     private SurfaceView findSurfaceView(View v) {

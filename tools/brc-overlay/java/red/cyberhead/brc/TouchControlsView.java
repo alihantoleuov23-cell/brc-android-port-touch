@@ -31,6 +31,7 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -163,6 +164,7 @@ public class TouchControlsView extends View {
     private final RectF resBtnRect = new RectF();
     private final RectF fpsBtnRect = new RectF();
     private final RectF camBtnRect = new RectF();
+    private final RectF savBtnRect = new RectF();
     private final RectF resetBtnRect = new RectF();
     private final RectF hudRect = new RectF();
 
@@ -346,6 +348,7 @@ public class TouchControlsView extends View {
         resBtnRect.set(padToggleRect.left - bw - gap, top, padToggleRect.left - gap, top + bh);
         modeBtnRect.set(resBtnRect.left - mw - gap, top, resBtnRect.left - gap, top + bh);
         addBtnRect.set(modeBtnRect.left - bw - gap, top, modeBtnRect.left - gap, top + bh);
+        savBtnRect.set(addBtnRect.left - bw - gap, top, addBtnRect.left - gap, top + bh);
 
         fpsBtnRect.set(editToggleRect.right + gap, top, editToggleRect.right + bw + gap, top + bh);
         camBtnRect.set(fpsBtnRect.right + gap, top, fpsBtnRect.right + bw + gap, top + bh);
@@ -517,6 +520,10 @@ public class TouchControlsView extends View {
         if (editMode) {
             canvas.drawRoundRect(addBtnRect, 18f, 18f, bgPaint);
             canvas.drawRoundRect(addBtnRect, 18f, 18f, editStrokePaint);
+            canvas.drawRoundRect(savBtnRect, 18f, 18f, bgPaint);
+            canvas.drawRoundRect(savBtnRect, 18f, 18f, editStrokePaint);
+            drawCenteredText(canvas, "SAV", savBtnRect.centerX(), savBtnRect.centerY());
+
             drawCenteredText(canvas, "+ ADD", addBtnRect.centerX(), addBtnRect.centerY());
 
             canvas.drawRoundRect(modeBtnRect, 18f, 18f, bgPaint);
@@ -648,6 +655,10 @@ public class TouchControlsView extends View {
             }
 
             if (editMode) {
+                if (savBtnRect.contains(x, y)) {
+                    if (action == MotionEvent.ACTION_DOWN) showSavesDialog();
+                    return true;
+                }
                 if (addBtnRect.contains(x, y)) {
                     if (action == MotionEvent.ACTION_DOWN) showAddDialog();
                     return true;
@@ -853,6 +864,39 @@ public class TouchControlsView extends View {
         }
 
         return false;
+    }
+
+    private void showSavesDialog() {
+        List<File> files = activity.listSaveFiles();
+        File dir = activity.resolveSaveDataDir();
+        StringBuilder sb = new StringBuilder();
+        sb.append("Папка: ").append(dir.getAbsolutePath()).append("\n\n");
+        if (files.isEmpty()) {
+            sb.append("Файлы сохранений не найдены.");
+        } else {
+            sb.append("Найдено файлов (").append(files.size()).append("):\n");
+            for (File f : files) {
+                sb.append("• ").append(f.getName())
+                  .append(" (").append(Math.max(1L, f.length() / 1024L)).append(" КБ)\n");
+            }
+        }
+        sb.append("\nПоддерживается импорт: brc-saves-*.zip, rushfuture_save_*.zip (Dallas), 100% сейвы с ПК (.zip / .brp).");
+
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Менеджер сейвов (SAV)")
+            .setMessage(sb.toString())
+            .setPositiveButton("Экспорт в ZIP", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    activity.launchSaveExport();
+                }
+            })
+            .setNeutralButton("Импорт (ZIP / BRP)", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    activity.launchSaveImport();
+                }
+            })
+            .setNegativeButton("Закрыть", null)
+            .show();
     }
 
     private void showDisplayDialog() {
