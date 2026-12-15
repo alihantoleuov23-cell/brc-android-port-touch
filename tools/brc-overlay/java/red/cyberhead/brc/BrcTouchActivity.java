@@ -63,6 +63,9 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native boolean nativeIsIl2CppReady();
     private static native void nativeSetVirtualEnabled(boolean enabled);
     private static native void nativeSetVirtualAxis(int axisId, float value);
+    private static native void nativeSetMouseHookEnabled(boolean enabled);
+    private static native void nativeAddCameraDelta(float dx, float dy);
+    private static native void nativeResetCameraDelta();
 
     private TouchControlsView touchOverlay;
     private long createdAtMs = 0L;
@@ -435,6 +438,27 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         } catch (Throwable ignored) { }
     }
 
+    void setMouseHookEnabled(boolean enabled) {
+        if (enabled && !isBridgeReady()) return;
+        try {
+            nativeSetMouseHookEnabled(enabled);
+        } catch (Throwable ignored) { }
+    }
+
+    void addCameraDelta(float dx, float dy) {
+        if (!isBridgeReady()) return;
+        try {
+            nativeAddCameraDelta(dx, dy);
+        } catch (Throwable ignored) { }
+    }
+
+    void resetCameraDelta() {
+        if (!nativeLoaded) return;
+        try {
+            nativeResetCameraDelta();
+        } catch (Throwable ignored) { }
+    }
+
     private void initVirtualMouse() {
         if (!virtualMouseInit && mUnityPlayer != null
                 && mUnityPlayer.getWidth() > 0 && mUnityPlayer.getHeight() > 0) {
@@ -504,8 +528,8 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             pp.id = 0;
             pp.toolType = MotionEvent.TOOL_TYPE_MOUSE;
             MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
-            pc.x = virtualMouseInit ? virtualMouseX : 500f;
-            pc.y = virtualMouseInit ? virtualMouseY : 300f;
+            pc.x = (mUnityPlayer != null && mUnityPlayer.getWidth() > 0) ? (mUnityPlayer.getWidth() * 0.5f) : 500f;
+            pc.y = (mUnityPlayer != null && mUnityPlayer.getHeight() > 0) ? (mUnityPlayer.getHeight() * 0.5f) : 300f;
             pc.pressure = down ? 1f : 0f;
             pc.size = 1f;
             MotionEvent ev = MotionEvent.obtain(

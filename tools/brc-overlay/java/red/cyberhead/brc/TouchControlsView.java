@@ -193,15 +193,16 @@ public class TouchControlsView extends View {
     private int camPid = -1;
     private float camLastX, camLastY;
     private float camSens = 1.25f;
-    private float camBoost = 1.35f;
+    private float camBoost = 1.00f;
     private float pendingCamDx = 0f, pendingCamDy = 0f;
-    private float camCarryX = 0f, camCarryY = 0f;
     private float smoothCamX = 0f, smoothCamY = 0f;
     private long lastCamMoveMs = 0L;
+    private long prevCamEventMs = 0L;
 
     private float sentMoveX = 0f, sentMoveY = 0f;
     private float sentCamX = 0f, sentCamY = 0f;
     private boolean virtualEnabledState = false;
+    private boolean mouseHookState = false;
 
     private int editPid = -1;
     private boolean editDraggingStick = false;
@@ -449,7 +450,7 @@ public class TouchControlsView extends View {
             stickNy = (float) root.optDouble("stickNy", 0.77);
             stickScale = (float) root.optDouble("stickScale", 1.0);
             camSens = (float) root.optDouble("camSens", 1.25);
-            camBoost = (float) root.optDouble("camBoost", 1.35);
+            camBoost = (float) root.optDouble("camBoost", 1.00);
             inputMode = clampInt(root.optInt("inputMode", MODE_HYBRID), MODE_HYBRID, MODE_PC);
             showHud = root.optBoolean("showHud", true);
             camInvertY = root.optBoolean("camInvertY", false);
@@ -496,32 +497,36 @@ public class TouchControlsView extends View {
             activity.setVirtualEnabled(want);
             virtualEnabledState = want;
         }
+        boolean wantMouse = controlsVisible && !editMode
+            && (inputMode == MODE_PC || (inputMode == MODE_HYBRID && !hybridUseStick))
+            && activity.isBridgeReady();
+        if (wantMouse != mouseHookState) {
+            activity.resetCameraDelta();
+            activity.setMouseHookEnabled(wantMouse);
+            mouseHookState = wantMouse;
+        }
     }
 
     private void flushCameraFrame() {
         if (!controlsVisible || editMode) {
             pendingCamDx = 0f;
             pendingCamDy = 0f;
-            camCarryX = 0f;
-            camCarryY = 0f;
             smoothCamX = 0f;
             smoothCamY = 0f;
             setAnalogCamera(0f, 0f);
             return;
         }
-        float dx = pendingCamDx;
-        float dy = pendingCamDy;
-        pendingCamDx = 0f;
-        pendingCamDy = 0f;
 
         boolean useStickCam = (inputMode == MODE_GAMEPAD || (inputMode == MODE_HYBRID && hybridUseStick)) && activity.isBridgeReady();
         if (useStickCam) {
-            camCarryX = 0f;
-            camCarryY = 0f;
+            float dx = pendingCamDx;
+            float dy = pendingCamDy;
+            pendingCamDx = 0f;
+            pendingCamDy = 0f;
             long now = SystemClock.uptimeMillis();
             if (dx != 0f || dy != 0f) {
                 float norm = (float) (Math.hypot(dx, dy) / Math.max(1f, unit * 0.20f));
-                float accel = (inputMode == MODE_HYBRID) ? (1.0f + Math.min(3.5f, norm * 0.85f) * (camBoost - 0.5f)) : 1.0f;
+                float accel = (inputMode == MODE_HYBRID) ? (1.0f + Math.min(3.5f, norm * 0.85f) * Math.max(0f, camBoost - 0.5f)) : 1.0f;
                 float div = Math.max(1f, unit * 0.08f);
                 float maxAxis = (inputMode == MODE_HYBRID) ? 35.0f : 1.0f;
                 float tx = clamp((dx / div) * camSens * accel, -maxAxis, maxAxis);
@@ -539,20 +544,9 @@ public class TouchControlsView extends View {
                 setAnalogCamera(0f, 0f);
             }
         } else {
+            pendingCamDx = 0f;
+            pendingCamDy = 0f;
             setAnalogCamera(0f, 0f);
-            camCarryX += dx;
-            camCarryY += dy;
-            if (Math.abs(camCarryX) > 0.01f || Math.abs(camCarryY) > 0.01f) {
-                float sendX = (Math.abs(camCarryX) > 1.2f) ? (camCarryX * 0.82f) : camCarryX;
-                float sendY = (Math.abs(camCarryY) > 1.2f) ? (camCarryY * 0.82f) : camCarryY;
-                camCarryX -= sendX;
-                camCarryY -= sendY;
-                float norm = (float) (Math.hypot(sendX, sendY) / Math.max(1f, unit * 0.22f));
-                float accel = 1.0f + Math.min(2.0f, norm * 0.45f) * Math.max(0f, camBoost - 0.5f);
-                float outX = sendX * camSens * accel;
-                float outY = (camInvertY ? -sendY : sendY) * camSens * accel;
-                activity.moveMouseBy(outX, outY);
-            }
         }
     }
 
@@ -817,9 +811,10 @@ public class TouchControlsView extends View {
                 camLastY = y;
                 pendingCamDx = 0f;
                 pendingCamDy = 0f;
-                camCarryX = 0f;
-                camCarryY = 0f;
-                lastCamMoveMs = SystemClock.uptimeMillis();
+                syncVirtualMode();
+                long now = SystemClock.uptimeMillis();
+                lastCamMoveMs = now;
+                prevCamEventMs = now;
             }
             return true;
         }
@@ -869,9 +864,22 @@ public class TouchControlsView extends View {
                     camLastX = x;
                     camLastY = y;
                     if (Math.hypot(dx, dy) < unit * 18.0f) {
-                        pendingCamDx += dx;
-                        pendingCamDy += dy;
-                        lastCamMoveMs = SystemClock.uptimeMillis();
+                        long now = SystemClock.uptimeMillis();
+                        boolean useStickCam = (inputMode == MODE_GAMEPAD || (inputMode == MODE_HYBRID && hybridUseStick)) && activity.isBridgeReady();
+                        if (useStickCam) {
+                            pendingCamDx += dx;
+                            pendingCamDy += dy;
+                        } else if (activity.isBridgeReady()) {
+                            float dtMs = Math.max(4f, Math.min(40f, (float) (now - prevCamEventMs)));
+                            float speed = (float) (Math.hypot(dx, dy) / Math.max(1f, unit * 0.25f)) * (16f / dtMs);
+                            float accel = 1.0f + Math.min(1.2f, speed * 0.30f) * Math.max(0f, camBoost - 1.0f);
+                            float scale = (9.5f / Math.max(1f, unit)) * camSens * accel;
+                            float outX = dx * scale;
+                            float outY = (camInvertY ? dy : -dy) * scale;
+                            activity.addCameraDelta(outX, outY);
+                        }
+                        lastCamMoveMs = now;
+                        prevCamEventMs = now;
                     }
                 }
             }
@@ -1084,25 +1092,25 @@ public class TouchControlsView extends View {
         int pad = (int) (unit * 0.28f);
         layout.setPadding(pad, pad, pad, pad);
 
-        final int initProg = Math.max(0, Math.min(250, Math.round(camSens * 100f) - 50));
+        final int initProg = Math.max(0, Math.min(370, Math.round(camSens * 100f) - 30));
         final TextView tv = new TextView(activity);
-        tv.setText("Скорость камеры: " + (50 + initProg) + "%");
+        tv.setText("Скорость камеры: " + (30 + initProg) + "%");
         tv.setTextColor(0xFFFFFFFF);
         layout.addView(tv);
 
         final SeekBar seek = new SeekBar(activity);
-        seek.setMax(250);
+        seek.setMax(370);
         seek.setProgress(initProg);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { tv.setText("Скорость камеры: " + (50 + p) + "%"); }
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { tv.setText("Скорость камеры: " + (30 + p) + "%"); }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
         });
         layout.addView(seek);
 
-        final int initBoost = Math.max(0, Math.min(150, Math.round(camBoost * 100f) - 50));
+        final int initBoost = Math.max(0, Math.min(150, Math.round(camBoost * 100f) - 100));
         final TextView btv = new TextView(activity);
-        btv.setText("Ускорение резких свайпов: " + (50 + initBoost) + "%");
+        btv.setText("Ускорение резких свайпов: " + (100 + initBoost) + "%");
         btv.setTextColor(0xFFFFFFFF);
         layout.addView(btv);
 
@@ -1110,7 +1118,7 @@ public class TouchControlsView extends View {
         bseek.setMax(150);
         bseek.setProgress(initBoost);
         bseek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { btv.setText("Ускорение резких свайпов: " + (50 + p) + "%"); }
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { btv.setText("Ускорение резких свайпов: " + (100 + p) + "%"); }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
         });
@@ -1133,8 +1141,8 @@ public class TouchControlsView extends View {
             .setView(layout)
             .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
-                    camSens = (50 + seek.getProgress()) / 100f;
-                    camBoost = (50 + bseek.getProgress()) / 100f;
+                    camSens = (30 + seek.getProgress()) / 100f;
+                    camBoost = (100 + bseek.getProgress()) / 100f;
                     camInvertY = invBox.isChecked();
                     hybridUseStick = stickCamBox.isChecked();
                     setAnalogCamera(0f, 0f);
