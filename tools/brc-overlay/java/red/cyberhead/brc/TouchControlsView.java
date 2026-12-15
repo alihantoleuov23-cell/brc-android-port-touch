@@ -191,8 +191,11 @@ public class TouchControlsView extends View {
 
     private int camPid = -1;
     private float camLastX, camLastY;
-    private long camLastMs = 0L;
     private float camSens = 1.25f;
+    private float camBoost = 1.35f;
+    private float pendingCamDx = 0f, pendingCamDy = 0f;
+    private float smoothCamX = 0f, smoothCamY = 0f;
+    private int camIdleFrames = 0;
 
     private float sentMoveX = 0f, sentMoveY = 0f;
     private float sentCamX = 0f, sentCamY = 0f;
@@ -221,14 +224,17 @@ public class TouchControlsView extends View {
     private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
         @Override public void doFrame(long frameTimeNanos) {
             if (!fpsLoopActive) return;
-            if (fpsWindowStartNs == 0L) fpsWindowStartNs = frameTimeNanos;
-            frameCounter++;
-            long dtNs = frameTimeNanos - fpsWindowStartNs;
-            if (dtNs >= 500_000_000L) {
-                currentFps = (frameCounter * 1_000_000_000f) / dtNs;
-                frameCounter = 0;
-                fpsWindowStartNs = frameTimeNanos;
-                if (showHud && !editMode) invalidate();
+            flushCameraFrame();
+            if (showHud) {
+                if (fpsWindowStartNs == 0L) fpsWindowStartNs = frameTimeNanos;
+                frameCounter++;
+                long dtNs = frameTimeNanos - fpsWindowStartNs;
+                if (dtNs >= 500_000_000L) {
+                    currentFps = (frameCounter * 1_000_000_000f) / dtNs;
+                    frameCounter = 0;
+                    fpsWindowStartNs = frameTimeNanos;
+                    if (!editMode) invalidate();
+                }
             }
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -308,7 +314,7 @@ public class TouchControlsView extends View {
     }
 
     private void updateFpsLoop() {
-        boolean want = showHud && isAttachedToWindow();
+        boolean want = isAttachedToWindow() && (showHud || controlsVisible);
         if (want && !fpsLoopActive) {
             fpsLoopActive = true;
             frameCounter = 0;
@@ -405,6 +411,7 @@ public class TouchControlsView extends View {
             root.put("stickNy", stickNy);
             root.put("stickScale", stickScale);
             root.put("camSens", camSens);
+            root.put("camBoost", camBoost);
             root.put("inputMode", inputMode);
             root.put("showHud", showHud);
             root.put("camInvertY", camInvertY);
@@ -439,6 +446,7 @@ public class TouchControlsView extends View {
             stickNy = (float) root.optDouble("stickNy", 0.77);
             stickScale = (float) root.optDouble("stickScale", 1.0);
             camSens = (float) root.optDouble("camSens", 1.25);
+            camBoost = (float) root.optDouble("camBoost", 1.35);
             inputMode = clampInt(root.optInt("inputMode", MODE_HYBRID), MODE_HYBRID, MODE_PC);
             showHud = root.optBoolean("showHud", true);
             camInvertY = root.optBoolean("camInvertY", false);
@@ -483,6 +491,49 @@ public class TouchControlsView extends View {
             }
             activity.setVirtualEnabled(want);
             virtualEnabledState = want;
+        }
+    }
+
+    private void flushCameraFrame() {
+        if (!controlsVisible || editMode) {
+            pendingCamDx = 0f;
+            pendingCamDy = 0f;
+            smoothCamX = 0f;
+            smoothCamY = 0f;
+            setAnalogCamera(0f, 0f);
+            return;
+        }
+        float dx = pendingCamDx;
+        float dy = pendingCamDy;
+        pendingCamDx = 0f;
+        pendingCamDy = 0f;
+
+        if ((inputMode == MODE_HYBRID || inputMode == MODE_GAMEPAD) && activity.isBridgeReady()) {
+            if (dx != 0f || dy != 0f) {
+                camIdleFrames = 0;
+                float norm = (float) (Math.hypot(dx, dy) / Math.max(1f, unit * 0.25f));
+                float accel = (inputMode == MODE_HYBRID) ? (1.0f + Math.min(2.2f, norm * 0.55f) * (camBoost - 0.5f)) : 1.0f;
+                float div = Math.max(1f, unit * 0.22f);
+                float maxAxis = (inputMode == MODE_HYBRID) ? 5.0f : 1.0f;
+                float tx = clamp((dx / div) * camSens * accel, -maxAxis, maxAxis);
+                float ty = clamp(((camInvertY ? dy : -dy) / div) * camSens * accel, -maxAxis, maxAxis);
+                smoothCamX = smoothCamX * 0.25f + tx * 0.75f;
+                smoothCamY = smoothCamY * 0.25f + ty * 0.75f;
+                setAnalogCamera(smoothCamX, smoothCamY);
+            } else if (camPid != -1 && camIdleFrames == 0) {
+                camIdleFrames = 1;
+                smoothCamX *= 0.35f;
+                smoothCamY *= 0.35f;
+                setAnalogCamera(smoothCamX, smoothCamY);
+            } else {
+                smoothCamX = 0f;
+                smoothCamY = 0f;
+                setAnalogCamera(0f, 0f);
+            }
+        } else {
+            if (dx != 0f || dy != 0f) {
+                activity.moveMouseBy(dx * camSens, dy * camSens);
+            }
         }
     }
 
@@ -634,6 +685,7 @@ public class TouchControlsView extends View {
                     controlsVisible = !controlsVisible;
                     if (!controlsVisible) { editMode = false; releaseAll(); }
                     syncVirtualMode();
+                    updateFpsLoop();
                     invalidate();
                 }
                 return true;
@@ -649,6 +701,7 @@ public class TouchControlsView extends View {
                         saveLayout();
                     }
                     syncVirtualMode();
+                    updateFpsLoop();
                     invalidate();
                 }
                 return true;
@@ -743,7 +796,9 @@ public class TouchControlsView extends View {
                 camPid = pid;
                 camLastX = x;
                 camLastY = y;
-                camLastMs = SystemClock.uptimeMillis();
+                pendingCamDx = 0f;
+                pendingCamDy = 0f;
+                camIdleFrames = 0;
             }
             return true;
         }
@@ -790,21 +845,11 @@ public class TouchControlsView extends View {
                     float y = e.getY(cIdx);
                     float dx = x - camLastX;
                     float dy = y - camLastY;
-                    long now = SystemClock.uptimeMillis();
                     camLastX = x;
                     camLastY = y;
-
-                    if (inputMode == MODE_GAMEPAD && activity.isBridgeReady()) {
-                        long dt = Math.max(8L, now - camLastMs);
-                        camLastMs = now;
-                        float scale = (16f / dt) * (camSens / (unit * 0.16f));
-                        float cx = clamp(dx * scale, -1f, 1f);
-                        float cy = clamp((camInvertY ? dy : -dy) * scale, -1f, 1f);
-                        setAnalogCamera(cx, cy);
-                        uiHandler.removeCallbacks(camStopRunnable);
-                        uiHandler.postDelayed(camStopRunnable, 60);
-                    } else if (dx != 0f || dy != 0f) {
-                        activity.moveMouseBy(dx * camSens, dy * camSens);
+                    if (Math.hypot(dx, dy) < unit * 4.0f) {
+                        pendingCamDx += dx;
+                        pendingCamDy += dy;
                     }
                 }
             }
@@ -831,7 +876,10 @@ public class TouchControlsView extends View {
 
             if (pid == camPid) {
                 camPid = -1;
-                uiHandler.removeCallbacks(camStopRunnable);
+                pendingCamDx = 0f;
+                pendingCamDy = 0f;
+                smoothCamX = 0f;
+                smoothCamY = 0f;
                 setAnalogCamera(0f, 0f);
                 return true;
             }
@@ -986,8 +1034,8 @@ public class TouchControlsView extends View {
 
     private void showModeDialog() {
         final String[] labels = new String[] {
-            "Гибрид: 360\u00B0 стик + мышь (Рекомендуется)",
-            "Геймпад: 360\u00B0 стик + R-стик камеры",
+            "Гибрид: 360\u00B0 стик + Touch-камера (Рекомендуется)",
+            "Геймпад: 360\u00B0 стик + Плавный R-стик",
             "ПК: клавиши WASD + мышь"
         };
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -1027,8 +1075,23 @@ public class TouchControlsView extends View {
         });
         layout.addView(seek);
 
+        final int initBoost = Math.max(0, Math.min(150, Math.round(camBoost * 100f) - 50));
+        final TextView btv = new TextView(activity);
+        btv.setText("Ускорение резких свайпов: " + (50 + initBoost) + "%");
+        layout.addView(btv);
+
+        final SeekBar bseek = new SeekBar(activity);
+        bseek.setMax(150);
+        bseek.setProgress(initBoost);
+        bseek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { btv.setText("Ускорение резких свайпов: " + (50 + p) + "%"); }
+            @Override public void onStartTrackingTouch(SeekBar sb) { }
+            @Override public void onStopTrackingTouch(SeekBar sb) { }
+        });
+        layout.addView(bseek);
+
         final CheckBox invBox = new CheckBox(activity);
-        invBox.setText("Инверсия Y (для R-стика геймпада)");
+        invBox.setText("Инверсия Y камеры");
         invBox.setChecked(camInvertY);
         layout.addView(invBox);
 
@@ -1038,6 +1101,7 @@ public class TouchControlsView extends View {
             .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     camSens = (50 + seek.getProgress()) / 100f;
+                    camBoost = (50 + bseek.getProgress()) / 100f;
                     camInvertY = invBox.isChecked();
                     saveLayout();
                 }
