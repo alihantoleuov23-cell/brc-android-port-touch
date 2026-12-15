@@ -67,8 +67,9 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private TouchControlsView touchOverlay;
     private long createdAtMs = 0L;
     private boolean bridgeConfirmed = false;
-    private float virtualMouseX = -1f;
-    private float virtualMouseY = -1f;
+    private boolean virtualMouseInit = false;
+    private float virtualMouseX = 0f;
+    private float virtualMouseY = 0f;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -435,10 +436,11 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     }
 
     private void initVirtualMouse() {
-        if (virtualMouseX < 0f && mUnityPlayer != null
+        if (!virtualMouseInit && mUnityPlayer != null
                 && mUnityPlayer.getWidth() > 0 && mUnityPlayer.getHeight() > 0) {
             virtualMouseX = mUnityPlayer.getWidth() * 0.5f;
             virtualMouseY = mUnityPlayer.getHeight() * 0.5f;
+            virtualMouseInit = true;
         }
     }
 
@@ -502,8 +504,8 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             pp.id = 0;
             pp.toolType = MotionEvent.TOOL_TYPE_MOUSE;
             MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
-            pc.x = virtualMouseX >= 0f ? virtualMouseX : 500f;
-            pc.y = virtualMouseY >= 0f ? virtualMouseY : 300f;
+            pc.x = virtualMouseInit ? virtualMouseX : 500f;
+            pc.y = virtualMouseInit ? virtualMouseY : 300f;
             pc.pressure = down ? 1f : 0f;
             pc.size = 1f;
             MotionEvent ev = MotionEvent.obtain(
