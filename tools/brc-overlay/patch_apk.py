@@ -106,13 +106,17 @@ def find_gate_offset(so_data: bytes, meta_data: bytes) -> tuple[int, int, int]:
         name = shstr[sh_name:end].decode("ascii", errors="replace")
         sections[name] = (sh_type, sh_flags, sh_addr, sh_off, sh_size)
 
-    if ".rela.dyn" not in sections or ".text" not in sections:
-        raise RuntimeError("Missing .rela.dyn or .text in libil2cpp.so")
+    if ".rela.dyn" not in sections:
+        raise RuntimeError("Missing .rela.dyn in libil2cpp.so")
 
     _, _, _, rela_off, rela_sz = sections[".rela.dyn"]
-    _, text_flags, text_va, _, text_sz = sections[".text"]
-    if (text_flags & 4) == 0:
-        raise RuntimeError(".text is not SHF_EXECINSTR")
+    exec_secs = [
+        (name, va, sz)
+        for name, (_, fl, va, _, sz) in sections.items()
+        if (fl & 4) != 0 and va > 0 and sz > 0
+    ]
+    if not exec_secs:
+        raise RuntimeError("No executable sections in libil2cpp.so")
 
     relocs = {}
     for r_offset, r_info, r_addend in struct.iter_unpack("<QQq", so_data[rela_off:rela_off + rela_sz]):
@@ -157,10 +161,8 @@ def find_gate_offset(so_data: bytes, meta_data: bytes) -> tuple[int, int, int]:
     if func_va is None:
         func_va = struct.unpack_from("<Q", so_data, va_to_fo(slot_va))[0]
 
-    if not is_exec_va(func_va) or not (text_va <= func_va < text_va + text_sz):
-        raise RuntimeError(
-            f"Resolved VA 0x{func_va:x} is outside .text (0x{text_va:x}..0x{text_va + text_sz:x})"
-        )
+    if not is_exec_va(func_va) or not any(va <= func_va < va + sz for _, va, sz in exec_secs):
+        raise RuntimeError(f"Resolved VA 0x{func_va:x} is outside executable ELF sections")
 
     func_fo = va_to_fo(func_va)
     return token, func_va, func_fo
