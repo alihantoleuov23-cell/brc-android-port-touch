@@ -294,7 +294,7 @@ static void resolve_music_syms(const void** asms, size_t count) {
     }
 
     void* k_mlp = s_class_from_name(g_asm_csharp_img, "Reptile", "MusicLibraryPlayer");
-    if (g_mlp) {
+    if (k_mlp) {
         g_m_mlp_add_track = s_class_get_method(k_mlp, "AddTrack", 1);
         g_m_mlp_start_track = s_class_get_method(k_mlp, "StartTrack", 1);
     }
