@@ -66,6 +66,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native void nativeSetMouseHookEnabled(boolean enabled);
     private static native void nativeAddCameraDelta(float dx, float dy);
     private static native void nativeResetCameraDelta();
+    private static native int nativeGetMouseHookDiag();
 
     private TouchControlsView touchOverlay;
     private long createdAtMs = 0L;
@@ -457,6 +458,15 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             nativeResetCameraDelta();
         } catch (Throwable ignored) { }
+    }
+
+    int getMouseHookDiag() {
+        if (!nativeLoaded) return -1;
+        try {
+            return nativeGetMouseHookDiag();
+        } catch (Throwable t) {
+            return -2;
+        }
     }
 
     private void initVirtualMouse() {

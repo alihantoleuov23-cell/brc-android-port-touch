@@ -23,6 +23,7 @@ typedef uint8_t (*fn_get_mouse_present)(void);
 static int g_syms_ok = 0;
 static int g_classes_ok = 0;
 static int g_mouse_hooks_installed = 0;
+static int g_diag_flags = 0;
 
 static fn_domain_get s_domain_get = NULL;
 static fn_thread_current s_thread_current = NULL;
@@ -45,34 +46,55 @@ static void* g_shared_obj = NULL;
 
 static pthread_mutex_t g_cam_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_mouse_hook_active = 0;
-static float g_cam_dx = 0.0f;
-static float g_cam_dy = 0.0f;
+static float g_cam_dx_rw = 0.0f;
+static float g_cam_dy_rw = 0.0f;
+static float g_cam_dx_std = 0.0f;
+static float g_cam_dy_std = 0.0f;
 
 static fn_get_axis_raw g_orig_get_axis_raw = NULL;
 static fn_get_mouse_present g_orig_get_mouse_present = NULL;
 
-static int is_mouse_axis(void* str_obj, uint16_t axis_ch) {
+static int str_eq_ascii(void* str_obj, const char* ascii, int expected_len) {
     if (!str_obj) return 0;
     const uint8_t* p = (const uint8_t*)str_obj;
     int32_t len = *(const int32_t*)(p + 0x10);
-    if (len != 7) return 0;
+    if (len != expected_len) return 0;
     const uint16_t* ch = (const uint16_t*)(p + 0x14);
-    return ch[0] == 'M' && ch[1] == 'o' && ch[2] == 'u' && ch[3] == 's' &&
-           ch[4] == 'e' && ch[5] == ' ' && ch[6] == axis_ch;
+    for (int i = 0; i < expected_len; i++) {
+        if (ch[i] != (uint16_t)(uint8_t)ascii[i]) return 0;
+    }
+    return 1;
 }
 
 static float hook_get_axis_raw(void* str_obj) {
+    __atomic_fetch_or(&g_diag_flags, 1 << 8, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_mouse_hook_active, __ATOMIC_ACQUIRE)) {
-        if (is_mouse_axis(str_obj, 'X')) {
+        if (str_eq_ascii(str_obj, "MouseAxis1", 10)) {
+            __atomic_fetch_or(&g_diag_flags, 1 << 6, __ATOMIC_RELAXED);
             pthread_mutex_lock(&g_cam_lock);
-            float d = g_cam_dx;
-            g_cam_dx = 0.0f;
+            float d = g_cam_dx_rw;
+            g_cam_dx_rw = 0.0f;
             pthread_mutex_unlock(&g_cam_lock);
             if (d != 0.0f) return d;
-        } else if (is_mouse_axis(str_obj, 'Y')) {
+        } else if (str_eq_ascii(str_obj, "MouseAxis2", 10)) {
+            __atomic_fetch_or(&g_diag_flags, 1 << 6, __ATOMIC_RELAXED);
             pthread_mutex_lock(&g_cam_lock);
-            float d = g_cam_dy;
-            g_cam_dy = 0.0f;
+            float d = g_cam_dy_rw;
+            g_cam_dy_rw = 0.0f;
+            pthread_mutex_unlock(&g_cam_lock);
+            if (d != 0.0f) return d;
+        } else if (str_eq_ascii(str_obj, "Mouse X", 7)) {
+            __atomic_fetch_or(&g_diag_flags, 1 << 7, __ATOMIC_RELAXED);
+            pthread_mutex_lock(&g_cam_lock);
+            float d = g_cam_dx_std;
+            g_cam_dx_std = 0.0f;
+            pthread_mutex_unlock(&g_cam_lock);
+            if (d != 0.0f) return d;
+        } else if (str_eq_ascii(str_obj, "Mouse Y", 7)) {
+            __atomic_fetch_or(&g_diag_flags, 1 << 7, __ATOMIC_RELAXED);
+            pthread_mutex_lock(&g_cam_lock);
+            float d = g_cam_dy_std;
+            g_cam_dy_std = 0.0f;
             pthread_mutex_unlock(&g_cam_lock);
             if (d != 0.0f) return d;
         }
@@ -130,10 +152,12 @@ static void install_mouse_hooks(const void** asms, size_t count) {
         if (input_klass) break;
     }
     if (!input_klass) return;
+    __atomic_fetch_or(&g_diag_flags, 1 << 2, __ATOMIC_RELAXED);
 
     void* m_axis = s_class_get_method(input_klass, "GetAxisRaw", 1);
     void** slot_axis = find_icall_slot(m_axis);
     if (slot_axis && (uintptr_t)slot_axis > 0x10000u) {
+        __atomic_fetch_or(&g_diag_flags, 1 << 3, __ATOMIC_RELAXED);
         void* cur = __atomic_load_n(slot_axis, __ATOMIC_ACQUIRE);
         if (!cur && s_resolve_icall) {
             cur = s_resolve_icall("UnityEngine.Input::GetAxisRaw(System.String)");
@@ -158,6 +182,9 @@ static void install_mouse_hooks(const void** asms, size_t count) {
     }
 
     g_mouse_hooks_installed = (g_orig_get_axis_raw != NULL);
+    if (g_mouse_hooks_installed) {
+        __atomic_fetch_or(&g_diag_flags, 1 << 4, __ATOMIC_RELAXED);
+    }
 }
 
 static int resolve_symbols(void) {
@@ -181,6 +208,10 @@ static int resolve_symbols(void) {
     g_syms_ok = (s_domain_get && s_thread_current && s_thread_attach && s_get_assemblies &&
                  s_asm_get_image && s_class_from_name && s_class_get_method &&
                  s_class_get_field && s_field_static_get && s_field_set && s_runtime_invoke);
+    if (g_syms_ok) {
+        __atomic_fetch_or(&g_diag_flags, 1 << 0, __ATOMIC_RELAXED);
+        if (s_resolve_icall) __atomic_fetch_or(&g_diag_flags, 1 << 1, __ATOMIC_RELAXED);
+    }
     return g_syms_ok;
 }
 
@@ -263,15 +294,23 @@ JNIEXPORT void JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeSetMouseHookEnabled(JNIEnv* env, jclass cls, jboolean enabled) {
     (void)env; (void)cls;
     if (enabled && !ensure_ready()) return;
-    __atomic_store_n(&g_mouse_hook_active, (enabled && g_mouse_hooks_installed) ? 1 : 0, __ATOMIC_RELEASE);
+    int active = (enabled && g_mouse_hooks_installed) ? 1 : 0;
+    __atomic_store_n(&g_mouse_hook_active, active, __ATOMIC_RELEASE);
+    if (active) {
+        __atomic_fetch_or(&g_diag_flags, 1 << 5, __ATOMIC_RELAXED);
+    } else {
+        __atomic_fetch_and(&g_diag_flags, ~(1 << 5), __ATOMIC_RELAXED);
+    }
 }
 
 JNIEXPORT void JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeAddCameraDelta(JNIEnv* env, jclass cls, jfloat dx, jfloat dy) {
     (void)env; (void)cls;
     pthread_mutex_lock(&g_cam_lock);
-    g_cam_dx += (float)dx;
-    g_cam_dy += (float)dy;
+    g_cam_dx_rw += (float)dx;
+    g_cam_dy_rw += (float)dy;
+    g_cam_dx_std += (float)dx;
+    g_cam_dy_std += (float)dy;
     pthread_mutex_unlock(&g_cam_lock);
 }
 
@@ -279,7 +318,15 @@ JNIEXPORT void JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeResetCameraDelta(JNIEnv* env, jclass cls) {
     (void)env; (void)cls;
     pthread_mutex_lock(&g_cam_lock);
-    g_cam_dx = 0.0f;
-    g_cam_dy = 0.0f;
+    g_cam_dx_rw = 0.0f;
+    g_cam_dy_rw = 0.0f;
+    g_cam_dx_std = 0.0f;
+    g_cam_dy_std = 0.0f;
     pthread_mutex_unlock(&g_cam_lock);
+}
+
+JNIEXPORT jint JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetMouseHookDiag(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    return (jint)__atomic_load_n(&g_diag_flags, __ATOMIC_RELAXED);
 }

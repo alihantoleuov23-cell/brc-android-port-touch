@@ -1136,6 +1136,12 @@ public class TouchControlsView extends View {
         stickCamBox.setChecked(hybridUseStick);
         layout.addView(stickCamBox);
 
+        final TextView diagTv = new TextView(activity);
+        int diag = activity.getMouseHookDiag();
+        diagTv.setText("Хук камеры: 0x" + Integer.toHexString(diag));
+        diagTv.setTextColor(0xFF9CDCFE);
+        layout.addView(diagTv);
+
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Настройка камеры")
             .setView(layout)
