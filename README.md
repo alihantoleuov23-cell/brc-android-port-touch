@@ -53,20 +53,38 @@ This fork transforms the controller-only port into a full touchscreen experience
 
 ## Quick Start & Asset Setup
 
-1. **Download the APK & Converter:** Grab the latest APK from [**Releases**](../../releases) along with the `brc-android-convert` package for your PC OS.
-2. **Convert Your GOG Copy:** Run the converter against your installed GOG folder to generate the 85 Android AssetBundles, language files, and version manifest:
-   ```bash
-   # Windows
-   brc-android-convert.exe --gog "C:\GOG\Bomb Rush Cyberfunk" --out .\converted --verify --zip brc-android-assets.zip
+> **Important:** This APK contains **no game files**. You must convert your own legally owned **DRM-free GOG Windows copy** of *Bomb Rush Cyberfunk* on a PC first.
 
-   # Linux / macOS
-   ./brc-android-convert --gog "/path/to/Bomb Rush Cyberfunk" --out ./converted --verify --zip brc-android-assets.zip
-   ```
-3. **Import on Android:** Copy `brc-android-assets.zip` (or the `converted` folder) to your phone, launch the APK, tap **Import ZIP** (or **Import folder**) on the first-run screen, and press **Continue**.
+### Step 1: Download the APK & Converter
+Go to the **[Releases](https://github.com/alihantoleuov23-cell/brc-android-port-touch/releases)** page and download:
+1. **The Android APK** (`brc-android-touch-*.apk`) — install this on your phone.
+2. **The Converter for your PC** (no Python required for the standalone builds):
+   * **Windows:** `brc-android-convert-1.2.0-win64.zip`
+   * **Linux:** `brc-android-convert-1.2.0-linux-x86_64.zip`
+   * **macOS:** `brc-android-convert-1.2.0-macos-x86_64.zip`
 
-For detailed instructions and troubleshooting, see [`docs/INSTALL.md`](docs/INSTALL.md).
+### Step 2: Convert Your GOG Game Files on PC
+1. Extract the downloaded converter `.zip` into a folder on your PC.
+2. Open a terminal / Command Prompt inside that extracted folder *(on Windows: click the address bar in File Explorer, type `cmd`, and press Enter)*.
+3. Run the command below, replacing the path with your actual GOG game folder:
 
----
+**Windows:**
+```cmd
+brc-android-convert.exe --gog "C:\GOG Games\Bomb Rush Cyberfunk" --out .\converted --verify --zip brc-android-assets.zip
+```
+
+**Linux / macOS:**
+```bash
+./brc-android-convert --gog "/path/to/Bomb Rush Cyberfunk" --out ./converted --verify --zip brc-android-assets.zip
+```
+
+4. Wait ~2–3 minutes. When it finishes, you will get a **`brc-android-assets.zip`** file inside the `converted` folder.
+
+### Step 3: Import & Play on Android
+1. Copy **`brc-android-assets.zip`** to your phone's storage (e.g., `Download` folder).
+2. Open the installed **Bomb Rush Cyberfunk** app on your phone.
+3. On the first-run setup screen, tap **Import ZIP** and select `brc-android-assets.zip`.
+4. Wait for the progress bar to finish, tap **Continue**, and enjoy!
 
 ## Core Port Capabilities
 
