@@ -9,7 +9,10 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.os.Debug;
+import android.system.Os;
+import android.system.OsConstants;
+import java.io.BufferedReader;
+import java.io.FileReader;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -192,7 +195,7 @@ public class TouchControlsView extends View {
 
     private int camPid = -1;
     private float camLastX, camLastY;
-    private float camSens = 1.25f;
+    private float camSens = 1.15f;
     private float camBoost = 1.00f;
     private float pendingCamDx = 0f, pendingCamDy = 0f;
     private float smoothCamX = 0f, smoothCamY = 0f;
@@ -214,9 +217,11 @@ public class TouchControlsView extends View {
     private int frameCounter = 0;
     private long fpsWindowStartNs = 0L;
     private boolean fpsLoopActive = false;
-    private int appRamMb = 0;
-    private float freeRamGb = 0f;
-    private float totalRamGb = 0f;
+    private volatile int appRamMb = 0;
+    private volatile float freeRamGb = 0f;
+    private volatile float totalRamGb = 0f;
+    private volatile boolean ramThreadActive = false;
+    private Thread ramThread = null;
 
     private final Runnable camStopRunnable = new Runnable() {
         @Override public void run() {
@@ -246,9 +251,8 @@ public class TouchControlsView extends View {
     private final Runnable hudTickRunnable = new Runnable() {
         @Override public void run() {
             syncVirtualMode();
-            if (showHud) {
-                sampleRam();
-                if (!editMode) invalidate();
+            if (showHud && !editMode) {
+                invalidate();
             }
             uiHandler.postDelayed(this, 1000);
         }
@@ -310,6 +314,7 @@ public class TouchControlsView extends View {
     @Override
     protected void onDetachedFromWindow() {
         fpsLoopActive = false;
+        stopRamSampler();
         try { Choreographer.getInstance().removeFrameCallback(frameCallback); } catch (Throwable ignored) { }
         uiHandler.removeCallbacks(hudTickRunnable);
         uiHandler.removeCallbacks(camStopRunnable);
@@ -327,6 +332,8 @@ public class TouchControlsView extends View {
             fpsLoopActive = false;
             try { Choreographer.getInstance().removeFrameCallback(frameCallback); } catch (Throwable ignored) { }
         }
+        if (isAttachedToWindow() && showHud) startRamSampler();
+        else stopRamSampler();
     }
 
     private float stickCx() { return stickNx * viewW; }
@@ -385,7 +392,7 @@ public class TouchControlsView extends View {
         stickNx = 0.12f;
         stickNy = 0.77f;
         stickScale = 1.0f;
-        camSens = 1.25f;
+        camSens = 1.15f;
 
         buttons.add(new Btn("\u25B2", 0.12f, 0.36f, 0.85f, KeyEvent.KEYCODE_DPAD_UP, 0));
         buttons.add(new Btn("\u25BC", 0.12f, 0.54f, 0.85f, KeyEvent.KEYCODE_DPAD_DOWN, 0));
@@ -401,14 +408,15 @@ public class TouchControlsView extends View {
         buttons.add(new Btn("SPR", 0.91f, 0.60f, 1.05f, KeyEvent.KEYCODE_E, 0));
         buttons.add(new Btn("BRD", 0.72f, 0.74f, 0.95f, KeyEvent.KEYCODE_Q, 0));
         buttons.add(new Btn("DNC", 0.72f, 0.56f, 0.95f, KeyEvent.KEYCODE_F, 0));
-        buttons.add(new Btn("T1", 0.82f, 0.47f, 0.95f, KeyEvent.KEYCODE_J, MotionEvent.BUTTON_PRIMARY));
-        buttons.add(new Btn("T2", 0.91f, 0.42f, 0.95f, KeyEvent.KEYCODE_K, MotionEvent.BUTTON_SECONDARY));
+        buttons.add(new Btn("T1", 0.82f, 0.47f, 0.95f, KeyEvent.KEYCODE_J, 0));
+        buttons.add(new Btn("T2", 0.91f, 0.42f, 0.95f, KeyEvent.KEYCODE_K, 0));
         buttons.add(new Btn("T3", 0.73f, 0.38f, 0.95f, KeyEvent.KEYCODE_L, 0));
     }
 
     private void saveLayout() {
         try {
             JSONObject root = new JSONObject();
+            root.put("layoutVer", 2);
             root.put("stickEnabled", stickEnabled);
             root.put("stickNx", stickNx);
             root.put("stickNy", stickNy);
@@ -449,8 +457,13 @@ public class TouchControlsView extends View {
             stickNx = (float) root.optDouble("stickNx", 0.12);
             stickNy = (float) root.optDouble("stickNy", 0.77);
             stickScale = (float) root.optDouble("stickScale", 1.0);
-            camSens = (float) root.optDouble("camSens", 1.25);
+            int layoutVer = root.optInt("layoutVer", 1);
+            camSens = (float) root.optDouble("camSens", 1.15);
             camBoost = (float) root.optDouble("camBoost", 1.00);
+            if (layoutVer < 2) {
+                camSens = clamp(camSens * (9.5f / 34.0f), 0.70f, 1.80f);
+                camBoost = 1.00f;
+            }
             inputMode = clampInt(root.optInt("inputMode", MODE_HYBRID), MODE_HYBRID, MODE_PC);
             showHud = root.optBoolean("showHud", true);
             camInvertY = root.optBoolean("camInvertY", false);
@@ -550,11 +563,44 @@ public class TouchControlsView extends View {
         }
     }
 
-    private void sampleRam() {
+    private synchronized void startRamSampler() {
+        if (ramThreadActive) return;
+        ramThreadActive = true;
+        ramThread = new Thread(new Runnable() {
+            @Override public void run() {
+                long pageSize = 4096L;
+                try { pageSize = Os.sysconf(OsConstants._SC_PAGESIZE); } catch (Throwable ignored) { }
+                while (ramThreadActive) {
+                    sampleRamBg(pageSize);
+                    try { Thread.sleep(1500L); } catch (InterruptedException ignored) { break; }
+                }
+            }
+        }, "brc-ram-sampler");
+        ramThread.setDaemon(true);
+        ramThread.setPriority(Thread.MIN_PRIORITY);
+        ramThread.start();
+    }
+
+    private synchronized void stopRamSampler() {
+        ramThreadActive = false;
+        if (ramThread != null) {
+            ramThread.interrupt();
+            ramThread = null;
+        }
+    }
+
+    private void sampleRamBg(long pageSize) {
         try {
-            Debug.MemoryInfo dm = new Debug.MemoryInfo();
-            Debug.getMemoryInfo(dm);
-            appRamMb = Math.max(0, dm.getTotalPss() / 1024);
+            try (BufferedReader br = new BufferedReader(new FileReader("/proc/self/statm"))) {
+                String line = br.readLine();
+                if (line != null) {
+                    String[] parts = line.trim().split("\\s+");
+                    if (parts.length >= 2) {
+                        long rssPages = Long.parseLong(parts[1]);
+                        appRamMb = (int) Math.max(0L, (rssPages * pageSize) / (1024L * 1024L));
+                    }
+                }
+            } catch (Throwable ignored) { }
 
             ActivityManager am = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
             if (am != null) {
@@ -863,17 +909,16 @@ public class TouchControlsView extends View {
                     float dy = y - camLastY;
                     camLastX = x;
                     camLastY = y;
-                    if (Math.hypot(dx, dy) < unit * 18.0f) {
+                    if (Math.hypot(dx, dy) < unit * 5.0f) {
                         long now = SystemClock.uptimeMillis();
                         boolean useStickCam = (inputMode == MODE_GAMEPAD || (inputMode == MODE_HYBRID && hybridUseStick)) && activity.isBridgeReady();
                         if (useStickCam) {
                             pendingCamDx += dx;
                             pendingCamDy += dy;
                         } else if (activity.isBridgeReady()) {
-                            float dtMs = Math.max(4f, Math.min(40f, (float) (now - prevCamEventMs)));
-                            float speed = (float) (Math.hypot(dx, dy) / Math.max(1f, unit * 0.25f)) * (16f / dtMs);
-                            float accel = 1.0f + Math.min(1.2f, speed * 0.30f) * Math.max(0f, camBoost - 1.0f);
-                            float scale = (9.5f / Math.max(1f, unit)) * camSens * accel;
+                            float swipeNorm = (float) (Math.hypot(dx, dy) / Math.max(1f, unit * 0.65f));
+                            float accel = 1.0f + Math.min(1.0f, swipeNorm) * Math.max(0f, camBoost - 1.0f);
+                            float scale = (34.0f / Math.max(1f, unit)) * camSens * accel;
                             float outX = dx * scale;
                             float outY = (camInvertY ? dy : -dy) * scale;
                             activity.addCameraDelta(outX, outY);
