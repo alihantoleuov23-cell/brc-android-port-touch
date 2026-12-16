@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <ctype.h>
+#include "cbb_convert.h"
 
 typedef void* (*fn_domain_get)(void);
 typedef void* (*fn_thread_current)(void);
@@ -84,6 +86,9 @@ static void* g_press_btn_method = NULL;
 static void* g_release_btn_method = NULL;
 static void* g_clear_held_method = NULL;
 static void* g_shared_obj = NULL;
+static void* g_late_frame_method = NULL;
+static void* g_k_al = NULL;
+static void* g_m_al_set_virtual_active = NULL;
 
 /* Mod engine classes/fields/methods */
 static int g_mod_syms_resolved = 0;
@@ -118,6 +123,10 @@ static void* g_f_pl_char_visual = NULL;
 static void* g_m_pl_set_char = NULL;
 static void* g_m_pl_set_outfit = NULL;
 static void* g_m_pl_set_style = NULL;
+static void* g_m_pl_init_visual = NULL;
+static void* g_m_pl_init_anim = NULL;
+static void* g_f_cv_tf = NULL;
+static void* g_f_cv_anim = NULL;
 static void* g_f_stats_run_spd = NULL;
 static void* g_f_stats_grind_spd = NULL;
 
@@ -140,6 +149,42 @@ static void* g_m_smr_get_mesh = NULL;
 static void* g_m_smr_set_mesh = NULL;
 static void* g_m_ab_load_file = NULL;
 static void* g_m_ab_load_asset = NULL;
+static void* g_m_ab_unload = NULL;
+static void* g_m_uobj_inst1 = NULL;
+static void* g_m_uobj_destroy1 = NULL;
+static void* g_m_uobj_destroy_imm1 = NULL;
+static void* g_m_uobj_get_name = NULL;
+static void* g_k_transform = NULL;
+static void* g_m_tf_set_parent = NULL;
+static void* g_m_tf_set_lpos = NULL;
+static void* g_m_tf_set_lrot = NULL;
+static void* g_m_tf_set_lscale = NULL;
+static void* g_m_tf_child_cnt = NULL;
+static void* g_m_tf_get_child = NULL;
+static void* g_m_comp_get_tf = NULL;
+static void* g_m_go_get_tf = NULL;
+static void* g_m_go_set_active = NULL;
+static void* g_m_go_get_layer = NULL;
+static void* g_m_go_set_layer = NULL;
+static void* g_m_anim_get_bone = NULL;
+static void* g_m_rend_set_en = NULL;
+static void* g_m_rend_get_shmat = NULL;
+static void* g_m_rend_get_shmats = NULL;
+static void* g_m_rend_set_shmats = NULL;
+static void* g_m_smr_get_bones = NULL;
+static void* g_m_smr_set_bones = NULL;
+static void* g_m_smr_get_root = NULL;
+static void* g_m_smr_set_root = NULL;
+static void* g_m_smr_set_offscr = NULL;
+static void* g_k_mat = NULL;
+static void* g_m_mat_ctor_sh = NULL;
+static void* g_m_mat_get_sh = NULL;
+static void* g_m_mat_get_col = NULL;
+static void* g_m_mat_set_col = NULL;
+static void* g_m_mat_get_tex_n = NULL;
+static void* g_m_mat_set_tex_n = NULL;
+static void* g_m_mat_en_kw = NULL;
+static void* g_m_sh_find = NULL;
 
 /* Music injection classes/methods */
 static int g_music_syms_resolved = 0;
@@ -208,6 +253,8 @@ typedef struct {
 static pthread_mutex_t g_vbtn_lock = PTHREAD_MUTEX_INITIALIZER;
 static VBtnSlot g_vbtns[MAX_VBTNS];
 static int g_vbtn_clear_req = 0;
+static int g_virtual_enabled_req = 0;
+static int g_virtual_enabled_val = 0;
 
 /* Pending character / outfit / movestyle / custom skin requests */
 static pthread_mutex_t g_skin_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -221,6 +268,7 @@ static int g_skin_clear_req = 0;
 static char* g_skin_req_path = NULL;
 static char* g_skin_req_mesh = NULL;
 static char* g_skin_req_tex = NULL;
+static char* g_skin_req_prefab = NULL;
 
 static uint32_t g_custom_tex_gc = 0;
 static void* g_custom_tex_obj = NULL;
@@ -238,6 +286,15 @@ static OrigMatTex g_orig_mat_tex[MAX_ORIG_MAT_TEX];
 static int g_orig_mat_tex_count = 0;
 static void* g_orig_smr = NULL;
 static void* g_orig_smr_mesh = NULL;
+static void* g_custom_prefab_go = NULL;
+static uint32_t g_custom_prefab_gc = 0;
+#define MAX_ORIG_RENDS 64
+static void* g_orig_rends[MAX_ORIG_RENDS];
+static int g_orig_rend_count = 0;
+#define MAX_CUSTOM_MATS 64
+static void* g_custom_mats[MAX_CUSTOM_MATS];
+static uint32_t g_custom_mat_gcs[MAX_CUSTOM_MATS];
+static int g_custom_mat_count = 0;
 
 /* Pending custom music requests + active async UWR */
 #define MAX_PENDING_MUSIC 64
@@ -337,7 +394,13 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     g_mod_syms_resolved = 1;
 
     void* k_uobj = find_class_any(asms, count, "UnityEngine", "Object");
-    if (k_uobj) g_f_unity_cached_ptr = s_class_get_field(k_uobj, "m_CachedPtr");
+    if (k_uobj) {
+        g_f_unity_cached_ptr = s_class_get_field(k_uobj, "m_CachedPtr");
+        g_m_uobj_inst1 = find_method_sig(k_uobj, "Instantiate", 1, "UnityEngine.Object", NULL);
+        g_m_uobj_destroy1 = find_method_sig(k_uobj, "Destroy", 1, "UnityEngine.Object", NULL);
+        g_m_uobj_destroy_imm1 = find_method_sig(k_uobj, "DestroyImmediate", 1, "UnityEngine.Object", NULL);
+        g_m_uobj_get_name = s_class_get_method(k_uobj, "get_name", 0);
+    }
 
     void* k_cam = find_class_any(asms, count, "UnityEngine", "Camera");
     if (k_cam) {
@@ -384,6 +447,13 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_pl_set_char = s_class_get_method(k_player, "SetCharacter", 2);
         g_m_pl_set_outfit = s_class_get_method(k_player, "SetOutfit", 1);
         g_m_pl_set_style = s_class_get_method(k_player, "ChangeMoveStyleForTests", 1);
+        g_m_pl_init_visual = s_class_get_method(k_player, "InitVisual", 0);
+        g_m_pl_init_anim = s_class_get_method(k_player, "InitAnimation", 0);
+    }
+    void* k_cv = s_class_from_name(g_asm_csharp_img, "Reptile", "CharacterVisual");
+    if (k_cv) {
+        g_f_cv_tf = s_class_get_field(k_cv, "tf");
+        g_f_cv_anim = s_class_get_field(k_cv, "anim");
     }
 
     g_k_byte = find_class_any(asms, count, "System", "Byte");
@@ -395,34 +465,71 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     void* k_imgc = find_class_any(asms, count, "UnityEngine", "ImageConversion");
     if (k_imgc) g_m_img_load = find_method_sig(k_imgc, "LoadImage", 2, "Texture2D", "Byte");
     void* k_comp = find_class_any(asms, count, "UnityEngine", "Component");
-    if (k_comp) g_m_comp_get_go = s_class_get_method(k_comp, "get_gameObject", 0);
+    if (k_comp) {
+        g_m_comp_get_go = s_class_get_method(k_comp, "get_gameObject", 0);
+        g_m_comp_get_tf = s_class_get_method(k_comp, "get_transform", 0);
+    }
     void* k_go = find_class_any(asms, count, "UnityEngine", "GameObject");
     if (k_go) {
         g_m_go_get_comps_children = find_method_sig(k_go, "GetComponentsInChildren", 2, "System.Type", "Boolean");
         g_t_gameobject = get_refl_type(k_go);
+        g_m_go_get_tf = s_class_get_method(k_go, "get_transform", 0);
+        g_m_go_set_active = s_class_get_method(k_go, "SetActive", 1);
+        g_m_go_get_layer = s_class_get_method(k_go, "get_layer", 0);
+        g_m_go_set_layer = s_class_get_method(k_go, "set_layer", 1);
     }
+    g_k_transform = find_class_any(asms, count, "UnityEngine", "Transform");
+    if (g_k_transform) {
+        g_m_tf_set_parent = find_method_sig(g_k_transform, "SetParent", 2, "Transform", "Boolean");
+        g_m_tf_set_lpos = s_class_get_method(g_k_transform, "set_localPosition", 1);
+        g_m_tf_set_lrot = s_class_get_method(g_k_transform, "set_localRotation", 1);
+        g_m_tf_set_lscale = s_class_get_method(g_k_transform, "set_localScale", 1);
+        g_m_tf_child_cnt = s_class_get_method(g_k_transform, "get_childCount", 0);
+        g_m_tf_get_child = s_class_get_method(g_k_transform, "GetChild", 1);
+    }
+    void* k_anim = find_class_any(asms, count, "UnityEngine", "Animator");
+    if (k_anim) g_m_anim_get_bone = s_class_get_method(k_anim, "GetBoneTransform", 1);
     void* k_rend = find_class_any(asms, count, "UnityEngine", "Renderer");
     if (k_rend) {
         g_t_renderer = get_refl_type(k_rend);
         g_m_rend_get_mat = s_class_get_method(k_rend, "get_material", 0);
+        g_m_rend_set_en = s_class_get_method(k_rend, "set_enabled", 1);
+        g_m_rend_get_shmat = s_class_get_method(k_rend, "get_sharedMaterial", 0);
+        g_m_rend_get_shmats = s_class_get_method(k_rend, "get_sharedMaterials", 0);
+        g_m_rend_set_shmats = s_class_get_method(k_rend, "set_sharedMaterials", 1);
     }
     void* k_smr = find_class_any(asms, count, "UnityEngine", "SkinnedMeshRenderer");
     if (k_smr) {
         g_t_skinned_rend = get_refl_type(k_smr);
         g_m_smr_get_mesh = s_class_get_method(k_smr, "get_sharedMesh", 0);
         g_m_smr_set_mesh = s_class_get_method(k_smr, "set_sharedMesh", 1);
+        g_m_smr_get_bones = s_class_get_method(k_smr, "get_bones", 0);
+        g_m_smr_set_bones = s_class_get_method(k_smr, "set_bones", 1);
+        g_m_smr_get_root = s_class_get_method(k_smr, "get_rootBone", 0);
+        g_m_smr_set_root = s_class_get_method(k_smr, "set_rootBone", 1);
+        g_m_smr_set_offscr = s_class_get_method(k_smr, "set_updateWhenOffscreen", 1);
     }
     void* k_mesh = find_class_any(asms, count, "UnityEngine", "Mesh");
     if (k_mesh) g_t_mesh = get_refl_type(k_mesh);
-    void* k_mat = find_class_any(asms, count, "UnityEngine", "Material");
-    if (k_mat) {
-        g_m_mat_get_tex = s_class_get_method(k_mat, "get_mainTexture", 0);
-        g_m_mat_set_tex = s_class_get_method(k_mat, "set_mainTexture", 1);
+    g_k_mat = find_class_any(asms, count, "UnityEngine", "Material");
+    if (g_k_mat) {
+        g_m_mat_ctor_sh = find_method_sig(g_k_mat, ".ctor", 1, "Shader", NULL);
+        g_m_mat_get_sh = s_class_get_method(g_k_mat, "get_shader", 0);
+        g_m_mat_get_col = s_class_get_method(g_k_mat, "get_color", 0);
+        g_m_mat_set_col = s_class_get_method(g_k_mat, "set_color", 1);
+        g_m_mat_get_tex = s_class_get_method(g_k_mat, "get_mainTexture", 0);
+        g_m_mat_set_tex = s_class_get_method(g_k_mat, "set_mainTexture", 1);
+        g_m_mat_get_tex_n = find_method_sig(g_k_mat, "GetTexture", 1, "String", NULL);
+        g_m_mat_set_tex_n = find_method_sig(g_k_mat, "SetTexture", 2, "String", "Texture");
+        g_m_mat_en_kw = find_method_sig(g_k_mat, "EnableKeyword", 1, "String", NULL);
     }
+    void* k_sh = find_class_any(asms, count, "UnityEngine", "Shader");
+    if (k_sh) g_m_sh_find = find_method_sig(k_sh, "Find", 1, "String", NULL);
     void* k_ab = find_class_any(asms, count, "UnityEngine", "AssetBundle");
     if (k_ab) {
         g_m_ab_load_file = find_method_sig(k_ab, "LoadFromFile", 1, "String", NULL);
         g_m_ab_load_asset = find_method_sig(k_ab, "LoadAsset", 2, "String", "Type");
+        g_m_ab_unload = find_method_sig(k_ab, "Unload", 1, "Boolean", NULL);
     }
 
     void* k_stats = s_class_from_name(g_asm_csharp_img, "Reptile", "MovementStats");
@@ -602,9 +709,12 @@ static void tick_custom_music_on_main_thread(void) {
 
 static void vbtn_tick_on_main_thread(void) {
     if (!g_classes_ok || !g_shared_obj || !s_runtime_invoke) return;
-    int do_clear = 0;
+    int do_clear = 0, en_req = 0, en_val = 0;
     VBtnSlot snap[MAX_VBTNS];
     pthread_mutex_lock(&g_vbtn_lock);
+    en_req = g_virtual_enabled_req;
+    en_val = g_virtual_enabled_val;
+    g_virtual_enabled_req = 0;
     do_clear = g_vbtn_clear_req;
     g_vbtn_clear_req = 0;
     for (int i = 0; i < MAX_VBTNS; i++) {
@@ -622,6 +732,18 @@ static void vbtn_tick_on_main_thread(void) {
     }
     pthread_mutex_unlock(&g_vbtn_lock);
 
+    if (en_req) {
+        uint8_t b = en_val ? 1 : 0;
+        if (g_enabled_field && s_field_set) s_field_set(g_shared_obj, g_enabled_field, &b);
+        if (g_m_al_set_virtual_active) {
+            void* a1[1] = { &b }; void* exc_e = NULL;
+            s_runtime_invoke(g_m_al_set_virtual_active, NULL, a1, &exc_e);
+        }
+    }
+    if (g_late_frame_method) {
+        void* exc_lf = NULL;
+        s_runtime_invoke(g_late_frame_method, g_shared_obj, NULL, &exc_lf);
+    }
     if (do_clear && g_clear_held_method) {
         void* exc = NULL;
         s_runtime_invoke(g_clear_held_method, g_shared_obj, NULL, &exc);
@@ -751,6 +873,680 @@ static void apply_mesh_to_player_visual(void* pl, void* mesh) {
     }
 }
 
+typedef struct { float x, y, z; } Vec3;
+typedef struct { float x, y, z, w; } Quat;
+typedef struct { float r, g, b, a; } UnityColor;
+
+static void read_il2cpp_str_utf8(void* str_obj, char* out, int cap) {
+    if (!out || cap <= 0) return;
+    out[0] = '\0';
+    if (!str_obj) return;
+    const uint8_t* ptr = (const uint8_t*)str_obj;
+    int32_t len = *(const int32_t*)(ptr + 0x10);
+    if (len <= 0 || len > 512) return;
+    const uint16_t* ch = (const uint16_t*)(ptr + 0x14);
+    int j = 0;
+    for (int32_t i = 0; i < len && j < cap - 1; i++) {
+        uint16_t c = ch[i];
+        out[j++] = (c >= 32 && c < 127) ? (char)c : '_';
+    }
+    out[j] = '\0';
+}
+
+static void norm_bone(const char* in, char* out, int cap) {
+    char tmp[64];
+    int j = 0;
+    for (int i = 0; in && in[i] && j < 63; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (isalnum(c)) tmp[j++] = (char)tolower(c);
+    }
+    tmp[j] = '\0';
+    const char* ptr = tmp;
+    static const char* pfx[] = {"mixamorig", "jbipc", "jbip", "armature", "bip001", "bip01", NULL};
+    for (int k = 0; pfx[k]; k++) {
+        size_t pl = strlen(pfx[k]);
+        if (strncmp(ptr, pfx[k], pl) == 0 && ptr[pl]) { ptr += pl; break; }
+    }
+    snprintf(out, (size_t)cap, "%s", ptr);
+}
+
+typedef struct { char norm[48]; void* tf; } BoneEntry;
+#define MAX_BONE_MAP 256
+typedef struct { BoneEntry items[MAX_BONE_MAP]; int count; void* human[56]; } BoneMap;
+static BoneMap g_bone_map_buf;
+
+static void collect_tf_bones(void* tf, BoneMap* bm, int depth) {
+    if (!is_unity_obj_alive(tf) || !bm || depth > 40 || bm->count >= MAX_BONE_MAP) return;
+    if (g_m_uobj_get_name) {
+        void* exc = NULL;
+        void* ns = s_runtime_invoke(g_m_uobj_get_name, tf, NULL, &exc);
+        if (!exc && ns) {
+            char raw[64], nb[48];
+            read_il2cpp_str_utf8(ns, raw, sizeof(raw));
+            norm_bone(raw, nb, sizeof(nb));
+            if (nb[0] && bm->count < MAX_BONE_MAP) {
+                int dup = 0;
+                for (int i = 0; i < bm->count; i++) {
+                    if (strcmp(bm->items[i].norm, nb) == 0) { dup = 1; break; }
+                }
+                if (!dup) {
+                    snprintf(bm->items[bm->count].norm, sizeof(bm->items[0].norm), "%s", nb);
+                    bm->items[bm->count].tf = tf;
+                    bm->count++;
+                }
+            }
+        }
+    }
+    if (!g_m_tf_child_cnt || !g_m_tf_get_child) return;
+    void* exc = NULL;
+    void* cbox = s_runtime_invoke(g_m_tf_child_cnt, tf, NULL, &exc);
+    if (exc || !cbox) return;
+    int32_t n = *(const int32_t*)((const uint8_t*)cbox + 0x10);
+    for (int32_t i = 0; i < n && bm->count < MAX_BONE_MAP; i++) {
+        void* a[1] = { &i };
+        void* exc2 = NULL;
+        void* ch = s_runtime_invoke(g_m_tf_get_child, tf, a, &exc2);
+        if (!exc2 && ch) collect_tf_bones(ch, bm, depth + 1);
+    }
+}
+
+static int human_bone_from_name(const char* n) {
+    if (!n || !n[0]) return -1;
+    static const struct { const char* k; int id; } tbl[] = {
+        {"hips",0},{"pelvis",0},{"root",0},
+        {"leftupperleg",1},{"thighl",1},{"lthigh",1},{"upperlegl",1},{"leg1l",1},{"leftthigh",1},
+        {"rightupperleg",2},{"thighr",2},{"rthigh",2},{"upperlegr",2},{"leg1r",2},{"rightthigh",2},
+        {"leftlowerleg",3},{"calfl",3},{"shinl",3},{"leg2l",3},{"lcalf",3},{"lshin",3},{"lowerlegl",3},{"leftcalf",3},
+        {"rightlowerleg",4},{"calfr",4},{"shinr",4},{"leg2r",4},{"rcalf",4},{"rshin",4},{"lowerlegr",4},{"rightcalf",4},
+        {"leftfoot",5},{"footl",5},{"lfoot",5},{"rightfoot",6},{"footr",6},{"rfoot",6},
+        {"spine",7},{"spine0",7},{"chest",8},{"spine1",8},{"upperchest",9},{"spine2",9},
+        {"neck",10},{"head",11},
+        {"leftshoulder",12},{"claviclel",12},{"lclavicle",12},{"shoulderl",12},{"lshoulder",12},
+        {"rightshoulder",13},{"clavicler",13},{"rclavicle",13},{"shoulderr",13},{"rshoulder",13},
+        {"leftupperarm",14},{"upperarml",14},{"arm1l",14},{"lupperarm",14},{"leftarm",14},
+        {"rightupperarm",15},{"upperarmr",15},{"arm1r",15},{"rupperarm",15},{"rightarm",15},
+        {"leftlowerarm",16},{"forearml",16},{"arm2l",16},{"lforearm",16},{"lowerarml",16},{"leftforearm",16},
+        {"rightlowerarm",17},{"forearmr",17},{"arm2r",17},{"rforearm",17},{"lowerarmr",17},{"rightforearm",17},
+        {"lefthand",18},{"handl",18},{"lhand",18},{"righthand",19},{"handr",19},{"rhand",19},
+        {"lefttoes",20},{"toel",20},{"toesl",20},{"ltoe",20},{"lefttoe",20},
+        {"righttoes",21},{"toer",21},{"toesr",21},{"rtoe",21},{"righttoe",21},
+        {NULL,-1}
+    };
+    for (int i = 0; tbl[i].k; i++) {
+        if (strcmp(n, tbl[i].k) == 0) return tbl[i].id;
+    }
+    return -1;
+}
+
+static void build_bone_map(void* cv, BoneMap* bm) {
+    memset(bm, 0, sizeof(*bm));
+    void* cv_tf = NULL;
+    void* cv_anim = NULL;
+    if (g_f_cv_tf) s_field_get(cv, g_f_cv_tf, &cv_tf);
+    if (!is_unity_obj_alive(cv_tf) && g_m_comp_get_tf) {
+        void* exc = NULL;
+        cv_tf = s_runtime_invoke(g_m_comp_get_tf, cv, NULL, &exc);
+        if (exc) cv_tf = NULL;
+    }
+    if (is_unity_obj_alive(cv_tf)) collect_tf_bones(cv_tf, bm, 0);
+    if (g_f_cv_anim) s_field_get(cv, g_f_cv_anim, &cv_anim);
+    if (is_unity_obj_alive(cv_anim) && g_m_anim_get_bone) {
+        for (int32_t hb = 0; hb <= 54; hb++) {
+            void* a[1] = { &hb };
+            void* exc = NULL;
+            void* btf = s_runtime_invoke(g_m_anim_get_bone, cv_anim, a, &exc);
+            if (!exc && is_unity_obj_alive(btf)) bm->human[hb] = btf;
+        }
+    }
+}
+
+static void* lookup_bone(const BoneMap* bm, const char* raw) {
+    char nb[48];
+    norm_bone(raw, nb, sizeof(nb));
+    if (!nb[0]) return NULL;
+    for (int i = 0; i < bm->count; i++) {
+        if (strcmp(bm->items[i].norm, nb) == 0) return bm->items[i].tf;
+    }
+    int hb = human_bone_from_name(nb);
+    if (hb >= 0 && hb < 55 && bm->human[hb]) return bm->human[hb];
+    return NULL;
+}
+
+static void* find_fallback_shader(void* cv_go) {
+    if (is_unity_obj_alive(cv_go) && g_t_renderer && g_m_go_get_comps_children && g_m_mat_get_sh) {
+        uint8_t inc = 1;
+        void* a[2] = { g_t_renderer, &inc };
+        void* exc = NULL;
+        void* arr = s_runtime_invoke(g_m_go_get_comps_children, cv_go, a, &exc);
+        if (!exc && arr) {
+            int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+            void** items = (void**)((uint8_t*)arr + 0x20);
+            for (int32_t i = 0; i < len; i++) {
+                if (!is_unity_obj_alive(items[i])) continue;
+                void* m = NULL;
+                void* exc2 = NULL;
+                if (g_m_rend_get_shmat) m = s_runtime_invoke(g_m_rend_get_shmat, items[i], NULL, &exc2);
+                if ((exc2 || !is_unity_obj_alive(m)) && g_m_rend_get_mat) {
+                    exc2 = NULL;
+                    m = s_runtime_invoke(g_m_rend_get_mat, items[i], NULL, &exc2);
+                }
+                if (!exc2 && is_unity_obj_alive(m)) {
+                    void* exc3 = NULL;
+                    void* sh = s_runtime_invoke(g_m_mat_get_sh, m, NULL, &exc3);
+                    if (!exc3 && is_unity_obj_alive(sh)) return sh;
+                }
+            }
+        }
+    }
+    if (g_m_sh_find && s_string_new) {
+        static const char* names[] = {"Reptile/Ambient Character", "Standard", "Mobile/Diffuse", NULL};
+        for (int i = 0; names[i]; i++) {
+            void* ns = s_string_new(names[i]);
+            if (!ns) continue;
+            void* a[1] = { ns };
+            void* exc = NULL;
+            void* sh = s_runtime_invoke(g_m_sh_find, NULL, a, &exc);
+            if (!exc && is_unity_obj_alive(sh)) return sh;
+        }
+    }
+    return NULL;
+}
+
+static void* get_mat_tex_by_name(void* mat, const char* name) {
+    if (!is_unity_obj_alive(mat) || !g_m_mat_get_tex_n || !s_string_new) return NULL;
+    void* ns = s_string_new(name);
+    if (!ns) return NULL;
+    void* a[1] = { ns };
+    void* exc = NULL;
+    void* t = s_runtime_invoke(g_m_mat_get_tex_n, mat, a, &exc);
+    return (!exc && is_unity_obj_alive(t)) ? t : NULL;
+}
+
+static void* clone_mat_android(void* old_mat, void* sh) {
+    if (!is_unity_obj_alive(old_mat) || !is_unity_obj_alive(sh) || !g_k_mat || !g_m_mat_ctor_sh || !s_object_new) return old_mat;
+    void* nm = s_object_new(g_k_mat);
+    if (!nm) return old_mat;
+    void* ca[1] = { sh };
+    void* exc = NULL;
+    s_runtime_invoke(g_m_mat_ctor_sh, nm, ca, &exc);
+    if (exc || !is_unity_obj_alive(nm)) return old_mat;
+
+    void* tex = NULL;
+    if (g_m_mat_get_tex) {
+        void* exc2 = NULL;
+        tex = s_runtime_invoke(g_m_mat_get_tex, old_mat, NULL, &exc2);
+        if (exc2 || !is_unity_obj_alive(tex)) tex = NULL;
+    }
+    if (!tex) tex = get_mat_tex_by_name(old_mat, "_MainTex");
+    if (!tex) tex = get_mat_tex_by_name(old_mat, "_BaseMap");
+    if (tex) {
+        if (g_m_mat_set_tex) { void* ta[1] = { tex }; void* e2 = NULL; s_runtime_invoke(g_m_mat_set_tex, nm, ta, &e2); }
+        if (g_m_mat_set_tex_n && s_string_new) {
+            void* ms = s_string_new("_MainTex");
+            if (ms) { void* ta2[2] = { ms, tex }; void* e3 = NULL; s_runtime_invoke(g_m_mat_set_tex_n, nm, ta2, &e3); }
+        }
+    }
+    void* em = get_mat_tex_by_name(old_mat, "_Emission");
+    if (!em) em = get_mat_tex_by_name(old_mat, "_EmissionMap");
+    if (em && g_m_mat_set_tex_n && s_string_new) {
+        void* es = s_string_new("_Emission");
+        if (es) { void* ea[2] = { es, em }; void* e4 = NULL; s_runtime_invoke(g_m_mat_set_tex_n, nm, ea, &e4); }
+        if (g_m_mat_en_kw) {
+            void* ks = s_string_new("_BRC_EMISSION");
+            if (ks) { void* ka[1] = { ks }; void* e5 = NULL; s_runtime_invoke(g_m_mat_en_kw, nm, ka, &e5); }
+        }
+    }
+    UnityColor col = {1.0f, 1.0f, 1.0f, 1.0f};
+    if (g_m_mat_get_col) {
+        void* exc_c = NULL;
+        void* cbox = s_runtime_invoke(g_m_mat_get_col, old_mat, NULL, &exc_c);
+        if (!exc_c && cbox) col = *(const UnityColor*)((const uint8_t*)cbox + 0x10);
+    }
+    if (g_m_mat_set_col) { void* sa[1] = { &col }; void* e6 = NULL; s_runtime_invoke(g_m_mat_set_col, nm, sa, &e6); }
+    if (g_custom_mat_count < MAX_CUSTOM_MATS) {
+        g_custom_mats[g_custom_mat_count] = nm;
+        g_custom_mat_gcs[g_custom_mat_count] = s_gchandle_new ? s_gchandle_new(nm, 0) : 0;
+        g_custom_mat_count++;
+    }
+    return nm;
+}
+
+static void set_layer_recursive(void* tf, int32_t layer, int depth) {
+    if (!is_unity_obj_alive(tf) || depth > 40) return;
+    if (g_m_comp_get_go && g_m_go_set_layer) {
+        void* exc = NULL;
+        void* go = s_runtime_invoke(g_m_comp_get_go, tf, NULL, &exc);
+        if (!exc && is_unity_obj_alive(go)) {
+            void* la[1] = { &layer };
+            void* exc2 = NULL;
+            s_runtime_invoke(g_m_go_set_layer, go, la, &exc2);
+        }
+    }
+    if (!g_m_tf_child_cnt || !g_m_tf_get_child) return;
+    void* exc = NULL;
+    void* cbox = s_runtime_invoke(g_m_tf_child_cnt, tf, NULL, &exc);
+    if (exc || !cbox) return;
+    int32_t n = *(const int32_t*)((const uint8_t*)cbox + 0x10);
+    for (int32_t i = 0; i < n; i++) {
+        void* a[1] = { &i };
+        void* exc2 = NULL;
+        void* ch = s_runtime_invoke(g_m_tf_get_child, tf, a, &exc2);
+        if (!exc2 && ch) set_layer_recursive(ch, layer, depth + 1);
+    }
+}
+
+static void* find_fallback_shader(void* cv_go) {
+    if (is_unity_obj_alive(cv_go) && g_t_renderer && g_m_go_get_comps_children && g_m_mat_get_sh) {
+        uint8_t inc = 1;
+        void* a[2] = { g_t_renderer, &inc };
+        void* exc = NULL;
+        void* arr = s_runtime_invoke(g_m_go_get_comps_children, cv_go, a, &exc);
+        if (!exc && arr) {
+            int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+            void** items = (void**)((uint8_t*)arr + 0x20);
+            for (int32_t i = 0; i < len; i++) {
+                if (!is_unity_obj_alive(items[i])) continue;
+                void* m = NULL;
+                void* exc2 = NULL;
+                if (g_m_rend_get_shmat) m = s_runtime_invoke(g_m_rend_get_shmat, items[i], NULL, &exc2);
+                if ((exc2 || !is_unity_obj_alive(m)) && g_m_rend_get_mat) {
+                    exc2 = NULL;
+                    m = s_runtime_invoke(g_m_rend_get_mat, items[i], NULL, &exc2);
+                }
+                if (!exc2 && is_unity_obj_alive(m)) {
+                    void* exc3 = NULL;
+                    void* sh = s_runtime_invoke(g_m_mat_get_sh, m, NULL, &exc3);
+                    if (!exc3 && is_unity_obj_alive(sh)) return sh;
+                }
+            }
+        }
+    }
+    if (g_m_sh_find && s_string_new) {
+        static const char* names[] = {"Reptile/Ambient Character", "Standard", "Mobile/Diffuse", NULL};
+        for (int i = 0; names[i]; i++) {
+            void* ns = s_string_new(names[i]);
+            if (!ns) continue;
+            void* a[1] = { ns };
+            void* exc = NULL;
+            void* sh = s_runtime_invoke(g_m_sh_find, NULL, a, &exc);
+            if (!exc && is_unity_obj_alive(sh)) return sh;
+        }
+    }
+    return NULL;
+}
+
+static void* get_mat_tex_by_name(void* mat, const char* name) {
+    if (!is_unity_obj_alive(mat) || !g_m_mat_get_tex_n || !s_string_new) return NULL;
+    void* ns = s_string_new(name);
+    if (!ns) return NULL;
+    void* a[1] = { ns };
+    void* exc = NULL;
+    void* t = s_runtime_invoke(g_m_mat_get_tex_n, mat, a, &exc);
+    return (!exc && is_unity_obj_alive(t)) ? t : NULL;
+}
+
+static void* clone_mat_android(void* old_mat, void* sh) {
+    if (!is_unity_obj_alive(old_mat) || !is_unity_obj_alive(sh) || !g_k_mat || !g_m_mat_ctor_sh || !s_object_new) return old_mat;
+    void* nm = s_object_new(g_k_mat);
+    if (!nm) return old_mat;
+    void* ca[1] = { sh };
+    void* exc = NULL;
+    s_runtime_invoke(g_m_mat_ctor_sh, nm, ca, &exc);
+    if (exc || !is_unity_obj_alive(nm)) return old_mat;
+
+    void* tex = NULL;
+    if (g_m_mat_get_tex) {
+        void* exc2 = NULL;
+        tex = s_runtime_invoke(g_m_mat_get_tex, old_mat, NULL, &exc2);
+        if (exc2 || !is_unity_obj_alive(tex)) tex = NULL;
+    }
+    if (!tex) tex = get_mat_tex_by_name(old_mat, "_MainTex");
+    if (!tex) tex = get_mat_tex_by_name(old_mat, "_BaseMap");
+    if (tex) {
+        if (g_m_mat_set_tex) { void* ta[1] = { tex }; void* e2 = NULL; s_runtime_invoke(g_m_mat_set_tex, nm, ta, &e2); }
+        if (g_m_mat_set_tex_n && s_string_new) {
+            void* ms = s_string_new("_MainTex");
+            if (ms) { void* ta2[2] = { ms, tex }; void* e3 = NULL; s_runtime_invoke(g_m_mat_set_tex_n, nm, ta2, &e3); }
+        }
+    }
+    void* em = get_mat_tex_by_name(old_mat, "_Emission");
+    if (!em) em = get_mat_tex_by_name(old_mat, "_EmissionMap");
+    if (em && g_m_mat_set_tex_n && s_string_new) {
+        void* es = s_string_new("_Emission");
+        if (es) { void* ea[2] = { es, em }; void* e4 = NULL; s_runtime_invoke(g_m_mat_set_tex_n, nm, ea, &e4); }
+        if (g_m_mat_en_kw) {
+            void* ks = s_string_new("_BRC_EMISSION");
+            if (ks) { void* ka[1] = { ks }; void* e5 = NULL; s_runtime_invoke(g_m_mat_en_kw, nm, ka, &e5); }
+        }
+    }
+    UnityColor col = {1.0f, 1.0f, 1.0f, 1.0f};
+    if (g_m_mat_get_col) {
+        void* exc_c = NULL;
+        void* cbox = s_runtime_invoke(g_m_mat_get_col, old_mat, NULL, &exc_c);
+        if (!exc_c && cbox) col = *(const UnityColor*)((const uint8_t*)cbox + 0x10);
+    }
+    if (g_m_mat_set_col) { void* sa[1] = { &col }; void* e6 = NULL; s_runtime_invoke(g_m_mat_set_col, nm, sa, &e6); }
+    if (g_custom_mat_count < MAX_CUSTOM_MATS) {
+        g_custom_mats[g_custom_mat_count] = nm;
+        g_custom_mat_gcs[g_custom_mat_count] = s_gchandle_new ? s_gchandle_new(nm, 0) : 0;
+        g_custom_mat_count++;
+    }
+    return nm;
+}
+
+static void set_layer_recursive(void* tf, int32_t layer, int depth) {
+    if (!is_unity_obj_alive(tf) || depth > 40) return;
+    if (g_m_comp_get_go && g_m_go_set_layer) {
+        void* exc = NULL;
+        void* go = s_runtime_invoke(g_m_comp_get_go, tf, NULL, &exc);
+        if (!exc && is_unity_obj_alive(go)) {
+            void* la[1] = { &layer };
+            void* exc2 = NULL;
+            s_runtime_invoke(g_m_go_set_layer, go, la, &exc2);
+        }
+    }
+    if (!g_m_tf_child_cnt || !g_m_tf_get_child) return;
+    void* exc = NULL;
+    void* cbox = s_runtime_invoke(g_m_tf_child_cnt, tf, NULL, &exc);
+    if (exc || !cbox) return;
+    int32_t n = *(const int32_t*)((const uint8_t*)cbox + 0x10);
+    for (int32_t i = 0; i < n; i++) {
+        void* a[1] = { &i };
+        void* exc2 = NULL;
+        void* ch = s_runtime_invoke(g_m_tf_get_child, tf, a, &exc2);
+        if (!exc2 && ch) set_layer_recursive(ch, layer, depth + 1);
+    }
+}
+
+static void remap_smr_bones(void* smr, const BoneMap* bm) {
+    if (!is_unity_obj_alive(smr) || !bm) return;
+    if (g_m_smr_set_offscr) {
+        uint8_t on = 1;
+        void* a[1] = { &on };
+        void* exc = NULL;
+        s_runtime_invoke(g_m_smr_set_offscr, smr, a, &exc);
+    }
+    if (g_m_smr_get_bones && g_m_smr_set_bones && g_k_transform && s_array_new && g_m_uobj_get_name) {
+        void* exc = NULL;
+        void* arr = s_runtime_invoke(g_m_smr_get_bones, smr, NULL, &exc);
+        if (!exc && arr) {
+            int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+            if (len > 0 && len < 2048) {
+                void* new_arr = s_array_new(g_k_transform, (uintptr_t)len);
+                if (new_arr) {
+                    void** old_items = (void**)((uint8_t*)arr + 0x20);
+                    void** new_items = (void**)((uint8_t*)new_arr + 0x20);
+                    for (int32_t i = 0; i < len; i++) {
+                        void* btf = old_items[i];
+                        void* mapped = btf;
+                        if (is_unity_obj_alive(btf)) {
+                            void* exc2 = NULL;
+                            void* ns = s_runtime_invoke(g_m_uobj_get_name, btf, NULL, &exc2);
+                            if (!exc2 && ns) {
+                                char raw[64];
+                                read_il2cpp_str_utf8(ns, raw, sizeof(raw));
+                                void* m = lookup_bone(bm, raw);
+                                if (is_unity_obj_alive(m)) mapped = m;
+                            }
+                        }
+                        new_items[i] = mapped;
+                    }
+                    void* sa[1] = { new_arr };
+                    void* exc3 = NULL;
+                    s_runtime_invoke(g_m_smr_set_bones, smr, sa, &exc3);
+                }
+            }
+        }
+    }
+    if (g_m_smr_get_root && g_m_smr_set_root && g_m_uobj_get_name) {
+        void* exc = NULL;
+        void* rb = s_runtime_invoke(g_m_smr_get_root, smr, NULL, &exc);
+        void* mapped_rb = NULL;
+        if (!exc && is_unity_obj_alive(rb)) {
+            void* exc2 = NULL;
+            void* ns = s_runtime_invoke(g_m_uobj_get_name, rb, NULL, &exc2);
+            if (!exc2 && ns) {
+                char raw[64];
+                read_il2cpp_str_utf8(ns, raw, sizeof(raw));
+                mapped_rb = lookup_bone(bm, raw);
+            }
+        }
+        if (!is_unity_obj_alive(mapped_rb) && is_unity_obj_alive(bm->human[0])) mapped_rb = bm->human[0];
+        if (is_unity_obj_alive(mapped_rb)) {
+            void* ra[1] = { mapped_rb };
+            void* exc3 = NULL;
+            s_runtime_invoke(g_m_smr_set_root, smr, ra, &exc3);
+        }
+    }
+}
+
+static void apply_prefab_to_player_visual(void* pl, void* prefab_asset) {
+    if (!is_unity_obj_alive(pl) || !is_unity_obj_alive(prefab_asset) || !g_f_pl_char_visual || !g_m_comp_get_go || !g_m_uobj_inst1) return;
+    void* cv = NULL;
+    s_field_get(pl, g_f_pl_char_visual, &cv);
+    if (!is_unity_obj_alive(cv)) return;
+    void* exc = NULL;
+    void* cv_go = s_runtime_invoke(g_m_comp_get_go, cv, NULL, &exc);
+    if (exc || !is_unity_obj_alive(cv_go)) return;
+    void* cv_tf = NULL;
+    if (g_f_cv_tf) s_field_get(cv, g_f_cv_tf, &cv_tf);
+    if (!is_unity_obj_alive(cv_tf) && g_m_comp_get_tf) {
+        exc = NULL; cv_tf = s_runtime_invoke(g_m_comp_get_tf, cv, NULL, &exc);
+        if (exc) cv_tf = NULL;
+    }
+    if (!is_unity_obj_alive(cv_tf)) return;
+
+    build_bone_map(cv, &g_bone_map_buf);
+    void* sh = find_fallback_shader(cv_go);
+    int32_t cv_layer = 0;
+    if (g_m_go_get_layer) {
+        exc = NULL;
+        void* lbox = s_runtime_invoke(g_m_go_get_layer, cv_go, NULL, &exc);
+        if (!exc && lbox) cv_layer = *(const int32_t*)((const uint8_t*)lbox + 0x10);
+    }
+    g_orig_rend_count = 0;
+    if (g_t_renderer && g_m_go_get_comps_children && g_m_rend_set_en) {
+        uint8_t inc = 1;
+        void* ra[2] = { g_t_renderer, &inc };
+        exc = NULL;
+        void* rarr = s_runtime_invoke(g_m_go_get_comps_children, cv_go, ra, &exc);
+        if (!exc && rarr) {
+            int32_t len = *(const int32_t*)((const uint8_t*)rarr + 0x18);
+            void** items = (void**)((uint8_t*)rarr + 0x20);
+            for (int32_t i = 0; i < len && g_orig_rend_count < MAX_ORIG_RENDS; i++) {
+                if (!is_unity_obj_alive(items[i])) continue;
+                uint8_t off = 0;
+                void* ea[1] = { &off };
+                void* e2 = NULL;
+                s_runtime_invoke(g_m_rend_set_en, items[i], ea, &e2);
+                g_orig_rends[g_orig_rend_count++] = items[i];
+            }
+        }
+    }
+    void* ia[1] = { prefab_asset };
+    exc = NULL;
+    void* inst = s_runtime_invoke(g_m_uobj_inst1, NULL, ia, &exc);
+    if (exc || !is_unity_obj_alive(inst)) {
+        if (g_m_rend_set_en) {
+            uint8_t on = 1;
+            for (int i = 0; i < g_orig_rend_count; i++) {
+                if (is_unity_obj_alive(g_orig_rends[i])) {
+                    void* ea[1] = { &on }; void* e2 = NULL;
+                    s_runtime_invoke(g_m_rend_set_en, g_orig_rends[i], ea, &e2);
+                }
+            }
+        }
+        g_orig_rend_count = 0;
+        return;
+    }
+    g_custom_prefab_go = inst;
+    g_custom_prefab_gc = s_gchandle_new ? s_gchandle_new(inst, 0) : 0;
+    if (g_m_go_get_tf) {
+        exc = NULL;
+        void* itf = s_runtime_invoke(g_m_go_get_tf, inst, NULL, &exc);
+        if (!exc && is_unity_obj_alive(itf)) {
+            if (g_m_tf_set_parent) { uint8_t st = 0; void* pa[2] = { cv_tf, &st }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_parent, itf, pa, &e2); }
+            Vec3 p0 = {0.0f, 0.0f, 0.0f};
+            Quat q0 = {0.0f, 0.0f, 0.0f, 1.0f};
+            Vec3 s1 = {1.0f, 1.0f, 1.0f};
+            if (g_m_tf_set_lpos) { void* a1[1] = { &p0 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lpos, itf, a1, &e2); }
+            if (g_m_tf_set_lrot) { void* a1[1] = { &q0 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lrot, itf, a1, &e2); }
+            if (g_m_tf_set_lscale) { void* a1[1] = { &s1 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lscale, itf, a1, &e2); }
+            set_layer_recursive(itf, cv_layer, 0);
+        }
+    }
+    if (g_m_go_set_active) { uint8_t on = 1; void* a1[1] = { &on }; void* e2 = NULL; s_runtime_invoke(g_m_go_set_active, inst, a1, &e2); }
+    if (g_t_skinned_rend && g_m_go_get_comps_children) {
+        uint8_t inc = 1; void* a2[2] = { g_t_skinned_rend, &inc }; void* e2 = NULL;
+        void* sarr = s_runtime_invoke(g_m_go_get_comps_children, inst, a2, &e2);
+        if (!e2 && sarr) {
+            int32_t slen = *(const int32_t*)((const uint8_t*)sarr + 0x18);
+            void** sitems = (void**)((uint8_t*)sarr + 0x20);
+            for (int32_t i = 0; i < slen; i++) remap_smr_bones(sitems[i], &g_bone_map_buf);
+        }
+    }
+    if (is_unity_obj_alive(sh) && g_t_renderer && g_m_go_get_comps_children && g_m_rend_get_shmats && g_m_rend_set_shmats && g_k_mat && s_array_new) {
+        uint8_t inc = 1; void* a2[2] = { g_t_renderer, &inc }; void* e2 = NULL;
+        void* rarr = s_runtime_invoke(g_m_go_get_comps_children, inst, a2, &e2);
+        if (!e2 && rarr) {
+            int32_t rlen = *(const int32_t*)((const uint8_t*)rarr + 0x18);
+            void** ritems = (void**)((uint8_t*)rarr + 0x20);
+            for (int32_t i = 0; i < rlen; i++) {
+                void* r = ritems[i];
+                if (!is_unity_obj_alive(r)) continue;
+                if (g_m_rend_set_en) { uint8_t on = 1; void* ea[1] = { &on }; void* e3 = NULL; s_runtime_invoke(g_m_rend_set_en, r, ea, &e3); }
+                void* e3 = NULL;
+                void* mats = s_runtime_invoke(g_m_rend_get_shmats, r, NULL, &e3);
+                if (e3 || !mats) continue;
+                int32_t mlen = *(const int32_t*)((const uint8_t*)mats + 0x18);
+                if (mlen <= 0 || mlen > 64) continue;
+                void* nm_arr = s_array_new(g_k_mat, (uintptr_t)mlen);
+                if (!nm_arr) continue;
+                void** om = (void**)((uint8_t*)mats + 0x20);
+                void** nm = (void**)((uint8_t*)nm_arr + 0x20);
+                for (int32_t j = 0; j < mlen; j++) nm[j] = clone_mat_android(om[j], sh);
+                void* sa[1] = { nm_arr }; void* e4 = NULL;
+                s_runtime_invoke(g_m_rend_set_shmats, r, sa, &e4);
+            }
+        }
+    }
+}
+
+static void setup_prefab_bones_and_mats(void* inst, void* cv_tf, int32_t cv_layer, void* sh) {
+    if (g_m_go_get_tf) {
+        void* exc = NULL;
+        void* itf = s_runtime_invoke(g_m_go_get_tf, inst, NULL, &exc);
+        if (!exc && is_unity_obj_alive(itf)) {
+            if (g_m_tf_set_parent) { uint8_t st = 0; void* pa[2] = { cv_tf, &st }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_parent, itf, pa, &e2); }
+            Vec3 p0 = {0.0f, 0.0f, 0.0f};
+            Quat q0 = {0.0f, 0.0f, 0.0f, 1.0f};
+            Vec3 s1 = {1.0f, 1.0f, 1.0f};
+            if (g_m_tf_set_lpos) { void* a1[1] = { &p0 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lpos, itf, a1, &e2); }
+            if (g_m_tf_set_lrot) { void* a1[1] = { &q0 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lrot, itf, a1, &e2); }
+            if (g_m_tf_set_lscale) { void* a1[1] = { &s1 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lscale, itf, a1, &e2); }
+            set_layer_recursive(itf, cv_layer, 0);
+        }
+    }
+    if (g_m_go_set_active) { uint8_t on = 1; void* a1[1] = { &on }; void* e2 = NULL; s_runtime_invoke(g_m_go_set_active, inst, a1, &e2); }
+    if (g_t_skinned_rend && g_m_go_get_comps_children) {
+        uint8_t inc = 1; void* a2[2] = { g_t_skinned_rend, &inc }; void* e2 = NULL;
+        void* sarr = s_runtime_invoke(g_m_go_get_comps_children, inst, a2, &e2);
+        if (!e2 && sarr) {
+            int32_t slen = *(const int32_t*)((const uint8_t*)sarr + 0x18);
+            void** sitems = (void**)((uint8_t*)sarr + 0x20);
+            for (int32_t i = 0; i < slen; i++) remap_smr_bones(sitems[i], &g_bone_map_buf);
+        }
+    }
+    if (is_unity_obj_alive(sh) && g_t_renderer && g_m_go_get_comps_children && g_m_rend_get_shmats && g_m_rend_set_shmats && g_k_mat && s_array_new) {
+        uint8_t inc = 1; void* a2[2] = { g_t_renderer, &inc }; void* e2 = NULL;
+        void* rarr = s_runtime_invoke(g_m_go_get_comps_children, inst, a2, &e2);
+        if (!e2 && rarr) {
+            int32_t rlen = *(const int32_t*)((const uint8_t*)rarr + 0x18);
+            void** ritems = (void**)((uint8_t*)rarr + 0x20);
+            for (int32_t i = 0; i < rlen; i++) {
+                void* r = ritems[i];
+                if (!is_unity_obj_alive(r)) continue;
+                if (g_m_rend_set_en) { uint8_t on = 1; void* ea[1] = { &on }; void* e3 = NULL; s_runtime_invoke(g_m_rend_set_en, r, ea, &e3); }
+                void* e3 = NULL;
+                void* mats = s_runtime_invoke(g_m_rend_get_shmats, r, NULL, &e3);
+                if (e3 || !mats) continue;
+                int32_t mlen = *(const int32_t*)((const uint8_t*)mats + 0x18);
+                if (mlen <= 0 || mlen > 64) continue;
+                void* nm_arr = s_array_new(g_k_mat, (uintptr_t)mlen);
+                if (!nm_arr) continue;
+                void** om = (void**)((uint8_t*)mats + 0x20);
+                void** nm = (void**)((uint8_t*)nm_arr + 0x20);
+                for (int32_t j = 0; j < mlen; j++) nm[j] = clone_mat_android(om[j], sh);
+                void* sa[1] = { nm_arr }; void* e4 = NULL;
+                s_runtime_invoke(g_m_rend_set_shmats, r, sa, &e4);
+            }
+        }
+    }
+}
+
+static void apply_prefab_to_player_visual(void* pl, void* prefab_asset) {
+    if (!is_unity_obj_alive(pl) || !is_unity_obj_alive(prefab_asset) || !g_f_pl_char_visual || !g_m_comp_get_go || !g_m_uobj_inst1) return;
+    void* cv = NULL;
+    s_field_get(pl, g_f_pl_char_visual, &cv);
+    if (!is_unity_obj_alive(cv)) return;
+    void* exc = NULL;
+    void* cv_go = s_runtime_invoke(g_m_comp_get_go, cv, NULL, &exc);
+    if (exc || !is_unity_obj_alive(cv_go)) return;
+    void* cv_tf = NULL;
+    if (g_f_cv_tf) s_field_get(cv, g_f_cv_tf, &cv_tf);
+    if (!is_unity_obj_alive(cv_tf) && g_m_comp_get_tf) {
+        exc = NULL; cv_tf = s_runtime_invoke(g_m_comp_get_tf, cv, NULL, &exc);
+        if (exc) cv_tf = NULL;
+    }
+    if (!is_unity_obj_alive(cv_tf)) return;
+
+    build_bone_map(cv, &g_bone_map_buf);
+    void* sh = find_fallback_shader(cv_go);
+    int32_t cv_layer = 0;
+    if (g_m_go_get_layer) {
+        exc = NULL;
+        void* lbox = s_runtime_invoke(g_m_go_get_layer, cv_go, NULL, &exc);
+        if (!exc && lbox) cv_layer = *(const int32_t*)((const uint8_t*)lbox + 0x10);
+    }
+    g_orig_rend_count = 0;
+    if (g_t_renderer && g_m_go_get_comps_children && g_m_rend_set_en) {
+        uint8_t inc = 1;
+        void* ra[2] = { g_t_renderer, &inc };
+        exc = NULL;
+        void* rarr = s_runtime_invoke(g_m_go_get_comps_children, cv_go, ra, &exc);
+        if (!exc && rarr) {
+            int32_t len = *(const int32_t*)((const uint8_t*)rarr + 0x18);
+            void** items = (void**)((uint8_t*)rarr + 0x20);
+            for (int32_t i = 0; i < len && g_orig_rend_count < MAX_ORIG_RENDS; i++) {
+                if (!is_unity_obj_alive(items[i])) continue;
+                uint8_t off = 0;
+                void* ea[1] = { &off }; void* e2 = NULL;
+                s_runtime_invoke(g_m_rend_set_en, items[i], ea, &e2);
+                g_orig_rends[g_orig_rend_count++] = items[i];
+            }
+        }
+    }
+    void* ia[1] = { prefab_asset };
+    exc = NULL;
+    void* inst = s_runtime_invoke(g_m_uobj_inst1, NULL, ia, &exc);
+    if (exc || !is_unity_obj_alive(inst)) {
+        if (g_m_rend_set_en) {
+            uint8_t on = 1;
+            for (int i = 0; i < g_orig_rend_count; i++) {
+                if (is_unity_obj_alive(g_orig_rends[i])) {
+                    void* ea[1] = { &on }; void* e2 = NULL;
+                    s_runtime_invoke(g_m_rend_set_en, g_orig_rends[i], ea, &e2);
+                }
+            }
+        }
+        g_orig_rend_count = 0;
+        return;
+    }
+    g_custom_prefab_go = inst;
+    g_custom_prefab_gc = s_gchandle_new ? s_gchandle_new(inst, 0) : 0;
+    setup_prefab_bones_and_mats(inst, cv_tf, cv_layer, sh);
+}
+
 static void clear_custom_skin_on_player(void) {
     if (g_m_mat_set_tex) {
         for (int i = 0; i < g_orig_mat_tex_count; i++) {
@@ -769,10 +1565,43 @@ static void clear_custom_skin_on_player(void) {
     }
     g_orig_smr = NULL;
     g_orig_smr_mesh = NULL;
+    if (g_m_rend_set_en) {
+        uint8_t on = 1;
+        for (int i = 0; i < g_orig_rend_count; i++) {
+            if (is_unity_obj_alive(g_orig_rends[i])) {
+                void* a[1] = { &on }; void* exc = NULL;
+                s_runtime_invoke(g_m_rend_set_en, g_orig_rends[i], a, &exc);
+            }
+        }
+    }
+    g_orig_rend_count = 0;
+    void* dfn = g_m_uobj_destroy_imm1 ? g_m_uobj_destroy_imm1 : g_m_uobj_destroy1;
+    if (dfn && is_unity_obj_alive(g_custom_prefab_go)) {
+        void* a[1] = { g_custom_prefab_go }; void* exc = NULL;
+        s_runtime_invoke(dfn, NULL, a, &exc);
+    }
+    if (s_gchandle_free && g_custom_prefab_gc) { s_gchandle_free(g_custom_prefab_gc); g_custom_prefab_gc = 0; }
+    g_custom_prefab_go = NULL;
+    for (int i = 0; i < g_custom_mat_count; i++) {
+        if (dfn && is_unity_obj_alive(g_custom_mats[i])) {
+            void* a[1] = { g_custom_mats[i] }; void* exc = NULL;
+            s_runtime_invoke(dfn, NULL, a, &exc);
+        }
+        if (s_gchandle_free && g_custom_mat_gcs[i]) s_gchandle_free(g_custom_mat_gcs[i]);
+        g_custom_mat_gcs[i] = 0;
+        g_custom_mats[i] = NULL;
+    }
+    g_custom_mat_count = 0;
     if (s_gchandle_free && g_custom_tex_gc) { s_gchandle_free(g_custom_tex_gc); g_custom_tex_gc = 0; }
     if (s_gchandle_free && g_custom_mesh_gc) { s_gchandle_free(g_custom_mesh_gc); g_custom_mesh_gc = 0; }
     g_custom_tex_obj = NULL;
     g_custom_mesh_obj = NULL;
+    if (g_m_ab_unload && is_unity_obj_alive(g_active_bundle)) {
+        uint8_t u = 1; void* a[1] = { &u }; void* exc = NULL;
+        s_runtime_invoke(g_m_ab_unload, g_active_bundle, a, &exc);
+    }
+    if (s_gchandle_free && g_active_bundle_gc) { s_gchandle_free(g_active_bundle_gc); g_active_bundle_gc = 0; }
+    g_active_bundle = NULL;
 }
 
 static void tick_character_and_skin_on_main_thread(void) {
@@ -781,6 +1610,7 @@ static void tick_character_and_skin_on_main_thread(void) {
     int do_look = 0, ch = -1, outf = -1, st = -1;
     int do_clear = 0, do_skin = 0;
     char* path = NULL;
+    char* prefab_n = NULL;
     char* mesh_n = NULL;
     char* tex_n = NULL;
 
@@ -799,6 +1629,7 @@ static void tick_character_and_skin_on_main_thread(void) {
     if (g_skin_req_pending) {
         do_skin = 1;
         path = g_skin_req_path; g_skin_req_path = NULL;
+        prefab_n = g_skin_req_prefab; g_skin_req_prefab = NULL;
         mesh_n = g_skin_req_mesh; g_skin_req_mesh = NULL;
         tex_n = g_skin_req_tex; g_skin_req_tex = NULL;
         g_skin_req_pending = 0;
@@ -815,15 +1646,21 @@ static void tick_character_and_skin_on_main_thread(void) {
     if (!is_unity_obj_alive(pl)) goto cleanup;
 
     if (do_look) {
-        g_orig_mat_tex_count = 0;
-        g_orig_smr = NULL;
-        g_orig_smr_mesh = NULL;
         if (ch >= 0 && g_m_pl_set_char) {
+            clear_custom_skin_on_player();
             int32_t c = (int32_t)ch;
             int32_t o = (int32_t)(outf >= 0 ? outf : 0);
             void* a[2] = { &c, &o };
             void* exc = NULL;
             s_runtime_invoke(g_m_pl_set_char, pl, a, &exc);
+            if (!exc && g_m_pl_init_visual) {
+                void* ev = NULL;
+                s_runtime_invoke(g_m_pl_init_visual, pl, NULL, &ev);
+            }
+            if (!exc && g_m_pl_init_anim) {
+                void* ea = NULL;
+                s_runtime_invoke(g_m_pl_init_anim, pl, NULL, &ea);
+            }
         } else if (outf >= 0 && g_m_pl_set_outfit) {
             int32_t o = (int32_t)outf;
             void* a[1] = { &o };
@@ -843,6 +1680,7 @@ static void tick_character_and_skin_on_main_thread(void) {
     }
 
     if (do_skin && path) {
+        if (!do_clear) clear_custom_skin_on_player();
         size_t plen = strlen(path);
         int is_png = (plen > 4 && (strcasecmp(path + plen - 4, ".png") == 0 || strcasecmp(path + plen - 4, ".jpg") == 0 || (plen > 5 && strcasecmp(path + plen - 5, ".jpeg") == 0)));
         if (is_png) {
@@ -891,7 +1729,20 @@ static void tick_character_and_skin_on_main_thread(void) {
                     if (s_gchandle_free && g_active_bundle_gc) { s_gchandle_free(g_active_bundle_gc); g_active_bundle_gc = 0; }
                     g_active_bundle = ab;
                     if (s_gchandle_new) g_active_bundle_gc = s_gchandle_new(ab, 0);
-                    if (tex_n && tex_n[0] && g_t_tex2d) {
+                    int applied_prefab = 0;
+                    if (prefab_n && prefab_n[0] && g_t_gameobject) {
+                        void* ps = s_string_new(prefab_n);
+                        if (ps) {
+                            void* la[2] = { ps, g_t_gameobject };
+                            void* exc2 = NULL;
+                            void* loaded_go = s_runtime_invoke(g_m_ab_load_asset, ab, la, &exc2);
+                            if (!exc2 && is_unity_obj_alive(loaded_go)) {
+                                apply_prefab_to_player_visual(pl, loaded_go);
+                                applied_prefab = 1;
+                            }
+                        }
+                    }
+                    if (!applied_prefab && tex_n && tex_n[0] && g_t_tex2d) {
                         void* ts = s_string_new(tex_n);
                         if (ts) {
                             void* la[2] = { ts, g_t_tex2d };
@@ -905,7 +1756,7 @@ static void tick_character_and_skin_on_main_thread(void) {
                             }
                         }
                     }
-                    if (mesh_n && mesh_n[0] && g_t_mesh) {
+                    if (!applied_prefab && mesh_n && mesh_n[0] && g_t_mesh) {
                         void* ms = s_string_new(mesh_n);
                         if (ms) {
                             void* la[2] = { ms, g_t_mesh };
@@ -926,6 +1777,7 @@ static void tick_character_and_skin_on_main_thread(void) {
 
 cleanup:
     if (path) free(path);
+    if (prefab_n) free(prefab_n);
     if (mesh_n) free(mesh_n);
     if (tex_n) free(tex_n);
 }
@@ -1279,6 +2131,9 @@ static int ensure_ready(void) {
         g_press_btn_method = s_class_get_method(vclass, "PressButton", 1);
         g_release_btn_method = s_class_get_method(vclass, "ReleaseButton", 1);
         g_clear_held_method = s_class_get_method(vclass, "ClearHeld", 0);
+        g_late_frame_method = s_class_get_method(vclass, "LateFrame", 0);
+        g_k_al = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidLifecycle");
+        if (g_k_al) g_m_al_set_virtual_active = s_class_get_method(g_k_al, "SetVirtualInputActive", 1);
         if (!g_shared_field || !g_enabled_field || !g_set_axis_method) return 0;
         g_classes_ok = 1;
     }
@@ -1328,9 +2183,11 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeIsIl2CppReady(JNIEnv* env, jclass 
 JNIEXPORT void JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeSetVirtualEnabled(JNIEnv* env, jclass cls, jboolean enabled) {
     (void)env; (void)cls;
-    if (!ensure_ready()) return;
-    uint8_t b = enabled ? 1 : 0;
-    s_field_set(g_shared_obj, g_enabled_field, &b);
+    (void)ensure_ready();
+    pthread_mutex_lock(&g_vbtn_lock);
+    g_virtual_enabled_req = 1;
+    g_virtual_enabled_val = enabled ? 1 : 0;
+    pthread_mutex_unlock(&g_vbtn_lock);
 }
 
 JNIEXPORT void JNICALL
@@ -1400,26 +2257,47 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeSetPlayerLook(
 
 JNIEXPORT void JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeApplySkinFile(
-        JNIEnv* env, jclass cls, jstring path, jstring meshName, jstring texName) {
+        JNIEnv* env, jclass cls, jstring path, jstring prefabName, jstring meshName, jstring texName) {
     (void)cls;
     if (!path) return;
     const char* cp = (*env)->GetStringUTFChars(env, path, NULL);
+    const char* cpr = prefabName ? (*env)->GetStringUTFChars(env, prefabName, NULL) : NULL;
     const char* cm = meshName ? (*env)->GetStringUTFChars(env, meshName, NULL) : NULL;
     const char* ct = texName ? (*env)->GetStringUTFChars(env, texName, NULL) : NULL;
     if (cp) {
         pthread_mutex_lock(&g_skin_lock);
         if (g_skin_req_path) free(g_skin_req_path);
+        if (g_skin_req_prefab) free(g_skin_req_prefab);
         if (g_skin_req_mesh) free(g_skin_req_mesh);
         if (g_skin_req_tex) free(g_skin_req_tex);
         g_skin_req_path = strdup(cp);
+        g_skin_req_prefab = (cpr && cpr[0]) ? strdup(cpr) : NULL;
         g_skin_req_mesh = (cm && cm[0]) ? strdup(cm) : NULL;
         g_skin_req_tex = (ct && ct[0]) ? strdup(ct) : NULL;
         g_skin_req_pending = 1;
         pthread_mutex_unlock(&g_skin_lock);
     }
     if (cp) (*env)->ReleaseStringUTFChars(env, path, cp);
+    if (cpr) (*env)->ReleaseStringUTFChars(env, prefabName, cpr);
     if (cm) (*env)->ReleaseStringUTFChars(env, meshName, cm);
     if (ct) (*env)->ReleaseStringUTFChars(env, texName, ct);
+}
+
+JNIEXPORT jstring JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeConvertCbb(
+        JNIEnv* env, jclass cls, jstring inPath, jstring outDir) {
+    (void)cls;
+    if (!inPath || !outDir) return (*env)->NewStringUTF(env, "null args");
+    const char* cin = (*env)->GetStringUTFChars(env, inPath, NULL);
+    const char* cout = (*env)->GetStringUTFChars(env, outDir, NULL);
+    char err[256];
+    err[0] = '\0';
+    int rc = -1;
+    if (cin && cout) rc = brc_convert_cbb_file(cin, cout, err, (int)sizeof(err));
+    if (cin) (*env)->ReleaseStringUTFChars(env, inPath, cin);
+    if (cout) (*env)->ReleaseStringUTFChars(env, outDir, cout);
+    if (rc == 0) return NULL;
+    return (*env)->NewStringUTF(env, err[0] ? err : "cbb convert failed");
 }
 
 JNIEXPORT void JNICALL

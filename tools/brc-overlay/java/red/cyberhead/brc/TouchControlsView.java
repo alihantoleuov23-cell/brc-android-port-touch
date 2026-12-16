@@ -1133,7 +1133,7 @@ public class TouchControlsView extends View {
         layout.addView(applyCharBtn);
 
         TextView tSk = new TextView(activity);
-        tSk.setText("\nСвой скин (.png / .jpg / .bundle / .zip из конвертера):");
+        tSk.setText("\nСвой скин (.cbb / .png / .jpg / .bundle / .zip):");
         tSk.setTextColor(0xFF9CDCFE);
         layout.addView(tSk);
 
@@ -1158,7 +1158,7 @@ public class TouchControlsView extends View {
             sb.setText("Надеть: " + si.label);
             sb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    activity.applySkinFile(si.file, si.meshName, si.texName);
+                    activity.applySkinFile(si.file, si.prefabName, si.meshName, si.texName);
                 }
             });
             layout.addView(sb);
@@ -1197,7 +1197,7 @@ public class TouchControlsView extends View {
 
         Button skinsBtn = new Button(activity);
         int sCount = activity.listSkinItems().size();
-        skinsBtn.setText("Персонажи, стили и скины (26 героев / PNG) [" + sCount + "]");
+        skinsBtn.setText("Персонажи, стили и скины (.cbb / 3D / PNG) [" + sCount + "]");
         skinsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showCharacterSkinDialog(); }
         });

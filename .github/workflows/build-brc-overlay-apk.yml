@@ -51,7 +51,8 @@ jobs:
           python3 tools/brc-overlay/patch_apk.py prepare work/decoded
 
           mkdir -p work/decoded/lib/arm64-v8a
-          "$CLANG" -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra             tools/brc-overlay/jni/brc_overlay.c             -ldl -o work/decoded/lib/arm64-v8a/libbrcoverlay.so
+          "$CLANG" -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra             tools/brc-overlay/jni/brc_overlay.c tools/brc-overlay/jni/cbb_convert.c \
+            -ldl -lz -o work/decoded/lib/arm64-v8a/libbrcoverlay.so
           "$STRIP" --strip-unneeded work/decoded/lib/arm64-v8a/libbrcoverlay.so
 
           javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -d work/stub_cls             tools/brc-overlay/stub/com/unity3d/player/*.java
