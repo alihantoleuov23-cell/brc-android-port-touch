@@ -853,7 +853,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                         ZipEntry ze;
                         while ((ze = zis.getNextEntry()) != null) {
                             if (ze.isDirectory()) { zis.closeEntry(); continue; }
-                            String bn = new File(ze.getName().replace('\', '/')).getName();
+                            String bn = new File(ze.getName().replace('\\', '/')).getName();
                             if (isAudioFileName(bn)) {
                                 File dst = new File(musicDir, bn);
                                 writeStreamAtomic(zis, dst);
@@ -918,7 +918,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     ZipEntry ze;
                     while ((ze = zis.getNextEntry()) != null) {
                         if (ze.isDirectory()) { zis.closeEntry(); continue; }
-                        String ep = ze.getName().replace('\', '/');
+                        String ep = ze.getName().replace('\\', '/');
                         if (ep.contains("__MACOSX") || ep.endsWith(".meta")) { zis.closeEntry(); continue; }
                         String bn = new File(ep).getName();
                         String bnl = bn.toLowerCase(Locale.US);
@@ -949,8 +949,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                         zis.closeEntry();
                     }
                 } catch (Throwable t) {
-                    errLog.append(t.getMessage()).append("
-");
+                    errLog.append(t.getMessage()).append("\n");
                 }
                 List<ModEntry> reg = loadModRegistry();
                 if (!bundleEntry.files.isEmpty()) {
@@ -984,8 +983,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     setModEnabled(e.id, true);
                     soCount++;
                 } catch (Throwable t) {
-                    errLog.append(t.getMessage()).append("
-");
+                    errLog.append(t.getMessage()).append("\n");
                 }
             } else if (isAudioFileName(safeBase)) {
                 try (InputStream is = getContentResolver().openInputStream(uri)) {
@@ -994,8 +992,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     queueCustomMusicFile(dst, true);
                     musicCount++;
                 } catch (Throwable t) {
-                    errLog.append(t.getMessage()).append("
-");
+                    errLog.append(t.getMessage()).append("\n");
                 }
             } else {
                 String modId = "bnd_" + System.currentTimeMillis();
@@ -1019,12 +1016,10 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                         bundlesCount++;
                     } else {
                         deleteRecursive(packDir);
-                        errLog.append(safeBase).append(": не является UnityFS бандлом
-");
+                        errLog.append(safeBase).append(": не является UnityFS бандлом\n");
                     }
                 } catch (Throwable t) {
-                    errLog.append(t.getMessage()).append("
-");
+                    errLog.append(t.getMessage()).append("\n");
                 }
             }
         }
@@ -1035,9 +1030,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 .setMessage("Активировано бандлов: " + bundlesCount
                     + (soCount > 0 ? (", .so: " + soCount) : "")
                     + (musicCount > 0 ? (", треков: " + musicCount) : "")
-                    + "
-
-Перезапустить игру, чтобы движок загрузил новые файлы?")
+                    + "\n\nПерезапустить игру, чтобы движок загрузил новые файлы?")
                 .setPositiveButton("Перезапустить", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { restartGame(); }
                 })
@@ -1048,8 +1041,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         } else {
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Мод не распознан")
-                .setMessage("Поддерживаются: .zip (с бандлами/музыкой/.so), Android AssetBundle (UnityFS), .mp3/.ogg/.wav и .so плагины.
-" + errLog.toString())
+                .setMessage("Поддерживаются: .zip (с бандлами/музыкой/.so), Android AssetBundle (UnityFS), .mp3/.ogg/.wav и .so плагины.\n" + errLog.toString())
                 .setPositiveButton("ОК", null)
                 .show();
         }
