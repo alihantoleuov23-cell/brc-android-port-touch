@@ -6,7 +6,13 @@ This fork transforms the controller-only port into a full touchscreen experience
 
 > **Unofficial fan project.** Not affiliated with or endorsed by **Team Reptile B.V.** All game assets, characters, audio, and levels belong to Team Reptile and its licensors. This repository contains **zero game data** — you must convert your own legally owned DRM-free GOG Windows copy. See [`NOTICE`](NOTICE).
 
----
+## Screenshots
+
+| HUD Layout Editor & Toolbar | Gameplay & Performance Overlay |
+| :---: | :---: |
+| ![HUD Editor](docs/Screenshot_2026-12-17-00-26-45-633_red.cyberhead.brc.jpg) | ![Gameplay FPS](docs/Screenshot_2026-12-17-00-24-02-080_red.cyberhead.brc.jpg) |
+| **Touch Controls (Jump & Air)** | **Touch Controls (Exploration)** |
+| ![Gameplay Jump](docs/Screenshot_2026-12-17-00-23-46-013_red.cyberhead.brc.jpg) | ![Gameplay Walk](docs/Screenshot_2026-12-17-00-23-29-901_red.cyberhead.brc.jpg) |
 
 ## Table of Contents
 
@@ -16,8 +22,6 @@ This fork transforms the controller-only port into a full touchscreen experience
 - [Core Port Capabilities](#core-port-capabilities)
 - [Building From Source](#building-from-source)
 - [License & Links](#license--links)
-
----
 
 ## Fork Features
 
