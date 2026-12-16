@@ -12,7 +12,7 @@ This fork transforms the controller-only port into a full touchscreen experience
 | :---: | :---: |
 | ![HUD Editor](docs/Screenshot_2026-12-17-00-26-45-633_red.cyberhead.brc.jpg) | ![Gameplay FPS](docs/Screenshot_2026-12-17-00-24-02-080_red.cyberhead.brc.jpg) |
 | **Touch Controls (Jump & Air)** | **Touch Controls (Exploration)** |
-| ![Gameplay Jump](docs/Screenshot_2026-12-17-00-23-46-013_red.cyberhead.brc.jpg) | ![Gameplay Walk](docs/Screenshot_2026-12-17-00-23-29-901_red.cyberhead.brc.jpg) |
+| ![Gameplay Jump](docs/Screenshot_2026-12-17-00-23-29-901_red.cyberhead.brc.jpg) | ![Gameplay Walk](docs/Screenshot_2026-12-17-00-23-46-013_red.cyberhead.brc.jpg) |
 
 ## Table of Contents
 
