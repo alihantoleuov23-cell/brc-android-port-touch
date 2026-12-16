@@ -1,0 +1,52 @@
+name: Convert PC Skin / CBB Mod for Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      mod_url:
+        description: 'Direct download URL to PC skin mod (.zip / .cbb / .bundle / .png)'
+        required: true
+        type: string
+      mod_name:
+        description: 'Friendly name for the Android skin pack'
+        required: false
+        default: 'custom_skin'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install UnityPy and Pillow
+        run: python3 -m pip install --upgrade pip UnityPy Pillow
+
+      - name: Download and convert skin mod
+        env:
+          MOD_URL: ${{ github.event.inputs.mod_url }}
+          MOD_NAME: ${{ github.event.inputs.mod_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p work_in work_out
+          fname=$(basename "${MOD_URL%%\?*}")
+          if [ -z "$fname" ] || [ "$fname" = "/" ]; then fname="mod_input.zip"; fi
+          curl -fSL -o "work_in/$fname" "$MOD_URL"
+          python3 tools/brc-overlay/convert_skin_mod.py \
+            --input "work_in/$fname" \
+            --out work_out \
+            --name "${MOD_NAME:-custom_skin}"
+
+      - name: Upload Android Skin Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: BRC-Android-Skin-${{ github.event.inputs.mod_name }}
+          path: work_out/*.zip

@@ -74,6 +74,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static final int REQ_SAVE_IMPORT = 0x5A02;
     private static final int REQ_MOD_IMPORT = 0x5A03;
     private static final int REQ_MUSIC_IMPORT = 0x5A04;
+    private static final int REQ_SKIN_IMPORT = 0x5A05;
     private static final boolean DEFAULT_EXTERNAL_FILES = false;
 
     private static boolean nativeLoaded = false;
@@ -99,6 +100,10 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native void nativeNextMusicTrack();
     private static native String nativeGetPersistentDataPath();
     private static native String nativeLoadModLibrary(String soPath);
+    private static native void nativeClearVirtualButtons();
+    private static native void nativeSetPlayerLook(int characterId, int outfitId, int moveStyleId);
+    private static native void nativeApplySkinFile(String path, String meshName, String texName);
+    private static native void nativeClearSkin();
 
     private TouchControlsView touchOverlay;
     private long createdAtMs = 0L;
@@ -234,6 +239,12 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         if (requestCode == REQ_MUSIC_IMPORT) {
             if (resultCode == RESULT_OK && data != null) {
                 handleMusicImportIntent(data);
+            }
+            return;
+        }
+        if (requestCode == REQ_SKIN_IMPORT) {
+            if (resultCode == RESULT_OK && data != null) {
+                handleSkinImportIntent(data);
             }
             return;
         }
@@ -490,6 +501,34 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         } catch (Throwable ignored) { }
     }
 
+    void clearVirtualButtons() {
+        if (!isBridgeReady()) return;
+        try {
+            nativeClearVirtualButtons();
+        } catch (Throwable ignored) { }
+    }
+
+    void setPlayerLook(int characterId, int outfitId, int moveStyleId) {
+        if (!isBridgeReady()) return;
+        try {
+            nativeSetPlayerLook(characterId, outfitId, moveStyleId);
+        } catch (Throwable ignored) { }
+    }
+
+    void applySkinFile(File f, String meshName, String texName) {
+        if (f == null || !f.isFile() || !isBridgeReady()) return;
+        try {
+            nativeApplySkinFile(f.getAbsolutePath(), meshName == null ? "" : meshName, texName == null ? "" : texName);
+        } catch (Throwable ignored) { }
+    }
+
+    void clearCustomSkin() {
+        if (!isBridgeReady()) return;
+        try {
+            nativeClearSkin();
+        } catch (Throwable ignored) { }
+    }
+
     void applyModConfig(float fov, boolean infBoost, float speedMult, float jumpMult, boolean noPolice) {
         if (!nativeLoaded) return;
         try {
@@ -566,6 +605,70 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         File d = new File(getModsRoot(), "packs");
         if (!d.exists()) d.mkdirs();
         return d;
+    }
+
+    private File getSkinsDir() {
+        File d = new File(getModsRoot(), "skins");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    static class SkinItem {
+        String label;
+        File file;
+        String meshName = "";
+        String texName = "";
+        @Override public String toString() { return label; }
+    }
+
+    List<SkinItem> listSkinItems() {
+        List<SkinItem> out = new ArrayList<>();
+        File root = getSkinsDir();
+        scanSkinsDir(root, out);
+        return out;
+    }
+
+    private static boolean isSkinFile(String n) {
+        if (n == null) return false;
+        String l = n.toLowerCase(Locale.US);
+        if (l.startsWith(".")) return false;
+        return l.endsWith(".png") || l.endsWith(".jpg") || l.endsWith(".jpeg") || l.endsWith(".bundle");
+    }
+
+    private void scanSkinsDir(File dir, List<SkinItem> out) {
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        File mf = new File(dir, "skin_manifest.json");
+        String manifestMesh = "";
+        String manifestTex = "";
+        if (mf.isFile()) {
+            try (FileInputStream fis = new FileInputStream(mf)) {
+                byte[] b = new byte[(int) Math.min(mf.length(), 65536)];
+                int n = fis.read(b);
+                if (n > 0) {
+                    JSONObject o = new JSONObject(new String(b, 0, n, "UTF-8"));
+                    manifestMesh = o.optString("primaryMesh", "");
+                    manifestTex = o.optString("primaryTexture", "");
+                }
+            } catch (Throwable ignored) { }
+        }
+        for (File f : list) {
+            if (f.isDirectory()) {
+                scanSkinsDir(f, out);
+            } else if (f.isFile() && isSkinFile(f.getName())) {
+                SkinItem it = new SkinItem();
+                it.file = f;
+                String rel = dir.equals(getSkinsDir()) ? f.getName() : (dir.getName() + "/" + f.getName());
+                if (f.getName().toLowerCase(Locale.US).endsWith(".bundle")) {
+                    it.label = "[3D Bundle] " + rel;
+                    it.meshName = manifestMesh;
+                    it.texName = manifestTex;
+                } else {
+                    it.label = "[PNG] " + rel;
+                }
+                out.add(it);
+            }
+        }
     }
 
     private File getModRegistryFile() {
@@ -809,6 +912,72 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             startActivityForResult(intent, REQ_MOD_IMPORT);
         } catch (Throwable t) {
             Toast.makeText(this, "Ошибка выбора мода: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void launchSkinImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(intent, REQ_SKIN_IMPORT);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Ошибка выбора скина: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void handleSkinImportIntent(Intent data) {
+        List<Uri> uris = extractUris(data);
+        File skinsDir = getSkinsDir();
+        int count = 0;
+        File firstSkin = null;
+        for (Uri uri : uris) {
+            String name = queryDisplayName(uri);
+            if (name == null || name.isEmpty()) continue;
+            String base = new File(name).getName();
+            String lower = base.toLowerCase(Locale.US);
+            try {
+                if (lower.endsWith(".zip")) {
+                    String folderName = base.substring(0, base.length() - 4).replaceAll("[^a-zA-Z0-9._-]", "_");
+                    File packDir = new File(skinsDir, folderName);
+                    packDir.mkdirs();
+                    try (InputStream is = getContentResolver().openInputStream(uri);
+                         ZipInputStream zis = new ZipInputStream(is)) {
+                        ZipEntry ze;
+                        while ((ze = zis.getNextEntry()) != null) {
+                            if (ze.isDirectory()) { zis.closeEntry(); continue; }
+                            String ep = ze.getName().replace('\\', '/');
+                            String bn = new File(ep).getName();
+                            String bnl = bn.toLowerCase(Locale.US);
+                            if (isSkinFile(bn) || bnl.equals("skin_manifest.json")) {
+                                File dst = new File(packDir, bn);
+                                writeStreamAtomic(zis, dst);
+                                if (isSkinFile(bn)) {
+                                    if (firstSkin == null || bnl.endsWith(".png")) firstSkin = dst;
+                                    count++;
+                                }
+                            }
+                            zis.closeEntry();
+                        }
+                    }
+                } else if (isSkinFile(base)) {
+                    File dst = new File(skinsDir, base);
+                    try (InputStream is = getContentResolver().openInputStream(uri)) {
+                        writeStreamAtomic(is, dst);
+                        if (firstSkin == null) firstSkin = dst;
+                        count++;
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        if (count > 0) {
+            if (firstSkin != null && !firstSkin.getName().toLowerCase(Locale.US).endsWith(".bundle")) {
+                applySkinFile(firstSkin, "", "");
+            }
+            Toast.makeText(this, "Импортировано скинов: " + count, Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(this, "Файлы скинов (.png/.jpg/.bundle/.zip) не найдены", Toast.LENGTH_SHORT).show();
         }
     }
 

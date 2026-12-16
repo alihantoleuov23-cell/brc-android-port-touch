@@ -998,6 +998,15 @@ public class TouchControlsView extends View {
                     }
                 }
             }
+            boolean swept = false;
+            for (Btn b : buttons) {
+                if (b.pid != -1 && e.findPointerIndex(b.pid) < 0) {
+                    b.pid = -1;
+                    pressBtn(b, false);
+                    swept = true;
+                }
+            }
+            if (swept) invalidate();
             return true;
         }
 
@@ -1019,22 +1028,24 @@ public class TouchControlsView extends View {
                 return true;
             }
 
-            if (pid == camPid) {
-                camPid = -1;
-                smoothCamX = 0f;
-                smoothCamY = 0f;
-                setAnalogCamera(0f, 0f);
-                return true;
-            }
-
             boolean handled = false;
-            if (pid == stickPid) {
+            boolean isLastUp = (action == MotionEvent.ACTION_UP || e.getPointerCount() <= 1);
+            if (pid == camPid || isLastUp) {
+                if (camPid != -1) {
+                    camPid = -1;
+                    smoothCamX = 0f;
+                    smoothCamY = 0f;
+                    setAnalogCamera(0f, 0f);
+                    handled = true;
+                }
+            }
+            if (pid == stickPid || (isLastUp && stickPid != -1)) {
                 stickPid = -1;
                 resetStick();
                 handled = true;
             }
             for (Btn b : buttons) {
-                if (b.pid == pid) {
+                if (b.pid != -1 && (b.pid == pid || isLastUp || e.findPointerIndex(b.pid) < 0)) {
                     b.pid = -1;
                     pressBtn(b, false);
                     handled = true;
@@ -1055,6 +1066,109 @@ public class TouchControlsView extends View {
         }
 
         return false;
+    }
+
+    private void showCharacterSkinDialog() {
+        final String[] charNames = new String[] {
+            "Не менять",
+            "0: Bel (girl1)", "1: Frank", "2: Tryce (ringdude)", "3: Red (metalHead)",
+            "4: Solace (blockGuy)", "5: Vinyl (spaceGirl)", "6: Rietveld (angel)", "7: Mesh (eightBall)",
+            "8: Dummy", "9: DJ Cyber (dj)", "10: Eclipse (medusa)", "11: Dot Exe (boarder)",
+            "12: Faux (headMan)", "13: Flesh Prince (prince)", "14: Jetpack Boss", "15: Felix (legendFace)",
+            "16: Oldhead", "17: Base (robot)", "18: Jay (skate)", "19: Coil (wideKid)",
+            "20: Futurism", "21: Rise (pufferGirl)", "22: Shine (bunGirl)", "23: Faux No-Jetpack",
+            "24: EightBall Boss", "25: Legend Red"
+        };
+        final String[] outfitNames = new String[] {
+            "Костюм 1 (Стандарт)", "Костюм 2", "Костюм 3", "Костюм 4"
+        };
+        final String[] styleNames = new String[] {
+            "Не менять стиль", "0: Пешком", "1: BMX", "2: Скейтборд", "3: Ролики", "4: Спец-скейт"
+        };
+
+        ScrollView sv = new ScrollView(activity);
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (unit * 0.28f);
+        layout.setPadding(pad, pad, pad, pad);
+        sv.addView(layout);
+
+        TextView tChar = new TextView(activity);
+        tChar.setText("Персонаж (в игре на этапе):");
+        tChar.setTextColor(0xFFFFFFFF);
+        layout.addView(tChar);
+
+        final Spinner charSpin = new Spinner(activity);
+        charSpin.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, charNames));
+        layout.addView(charSpin);
+
+        TextView tOut = new TextView(activity);
+        tOut.setText("Костюм:");
+        tOut.setTextColor(0xFFFFFFFF);
+        layout.addView(tOut);
+
+        final Spinner outfitSpin = new Spinner(activity);
+        outfitSpin.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, outfitNames));
+        layout.addView(outfitSpin);
+
+        TextView tSty = new TextView(activity);
+        tSty.setText("Стиль передвижения:");
+        tSty.setTextColor(0xFFFFFFFF);
+        layout.addView(tSty);
+
+        final Spinner styleSpin = new Spinner(activity);
+        styleSpin.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, styleNames));
+        layout.addView(styleSpin);
+
+        Button applyCharBtn = new Button(activity);
+        applyCharBtn.setText("Применить персонажа / стиль");
+        applyCharBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int cId = charSpin.getSelectedItemPosition() - 1;
+                int oId = outfitSpin.getSelectedItemPosition();
+                int sId = styleSpin.getSelectedItemPosition() - 1;
+                activity.setPlayerLook(cId, oId, sId);
+            }
+        });
+        layout.addView(applyCharBtn);
+
+        TextView tSk = new TextView(activity);
+        tSk.setText("\nСвой скин (.png / .jpg / .bundle / .zip из конвертера):");
+        tSk.setTextColor(0xFF9CDCFE);
+        layout.addView(tSk);
+
+        Button impSkinBtn = new Button(activity);
+        impSkinBtn.setText("+ Импорт скина");
+        impSkinBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activity.launchSkinImport(); }
+        });
+        layout.addView(impSkinBtn);
+
+        Button rstSkinBtn = new Button(activity);
+        rstSkinBtn.setText("Сбросить скин на оригинал");
+        rstSkinBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activity.clearCustomSkin(); }
+        });
+        layout.addView(rstSkinBtn);
+
+        List<BrcTouchActivity.SkinItem> skins = activity.listSkinItems();
+        for (int i = 0; i < skins.size(); i++) {
+            final BrcTouchActivity.SkinItem si = skins.get(i);
+            Button sb = new Button(activity);
+            sb.setText("Надеть: " + si.label);
+            sb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    activity.applySkinFile(si.file, si.meshName, si.texName);
+                }
+            });
+            layout.addView(sb);
+        }
+
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Персонажи и Скины")
+            .setView(sv)
+            .setNegativeButton("Закрыть", null)
+            .show();
     }
 
     private void showModDialog() {
@@ -1080,6 +1194,14 @@ public class TouchControlsView extends View {
             @Override public void onClick(View v) { showBundleModsDialog(); }
         });
         layout.addView(bundlesBtn);
+
+        Button skinsBtn = new Button(activity);
+        int sCount = activity.listSkinItems().size();
+        skinsBtn.setText("Персонажи, стили и скины (26 героев / PNG) [" + sCount + "]");
+        skinsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showCharacterSkinDialog(); }
+        });
+        layout.addView(skinsBtn);
 
         TextView hdr = new TextView(activity);
         hdr.setText("\nЖивые моды (без перезапуска):");
@@ -1842,6 +1964,7 @@ public class TouchControlsView extends View {
                 pressBtn(b, false);
             }
         }
+        activity.clearVirtualButtons();
         syncVirtualMode();
         invalidate();
     }
