@@ -2,6 +2,7 @@ package red.cyberhead.brc;
 
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -38,6 +39,9 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 public class BrcTouchActivity extends UnityPlayerActivity {
     public static final int AXIS_MENU_X = 0;
     public static final int AXIS_MENU_Y = 1;
@@ -46,8 +50,30 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     public static final int AXIS_CAMERA_X = 13;
     public static final int AXIS_CAMERA_Y = 14;
 
+    public static final int BTN_MENU_CONFIRM = 2;
+    public static final int BTN_MENU_CANCEL = 3;
+    public static final int BTN_PAUSE = 4;
+    public static final int BTN_JUMP = 7;
+    public static final int BTN_SLIDE = 8;
+    public static final int BTN_SPRAY = 10;
+    public static final int BTN_STYLE = 11;
+    public static final int BTN_TRICK2 = 12;
+    public static final int BTN_TRICK1 = 15;
+    public static final int BTN_WALK = 16;
+    public static final int BTN_DANCE = 17;
+    public static final int BTN_BOOST = 18;
+    public static final int BTN_PHONE_SELECT = 19;
+    public static final int BTN_PHONE_RETURN = 20;
+    public static final int BTN_PHONE_UP = 21;
+    public static final int BTN_PHONE_RIGHT = 29;
+    public static final int BTN_PHONE_DOWN = 56;
+    public static final int BTN_PHONE_LEFT = 57;
+    public static final int BTN_TRICK3 = 65;
+
     private static final int REQ_SAVE_EXPORT = 0x5A01;
     private static final int REQ_SAVE_IMPORT = 0x5A02;
+    private static final int REQ_MOD_IMPORT = 0x5A03;
+    private static final int REQ_MUSIC_IMPORT = 0x5A04;
     private static final boolean DEFAULT_EXTERNAL_FILES = false;
 
     private static boolean nativeLoaded = false;
@@ -63,10 +89,16 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native boolean nativeIsIl2CppReady();
     private static native void nativeSetVirtualEnabled(boolean enabled);
     private static native void nativeSetVirtualAxis(int axisId, float value);
+    private static native void nativeSetVirtualButton(int actionId, boolean down);
     private static native void nativeSetMouseHookEnabled(boolean enabled);
     private static native void nativeAddCameraDelta(float dx, float dy);
     private static native void nativeResetCameraDelta();
     private static native int nativeGetMouseHookDiag();
+    private static native void nativeSetModConfig(float fov, int infBoost, float speedMult, float jumpMult, int noPolice);
+    private static native void nativeQueueCustomMusic(String uri, String title, int audioType, boolean playNow);
+    private static native void nativeNextMusicTrack();
+    private static native String nativeGetPersistentDataPath();
+    private static native String nativeLoadModLibrary(String soPath);
 
     private TouchControlsView touchOverlay;
     private long createdAtMs = 0L;
@@ -190,6 +222,18 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         if (requestCode == REQ_SAVE_IMPORT) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 handleSaveImport(data.getData());
+            }
+            return;
+        }
+        if (requestCode == REQ_MOD_IMPORT) {
+            if (resultCode == RESULT_OK && data != null) {
+                handleModImportIntent(data);
+            }
+            return;
+        }
+        if (requestCode == REQ_MUSIC_IMPORT) {
+            if (resultCode == RESULT_OK && data != null) {
+                handleMusicImportIntent(data);
             }
             return;
         }
@@ -437,6 +481,578 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             nativeSetVirtualAxis(axisId, value);
         } catch (Throwable ignored) { }
+    }
+
+    void setVirtualButton(int actionId, boolean down) {
+        if (!isBridgeReady()) return;
+        try {
+            nativeSetVirtualButton(actionId, down);
+        } catch (Throwable ignored) { }
+    }
+
+    void applyModConfig(float fov, boolean infBoost, float speedMult, float jumpMult, boolean noPolice) {
+        if (!nativeLoaded) return;
+        try {
+            nativeSetModConfig(fov, infBoost ? 1 : 0, speedMult, jumpMult, noPolice ? 1 : 0);
+        } catch (Throwable ignored) { }
+    }
+
+    void queueCustomMusicFile(File f, boolean playNow) {
+        if (f == null || !f.isFile() || !isBridgeReady()) return;
+        String lower = f.getName().toLowerCase(Locale.US);
+        int audioType = 13; // MPEG (.mp3)
+        if (lower.endsWith(".ogg")) audioType = 14;
+        else if (lower.endsWith(".wav")) audioType = 20;
+        String title = f.getName();
+        int dot = title.lastIndexOf('.');
+        if (dot > 0) title = title.substring(0, dot);
+        try {
+            nativeQueueCustomMusic(Uri.fromFile(f).toString(), title, audioType, playNow);
+        } catch (Throwable ignored) { }
+    }
+
+    void skipMusicTrack() {
+        if (!nativeLoaded) return;
+        try {
+            nativeNextMusicTrack();
+        } catch (Throwable ignored) { }
+    }
+
+    static class ModEntry {
+        String id;
+        String name;
+        String type; // "bundle" or "so"
+        boolean enabled;
+        List<String> files = new ArrayList<>();
+    }
+
+    File resolvePersistentRoot() {
+        if (isBridgeReady()) {
+            try {
+                String p = nativeGetPersistentDataPath();
+                if (p != null && !p.isEmpty()) return new File(p);
+            } catch (Throwable ignored) { }
+        }
+        File extRoot = getExternalFilesDir(null);
+        if (extRoot != null) {
+            File extAssets = new File(extRoot, "Assets");
+            File extSave = new File(extRoot, "SaveData");
+            if (extAssets.isDirectory() || extSave.isDirectory()) return extRoot;
+        }
+        File intRoot = getFilesDir();
+        if (new File(intRoot, "Assets").isDirectory()) return intRoot;
+        return extRoot != null ? extRoot : intRoot;
+    }
+
+    private File getModsRoot() {
+        File d = new File(resolvePersistentRoot(), "Mods");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private File getCustomMusicDir() {
+        File d = new File(getModsRoot(), "music");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private File getModBackupsDir() {
+        File d = new File(getModsRoot(), "backups");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private File getModPacksDir() {
+        File d = new File(getModsRoot(), "packs");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private File getModRegistryFile() {
+        return new File(getModsRoot(), "registry.json");
+    }
+
+    private File getPrivateSoDir() {
+        return getDir("modlibs", MODE_PRIVATE);
+    }
+
+    List<File> listCustomMusicFiles() {
+        List<File> out = new ArrayList<>();
+        File dir = getCustomMusicDir();
+        File[] list = dir.listFiles();
+        if (list != null) {
+            for (File f : list) {
+                if (f.isFile() && isAudioFileName(f.getName())) out.add(f);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isAudioFileName(String name) {
+        if (name == null) return false;
+        String l = name.toLowerCase(Locale.US);
+        if (l.startsWith(".")) return false;
+        return l.endsWith(".mp3") || l.endsWith(".ogg") || l.endsWith(".wav");
+    }
+
+    List<ModEntry> loadModRegistry() {
+        List<ModEntry> out = new ArrayList<>();
+        File reg = getModRegistryFile();
+        if (!reg.isFile()) return out;
+        try (FileInputStream fis = new FileInputStream(reg)) {
+            byte[] buf = new byte[(int) Math.min(reg.length(), 1024 * 1024)];
+            int n = fis.read(buf);
+            if (n <= 0) return out;
+            JSONArray arr = new JSONArray(new String(buf, 0, n, "UTF-8"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                ModEntry e = new ModEntry();
+                e.id = o.getString("id");
+                e.name = o.getString("name");
+                e.type = o.optString("type", "bundle");
+                e.enabled = o.optBoolean("enabled", true);
+                JSONArray fa = o.optJSONArray("files");
+                if (fa != null) {
+                    for (int j = 0; j < fa.length(); j++) e.files.add(fa.getString(j));
+                }
+                out.add(e);
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    private void saveModRegistry(List<ModEntry> list) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (ModEntry e : list) {
+                JSONObject o = new JSONObject();
+                o.put("id", e.id);
+                o.put("name", e.name);
+                o.put("type", e.type);
+                o.put("enabled", e.enabled);
+                JSONArray fa = new JSONArray();
+                for (String s : e.files) fa.put(s);
+                o.put("files", fa);
+                arr.put(o);
+            }
+            try (FileOutputStream fos = new FileOutputStream(getModRegistryFile())) {
+                fos.write(arr.toString(2).getBytes("UTF-8"));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static void copyFileRaw(File src, File dst) throws Exception {
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(parent, dst.getName() + ".tmp");
+        try (FileInputStream fis = new FileInputStream(src);
+             FileOutputStream fos = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+            fos.getFD().sync();
+        }
+        if (dst.exists()) dst.delete();
+        if (!tmp.renameTo(dst)) {
+            try (FileInputStream fis = new FileInputStream(tmp);
+                 FileOutputStream fos = new FileOutputStream(dst)) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+            }
+            tmp.delete();
+        }
+    }
+
+    private static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File c : children) deleteRecursive(c);
+            }
+        }
+        f.delete();
+    }
+
+    private static boolean hasUnityFsMagic(File f) {
+        if (f == null || !f.isFile() || f.length() < 8) return false;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            byte[] h = new byte[7];
+            if (fis.read(h) != 7) return false;
+            return h[0] == 'U' && h[1] == 'n' && h[2] == 'i' && h[3] == 't'
+                && h[4] == 'y' && h[5] == 'F' && h[6] == 'S';
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void syncExternalShaderSentinel(File assetsDir) {
+        File sentinel = new File(assetsDir, ".use_external_shaders");
+        List<ModEntry> list = loadModRegistry();
+        boolean needSentinel = false;
+        for (ModEntry m : list) {
+            if (m.enabled && m.files.contains("common_game_shaders")) {
+                needSentinel = true;
+                break;
+            }
+        }
+        try {
+            if (needSentinel && !sentinel.exists()) {
+                try (FileOutputStream fos = new FileOutputStream(sentinel)) { fos.write('1'); }
+            } else if (!needSentinel && sentinel.exists()) {
+                sentinel.delete();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    void setModEnabled(String modId, boolean enable) {
+        List<ModEntry> list = loadModRegistry();
+        ModEntry target = null;
+        for (ModEntry m : list) {
+            if (m.id.equals(modId)) { target = m; break; }
+        }
+        if (target == null || target.enabled == enable) return;
+
+        File assetsDir = new File(resolvePersistentRoot(), "Assets");
+        if (!assetsDir.exists()) assetsDir.mkdirs();
+        File packDir = new File(getModPacksDir(), target.id);
+        File backupsDir = getModBackupsDir();
+
+        try {
+            if ("so".equals(target.type)) {
+                File soDir = getPrivateSoDir();
+                for (String fn : target.files) {
+                    File dst = new File(soDir, fn);
+                    if (enable) {
+                        File src = new File(packDir, fn);
+                        if (src.isFile()) {
+                            copyFileRaw(src, dst);
+                            dst.setExecutable(true, false);
+                            dst.setReadable(true, false);
+                            if (isBridgeReady()) nativeLoadModLibrary(dst.getAbsolutePath());
+                        }
+                    } else {
+                        if (dst.exists()) dst.delete();
+                    }
+                }
+            } else {
+                for (String fn : target.files) {
+                    File live = new File(assetsDir, fn);
+                    File backup = new File(backupsDir, fn);
+                    if (enable) {
+                        if (live.exists() && !backup.exists()) {
+                            copyFileRaw(live, backup);
+                        }
+                        File src = new File(packDir, fn);
+                        if (src.isFile()) copyFileRaw(src, live);
+                    } else {
+                        if (backup.isFile()) {
+                            copyFileRaw(backup, live);
+                        } else if (live.exists()) {
+                            live.delete();
+                        }
+                    }
+                }
+                syncExternalShaderSentinel(assetsDir);
+            }
+            target.enabled = enable;
+            saveModRegistry(list);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Ошибка переключения мода: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void deleteMod(String modId) {
+        setModEnabled(modId, false);
+        List<ModEntry> list = loadModRegistry();
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).id.equals(modId)) {
+                list.remove(i);
+                break;
+            }
+        }
+        saveModRegistry(list);
+        deleteRecursive(new File(getModPacksDir(), modId));
+    }
+
+    void autoLoadStartupPlugins() {
+        if (!isBridgeReady()) return;
+        List<ModEntry> list = loadModRegistry();
+        File soDir = getPrivateSoDir();
+        for (ModEntry m : list) {
+            if (m.enabled && "so".equals(m.type)) {
+                for (String fn : m.files) {
+                    File f = new File(soDir, fn);
+                    if (!f.isFile()) {
+                        File src = new File(new File(getModPacksDir(), m.id), fn);
+                        if (src.isFile()) {
+                            try { copyFileRaw(src, f); } catch (Throwable ignored) { }
+                        }
+                    }
+                    if (f.isFile()) {
+                        f.setExecutable(true, false);
+                        f.setReadable(true, false);
+                        nativeLoadModLibrary(f.getAbsolutePath());
+                    }
+                }
+            }
+        }
+    }
+
+    void launchModImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(intent, REQ_MOD_IMPORT);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Ошибка выбора мода: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void launchMusicImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(intent, REQ_MUSIC_IMPORT);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Ошибка выбора музыки: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private List<Uri> extractUris(Intent data) {
+        List<Uri> uris = new ArrayList<>();
+        ClipData cd = data.getClipData();
+        if (cd != null) {
+            for (int i = 0; i < cd.getItemCount(); i++) {
+                Uri u = cd.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        return uris;
+    }
+
+    private void handleMusicImportIntent(Intent data) {
+        List<Uri> uris = extractUris(data);
+        File musicDir = getCustomMusicDir();
+        int count = 0;
+        for (Uri uri : uris) {
+            String name = queryDisplayName(uri);
+            if (name == null || name.isEmpty()) continue;
+            String lower = name.toLowerCase(Locale.US);
+            try {
+                if (lower.endsWith(".zip")) {
+                    try (InputStream is = getContentResolver().openInputStream(uri);
+                         ZipInputStream zis = new ZipInputStream(is)) {
+                        ZipEntry ze;
+                        while ((ze = zis.getNextEntry()) != null) {
+                            if (ze.isDirectory()) { zis.closeEntry(); continue; }
+                            String bn = new File(ze.getName().replace('\', '/')).getName();
+                            if (isAudioFileName(bn)) {
+                                File dst = new File(musicDir, bn);
+                                writeStreamAtomic(zis, dst);
+                                queueCustomMusicFile(dst, count == 0);
+                                count++;
+                            }
+                            zis.closeEntry();
+                        }
+                    }
+                } else if (isAudioFileName(name)) {
+                    File dst = new File(musicDir, new File(name).getName());
+                    try (InputStream is = getContentResolver().openInputStream(uri)) {
+                        writeStreamAtomic(is, dst);
+                        queueCustomMusicFile(dst, count == 0);
+                        count++;
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        if (count > 0) {
+            Toast.makeText(this, "Импортировано треков: " + count + " (добавлены в плеер!)", Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(this, "Аудиофайлы (.mp3/.ogg/.wav) не найдены", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void handleModImportIntent(Intent data) {
+        List<Uri> uris = extractUris(data);
+        int bundlesCount = 0;
+        int soCount = 0;
+        int musicCount = 0;
+        StringBuilder errLog = new StringBuilder();
+        File assetsDir = new File(resolvePersistentRoot(), "Assets");
+        if (!assetsDir.exists()) assetsDir.mkdirs();
+
+        for (Uri uri : uris) {
+            String name = queryDisplayName(uri);
+            if (name == null || name.isEmpty()) name = "mod_" + System.currentTimeMillis();
+            String safeBase = new File(name).getName();
+            String lower = safeBase.toLowerCase(Locale.US);
+
+            if (lower.endsWith(".zip")) {
+                String modId = "mod_" + System.currentTimeMillis();
+                File packDir = new File(getModPacksDir(), modId);
+                packDir.mkdirs();
+                ModEntry bundleEntry = new ModEntry();
+                bundleEntry.id = modId;
+                bundleEntry.name = safeBase.substring(0, safeBase.length() - 4);
+                bundleEntry.type = "bundle";
+                bundleEntry.enabled = false;
+
+                String soId = modId + "_so";
+                File soPackDir = new File(getModPacksDir(), soId);
+                ModEntry soEntry = new ModEntry();
+                soEntry.id = soId;
+                soEntry.name = bundleEntry.name + " (Plugin .so)";
+                soEntry.type = "so";
+                soEntry.enabled = false;
+
+                try (InputStream is = getContentResolver().openInputStream(uri);
+                     ZipInputStream zis = new ZipInputStream(is)) {
+                    ZipEntry ze;
+                    while ((ze = zis.getNextEntry()) != null) {
+                        if (ze.isDirectory()) { zis.closeEntry(); continue; }
+                        String ep = ze.getName().replace('\', '/');
+                        if (ep.contains("__MACOSX") || ep.endsWith(".meta")) { zis.closeEntry(); continue; }
+                        String bn = new File(ep).getName();
+                        String bnl = bn.toLowerCase(Locale.US);
+                        if (isAudioFileName(bn)) {
+                            File mDst = new File(getCustomMusicDir(), bn);
+                            writeStreamAtomic(zis, mDst);
+                            queueCustomMusicFile(mDst, false);
+                            musicCount++;
+                        } else if (bnl.endsWith(".so")) {
+                            if (!ep.contains("armeabi") && !ep.contains("x86")) {
+                                soPackDir.mkdirs();
+                                writeStreamAtomic(zis, new File(soPackDir, bn));
+                                soEntry.files.add(bn);
+                                soCount++;
+                            }
+                        } else if (!bnl.endsWith(".dll") && !bnl.endsWith(".txt")
+                                && !bnl.endsWith(".json") && !bnl.endsWith(".md") && !bnl.endsWith(".png")) {
+                            String outName = bn.endsWith(".bundle") ? bn.substring(0, bn.length() - 7) : bn;
+                            File tmpF = new File(packDir, outName);
+                            writeStreamAtomic(zis, tmpF);
+                            if (hasUnityFsMagic(tmpF) || ep.contains("Assets/")) {
+                                bundleEntry.files.add(outName);
+                                bundlesCount++;
+                            } else {
+                                tmpF.delete();
+                            }
+                        }
+                        zis.closeEntry();
+                    }
+                } catch (Throwable t) {
+                    errLog.append(t.getMessage()).append("
+");
+                }
+                List<ModEntry> reg = loadModRegistry();
+                if (!bundleEntry.files.isEmpty()) {
+                    reg.add(bundleEntry);
+                    saveModRegistry(reg);
+                    setModEnabled(bundleEntry.id, true);
+                } else {
+                    deleteRecursive(packDir);
+                }
+                if (!soEntry.files.isEmpty()) {
+                    reg = loadModRegistry();
+                    reg.add(soEntry);
+                    saveModRegistry(reg);
+                    setModEnabled(soEntry.id, true);
+                }
+            } else if (lower.endsWith(".so")) {
+                String modId = "so_" + System.currentTimeMillis();
+                File packDir = new File(getModPacksDir(), modId);
+                packDir.mkdirs();
+                try (InputStream is = getContentResolver().openInputStream(uri)) {
+                    writeStreamAtomic(is, new File(packDir, safeBase));
+                    ModEntry e = new ModEntry();
+                    e.id = modId;
+                    e.name = safeBase;
+                    e.type = "so";
+                    e.enabled = false;
+                    e.files.add(safeBase);
+                    List<ModEntry> reg = loadModRegistry();
+                    reg.add(e);
+                    saveModRegistry(reg);
+                    setModEnabled(e.id, true);
+                    soCount++;
+                } catch (Throwable t) {
+                    errLog.append(t.getMessage()).append("
+");
+                }
+            } else if (isAudioFileName(safeBase)) {
+                try (InputStream is = getContentResolver().openInputStream(uri)) {
+                    File dst = new File(getCustomMusicDir(), safeBase);
+                    writeStreamAtomic(is, dst);
+                    queueCustomMusicFile(dst, true);
+                    musicCount++;
+                } catch (Throwable t) {
+                    errLog.append(t.getMessage()).append("
+");
+                }
+            } else {
+                String modId = "bnd_" + System.currentTimeMillis();
+                String outName = safeBase.endsWith(".bundle") ? safeBase.substring(0, safeBase.length() - 7) : safeBase;
+                File packDir = new File(getModPacksDir(), modId);
+                packDir.mkdirs();
+                File dst = new File(packDir, outName);
+                try (InputStream is = getContentResolver().openInputStream(uri)) {
+                    writeStreamAtomic(is, dst);
+                    if (hasUnityFsMagic(dst)) {
+                        ModEntry e = new ModEntry();
+                        e.id = modId;
+                        e.name = outName;
+                        e.type = "bundle";
+                        e.enabled = false;
+                        e.files.add(outName);
+                        List<ModEntry> reg = loadModRegistry();
+                        reg.add(e);
+                        saveModRegistry(reg);
+                        setModEnabled(e.id, true);
+                        bundlesCount++;
+                    } else {
+                        deleteRecursive(packDir);
+                        errLog.append(safeBase).append(": не является UnityFS бандлом
+");
+                    }
+                } catch (Throwable t) {
+                    errLog.append(t.getMessage()).append("
+");
+                }
+            }
+        }
+
+        if (bundlesCount > 0) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Мод установлен")
+                .setMessage("Активировано бандлов: " + bundlesCount
+                    + (soCount > 0 ? (", .so: " + soCount) : "")
+                    + (musicCount > 0 ? (", треков: " + musicCount) : "")
+                    + "
+
+Перезапустить игру, чтобы движок загрузил новые файлы?")
+                .setPositiveButton("Перезапустить", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { restartGame(); }
+                })
+                .setNegativeButton("Позже", null)
+                .show();
+        } else if (soCount > 0 || musicCount > 0) {
+            Toast.makeText(this, "Загружено (.so: " + soCount + ", треков: " + musicCount + ")", Toast.LENGTH_LONG).show();
+        } else {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Мод не распознан")
+                .setMessage("Поддерживаются: .zip (с бандлами/музыкой/.so), Android AssetBundle (UnityFS), .mp3/.ogg/.wav и .so плагины.
+" + errLog.toString())
+                .setPositiveButton("ОК", null)
+                .show();
+        }
     }
 
     void setMouseHookEnabled(boolean enabled) {
