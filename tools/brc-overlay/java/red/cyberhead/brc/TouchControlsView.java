@@ -23,13 +23,16 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -69,75 +72,98 @@ public class TouchControlsView extends View {
         final String defaultLabel;
         final int keyCode;
         final int mouseBtn;
+        final int vAction;
 
-        KeyOption(String name, String defaultLabel, int keyCode, int mouseBtn) {
+        KeyOption(String name, String defaultLabel, int keyCode, int mouseBtn, int vAction) {
             this.name = name;
             this.defaultLabel = defaultLabel;
             this.keyCode = keyCode;
             this.mouseBtn = mouseBtn;
+            this.vAction = vAction;
         }
 
         @Override public String toString() { return name; }
     }
 
     private static final KeyOption[] KEY_OPTIONS = new KeyOption[] {
-        new KeyOption("Space (Jump)", "JMP", KeyEvent.KEYCODE_SPACE, 0),
-        new KeyOption("Enter (OK)", "OK", KeyEvent.KEYCODE_ENTER, 0),
-        new KeyOption("Escape (Pause / Back)", "ESC", KeyEvent.KEYCODE_ESCAPE, 0),
-        new KeyOption("Left Shift (Boost)", "BST", KeyEvent.KEYCODE_SHIFT_LEFT, 0),
-        new KeyOption("Left Ctrl (Slide / Manual)", "SLD", KeyEvent.KEYCODE_CTRL_LEFT, 0),
-        new KeyOption("Tab", "TAB", KeyEvent.KEYCODE_TAB, 0),
-        new KeyOption("Left Alt", "ALT", KeyEvent.KEYCODE_ALT_LEFT, 0),
-        new KeyOption("Arrow Up", "\u25B2", KeyEvent.KEYCODE_DPAD_UP, 0),
-        new KeyOption("Arrow Down", "\u25BC", KeyEvent.KEYCODE_DPAD_DOWN, 0),
-        new KeyOption("Arrow Left", "\u25C0", KeyEvent.KEYCODE_DPAD_LEFT, 0),
-        new KeyOption("Arrow Right", "\u25B6", KeyEvent.KEYCODE_DPAD_RIGHT, 0),
-        new KeyOption("E (Spray / Interact)", "SPR", KeyEvent.KEYCODE_E, 0),
-        new KeyOption("Q (Switch Movestyle)", "BRD", KeyEvent.KEYCODE_Q, 0),
-        new KeyOption("F (Dance)", "DNC", KeyEvent.KEYCODE_F, 0),
-        new KeyOption("W", "W", KeyEvent.KEYCODE_W, 0),
-        new KeyOption("A", "A", KeyEvent.KEYCODE_A, 0),
-        new KeyOption("S", "S", KeyEvent.KEYCODE_S, 0),
-        new KeyOption("D", "D", KeyEvent.KEYCODE_D, 0),
-        new KeyOption("J (+ Mouse Left / Trick 1)", "T1", KeyEvent.KEYCODE_J, MotionEvent.BUTTON_PRIMARY),
-        new KeyOption("K (+ Mouse Right / Trick 2)", "T2", KeyEvent.KEYCODE_K, MotionEvent.BUTTON_SECONDARY),
-        new KeyOption("L (Trick 3)", "T3", KeyEvent.KEYCODE_L, 0),
-        new KeyOption("Mouse Left (Click)", "M1", 0, MotionEvent.BUTTON_PRIMARY),
-        new KeyOption("Mouse Right", "M2", 0, MotionEvent.BUTTON_SECONDARY),
-        new KeyOption("Mouse Middle", "M3", 0, MotionEvent.BUTTON_TERTIARY),
-        new KeyOption("Mouse Button 4", "M4", 0, MotionEvent.BUTTON_BACK),
-        new KeyOption("R", "R", KeyEvent.KEYCODE_R, 0),
-        new KeyOption("C", "C", KeyEvent.KEYCODE_C, 0),
-        new KeyOption("V", "V", KeyEvent.KEYCODE_V, 0),
-        new KeyOption("Z", "Z", KeyEvent.KEYCODE_Z, 0),
-        new KeyOption("X", "X", KeyEvent.KEYCODE_X, 0),
-        new KeyOption("G", "G", KeyEvent.KEYCODE_G, 0),
-        new KeyOption("H", "H", KeyEvent.KEYCODE_H, 0),
-        new KeyOption("I", "I", KeyEvent.KEYCODE_I, 0),
-        new KeyOption("B", "B", KeyEvent.KEYCODE_B, 0),
-        new KeyOption("N", "N", KeyEvent.KEYCODE_N, 0),
-        new KeyOption("M", "M", KeyEvent.KEYCODE_M, 0),
-        new KeyOption("1", "1", KeyEvent.KEYCODE_1, 0),
-        new KeyOption("2", "2", KeyEvent.KEYCODE_2, 0),
-        new KeyOption("3", "3", KeyEvent.KEYCODE_3, 0),
-        new KeyOption("4", "4", KeyEvent.KEYCODE_4, 0),
-        new KeyOption("5", "5", KeyEvent.KEYCODE_5, 0),
+        new KeyOption("Space (Jump)", "JMP", KeyEvent.KEYCODE_SPACE, 0, BrcTouchActivity.BTN_JUMP),
+        new KeyOption("Enter (OK)", "OK", KeyEvent.KEYCODE_ENTER, 0, BrcTouchActivity.BTN_MENU_CONFIRM),
+        new KeyOption("Escape (Pause / Back)", "ESC", KeyEvent.KEYCODE_ESCAPE, 0, BrcTouchActivity.BTN_PAUSE),
+        new KeyOption("Left Shift (Boost)", "BST", KeyEvent.KEYCODE_SHIFT_LEFT, 0, BrcTouchActivity.BTN_BOOST),
+        new KeyOption("Left Ctrl (Slide / Manual)", "SLD", KeyEvent.KEYCODE_CTRL_LEFT, 0, BrcTouchActivity.BTN_SLIDE),
+        new KeyOption("Tab", "TAB", KeyEvent.KEYCODE_TAB, 0, -1),
+        new KeyOption("Left Alt", "ALT", KeyEvent.KEYCODE_ALT_LEFT, 0, -1),
+        new KeyOption("Arrow Up", "\u25B2", KeyEvent.KEYCODE_DPAD_UP, 0, BrcTouchActivity.BTN_PHONE_UP),
+        new KeyOption("Arrow Down", "\u25BC", KeyEvent.KEYCODE_DPAD_DOWN, 0, BrcTouchActivity.BTN_PHONE_DOWN),
+        new KeyOption("Arrow Left", "\u25C0", KeyEvent.KEYCODE_DPAD_LEFT, 0, BrcTouchActivity.BTN_PHONE_LEFT),
+        new KeyOption("Arrow Right", "\u25B6", KeyEvent.KEYCODE_DPAD_RIGHT, 0, BrcTouchActivity.BTN_PHONE_RIGHT),
+        new KeyOption("E (Spray / Interact)", "SPR", KeyEvent.KEYCODE_E, 0, BrcTouchActivity.BTN_SPRAY),
+        new KeyOption("Q (Switch Movestyle)", "BRD", KeyEvent.KEYCODE_Q, 0, BrcTouchActivity.BTN_STYLE),
+        new KeyOption("F (Dance)", "DNC", KeyEvent.KEYCODE_F, 0, BrcTouchActivity.BTN_DANCE),
+        new KeyOption("W", "W", KeyEvent.KEYCODE_W, 0, -1),
+        new KeyOption("A", "A", KeyEvent.KEYCODE_A, 0, -1),
+        new KeyOption("S", "S", KeyEvent.KEYCODE_S, 0, -1),
+        new KeyOption("D", "D", KeyEvent.KEYCODE_D, 0, -1),
+        new KeyOption("J / Trick 1 (Native)", "T1", KeyEvent.KEYCODE_J, 0, BrcTouchActivity.BTN_TRICK1),
+        new KeyOption("K / Trick 2 (Native)", "T2", KeyEvent.KEYCODE_K, 0, BrcTouchActivity.BTN_TRICK2),
+        new KeyOption("L / Trick 3 (Native)", "T3", KeyEvent.KEYCODE_L, 0, BrcTouchActivity.BTN_TRICK3),
+        new KeyOption("Mouse Left (Click)", "M1", 0, MotionEvent.BUTTON_PRIMARY, -1),
+        new KeyOption("Mouse Right", "M2", 0, MotionEvent.BUTTON_SECONDARY, -1),
+        new KeyOption("Mouse Middle", "M3", 0, MotionEvent.BUTTON_TERTIARY, -1),
+        new KeyOption("Mouse Button 4", "M4", 0, MotionEvent.BUTTON_BACK, -1),
+        new KeyOption("R", "R", KeyEvent.KEYCODE_R, 0, -1),
+        new KeyOption("C", "C", KeyEvent.KEYCODE_C, 0, -1),
+        new KeyOption("V", "V", KeyEvent.KEYCODE_V, 0, -1),
+        new KeyOption("Z", "Z", KeyEvent.KEYCODE_Z, 0, -1),
+        new KeyOption("X", "X", KeyEvent.KEYCODE_X, 0, -1),
+        new KeyOption("G", "G", KeyEvent.KEYCODE_G, 0, -1),
+        new KeyOption("H", "H", KeyEvent.KEYCODE_H, 0, -1),
+        new KeyOption("I", "I", KeyEvent.KEYCODE_I, 0, -1),
+        new KeyOption("B", "B", KeyEvent.KEYCODE_B, 0, -1),
+        new KeyOption("N", "N", KeyEvent.KEYCODE_N, 0, -1),
+        new KeyOption("M", "M", KeyEvent.KEYCODE_M, 0, -1),
+        new KeyOption("1", "1", KeyEvent.KEYCODE_1, 0, -1),
+        new KeyOption("2", "2", KeyEvent.KEYCODE_2, 0, -1),
+        new KeyOption("3", "3", KeyEvent.KEYCODE_3, 0, -1),
+        new KeyOption("4", "4", KeyEvent.KEYCODE_4, 0, -1),
+        new KeyOption("5", "5", KeyEvent.KEYCODE_5, 0, -1),
     };
+
+    private static int inferVAction(int keyCode, String label) {
+        if (keyCode == KeyEvent.KEYCODE_SPACE) return BrcTouchActivity.BTN_JUMP;
+        if (keyCode == KeyEvent.KEYCODE_ENTER) return BrcTouchActivity.BTN_MENU_CONFIRM;
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE) return BrcTouchActivity.BTN_PAUSE;
+        if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT) return BrcTouchActivity.BTN_BOOST;
+        if (keyCode == KeyEvent.KEYCODE_CTRL_LEFT) return BrcTouchActivity.BTN_SLIDE;
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return BrcTouchActivity.BTN_PHONE_UP;
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return BrcTouchActivity.BTN_PHONE_DOWN;
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return BrcTouchActivity.BTN_PHONE_LEFT;
+        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return BrcTouchActivity.BTN_PHONE_RIGHT;
+        if (keyCode == KeyEvent.KEYCODE_E) return BrcTouchActivity.BTN_SPRAY;
+        if (keyCode == KeyEvent.KEYCODE_Q) return BrcTouchActivity.BTN_STYLE;
+        if (keyCode == KeyEvent.KEYCODE_F) return BrcTouchActivity.BTN_DANCE;
+        if (keyCode == KeyEvent.KEYCODE_J || "T1".equalsIgnoreCase(label)) return BrcTouchActivity.BTN_TRICK1;
+        if (keyCode == KeyEvent.KEYCODE_K || "T2".equalsIgnoreCase(label)) return BrcTouchActivity.BTN_TRICK2;
+        if (keyCode == KeyEvent.KEYCODE_L || "T3".equalsIgnoreCase(label)) return BrcTouchActivity.BTN_TRICK3;
+        return -1;
+    }
 
     private static class Btn {
         String label;
         float nx, ny, scale;
         int keyCode;
         int mouseBtn;
+        int vAction;
         int pid = -1;
 
-        Btn(String label, float nx, float ny, float scale, int keyCode, int mouseBtn) {
+        Btn(String label, float nx, float ny, float scale, int keyCode, int mouseBtn, int vAction) {
             this.label = label;
             this.nx = nx;
             this.ny = ny;
             this.scale = scale;
             this.keyCode = keyCode;
             this.mouseBtn = mouseBtn;
+            this.vAction = vAction;
         }
 
         float cx(int w) { return nx * w; }
@@ -168,6 +194,7 @@ public class TouchControlsView extends View {
     private final RectF fpsBtnRect = new RectF();
     private final RectF camBtnRect = new RectF();
     private final RectF savBtnRect = new RectF();
+    private final RectF modBtnRect = new RectF();
     private final RectF resetBtnRect = new RectF();
     private final RectF hudRect = new RectF();
 
@@ -186,6 +213,13 @@ public class TouchControlsView extends View {
     private int aspectIdx = 0;      // 0=Native, 1=16:9, 2=16:10, 3=4:3, 4=5:4, 5=21:9
     private int renderScalePct = 100;
     private boolean stretchDisplay = false;
+
+    private float modFov = 0f;
+    private float modSpeedMult = 1.0f;
+    private float modJumpMult = 1.0f;
+    private boolean modInfBoost = false;
+    private boolean modNoPolice = false;
+    private boolean modConfigPushed = false;
 
     private boolean stickEnabled = true;
     private float stickNx = 0.12f, stickNy = 0.77f, stickScale = 1.0f;
@@ -356,7 +390,7 @@ public class TouchControlsView extends View {
         hudTextPaint.setTextSize(unit * 0.23f);
         hudFpsPaint.setTextSize(unit * 0.23f);
 
-        float bw = unit * 0.86f, mw = unit * 1.02f, bh = unit * 0.46f, gap = unit * 0.07f, top = unit * 0.14f;
+        float bw = unit * 0.82f, mw = unit * 0.96f, bh = unit * 0.46f, gap = unit * 0.06f, top = unit * 0.14f;
         float cx = w * 0.5f;
         padToggleRect.set(cx - bw - gap * 0.5f, top, cx - gap * 0.5f, top + bh);
         editToggleRect.set(cx + gap * 0.5f, top, cx + bw + gap * 0.5f, top + bh);
@@ -368,7 +402,8 @@ public class TouchControlsView extends View {
 
         fpsBtnRect.set(editToggleRect.right + gap, top, editToggleRect.right + bw + gap, top + bh);
         camBtnRect.set(fpsBtnRect.right + gap, top, fpsBtnRect.right + bw + gap, top + bh);
-        resetBtnRect.set(camBtnRect.right + gap, top, camBtnRect.right + bw + gap, top + bh);
+        modBtnRect.set(camBtnRect.right + gap, top, camBtnRect.right + bw + gap, top + bh);
+        resetBtnRect.set(modBtnRect.right + gap, top, modBtnRect.right + bw + gap, top + bh);
 
         if (buttons.isEmpty()) {
             if (!loadLayout()) loadDefaultLayout();
@@ -394,29 +429,34 @@ public class TouchControlsView extends View {
         stickScale = 1.0f;
         camSens = 1.15f;
 
-        buttons.add(new Btn("\u25B2", 0.12f, 0.36f, 0.85f, KeyEvent.KEYCODE_DPAD_UP, 0));
-        buttons.add(new Btn("\u25BC", 0.12f, 0.54f, 0.85f, KeyEvent.KEYCODE_DPAD_DOWN, 0));
-        buttons.add(new Btn("\u25C0", 0.065f, 0.45f, 0.85f, KeyEvent.KEYCODE_DPAD_LEFT, 0));
-        buttons.add(new Btn("\u25B6", 0.175f, 0.45f, 0.85f, KeyEvent.KEYCODE_DPAD_RIGHT, 0));
+        buttons.add(new Btn("\u25B2", 0.12f, 0.36f, 0.85f, KeyEvent.KEYCODE_DPAD_UP, 0, BrcTouchActivity.BTN_PHONE_UP));
+        buttons.add(new Btn("\u25BC", 0.12f, 0.54f, 0.85f, KeyEvent.KEYCODE_DPAD_DOWN, 0, BrcTouchActivity.BTN_PHONE_DOWN));
+        buttons.add(new Btn("\u25C0", 0.065f, 0.45f, 0.85f, KeyEvent.KEYCODE_DPAD_LEFT, 0, BrcTouchActivity.BTN_PHONE_LEFT));
+        buttons.add(new Btn("\u25B6", 0.175f, 0.45f, 0.85f, KeyEvent.KEYCODE_DPAD_RIGHT, 0, BrcTouchActivity.BTN_PHONE_RIGHT));
 
-        buttons.add(new Btn("ESC", 0.065f, 0.11f, 0.90f, KeyEvent.KEYCODE_ESCAPE, 0));
-        buttons.add(new Btn("OK", 0.135f, 0.11f, 0.90f, KeyEvent.KEYCODE_ENTER, 0));
+        buttons.add(new Btn("ESC", 0.065f, 0.11f, 0.90f, KeyEvent.KEYCODE_ESCAPE, 0, BrcTouchActivity.BTN_PAUSE));
+        buttons.add(new Btn("OK", 0.135f, 0.11f, 0.90f, KeyEvent.KEYCODE_ENTER, 0, BrcTouchActivity.BTN_MENU_CONFIRM));
 
-        buttons.add(new Btn("JMP", 0.90f, 0.80f, 1.35f, KeyEvent.KEYCODE_SPACE, 0));
-        buttons.add(new Btn("BST", 0.80f, 0.83f, 1.05f, KeyEvent.KEYCODE_SHIFT_LEFT, 0));
-        buttons.add(new Btn("SLD", 0.81f, 0.65f, 1.05f, KeyEvent.KEYCODE_CTRL_LEFT, 0));
-        buttons.add(new Btn("SPR", 0.91f, 0.60f, 1.05f, KeyEvent.KEYCODE_E, 0));
-        buttons.add(new Btn("BRD", 0.72f, 0.74f, 0.95f, KeyEvent.KEYCODE_Q, 0));
-        buttons.add(new Btn("DNC", 0.72f, 0.56f, 0.95f, KeyEvent.KEYCODE_F, 0));
-        buttons.add(new Btn("T1", 0.82f, 0.47f, 0.95f, KeyEvent.KEYCODE_J, 0));
-        buttons.add(new Btn("T2", 0.91f, 0.42f, 0.95f, KeyEvent.KEYCODE_K, 0));
-        buttons.add(new Btn("T3", 0.73f, 0.38f, 0.95f, KeyEvent.KEYCODE_L, 0));
+        buttons.add(new Btn("JMP", 0.90f, 0.80f, 1.35f, KeyEvent.KEYCODE_SPACE, 0, BrcTouchActivity.BTN_JUMP));
+        buttons.add(new Btn("BST", 0.80f, 0.83f, 1.05f, KeyEvent.KEYCODE_SHIFT_LEFT, 0, BrcTouchActivity.BTN_BOOST));
+        buttons.add(new Btn("SLD", 0.81f, 0.65f, 1.05f, KeyEvent.KEYCODE_CTRL_LEFT, 0, BrcTouchActivity.BTN_SLIDE));
+        buttons.add(new Btn("SPR", 0.91f, 0.60f, 1.05f, KeyEvent.KEYCODE_E, 0, BrcTouchActivity.BTN_SPRAY));
+        buttons.add(new Btn("BRD", 0.72f, 0.74f, 0.95f, KeyEvent.KEYCODE_Q, 0, BrcTouchActivity.BTN_STYLE));
+        buttons.add(new Btn("DNC", 0.72f, 0.56f, 0.95f, KeyEvent.KEYCODE_F, 0, BrcTouchActivity.BTN_DANCE));
+        buttons.add(new Btn("T1", 0.82f, 0.47f, 0.95f, KeyEvent.KEYCODE_J, 0, BrcTouchActivity.BTN_TRICK1));
+        buttons.add(new Btn("T2", 0.91f, 0.42f, 0.95f, KeyEvent.KEYCODE_K, 0, BrcTouchActivity.BTN_TRICK2));
+        buttons.add(new Btn("T3", 0.73f, 0.38f, 0.95f, KeyEvent.KEYCODE_L, 0, BrcTouchActivity.BTN_TRICK3));
     }
 
     private void saveLayout() {
         try {
             JSONObject root = new JSONObject();
-            root.put("layoutVer", 2);
+            root.put("layoutVer", 3);
+            root.put("modFov", modFov);
+            root.put("modSpeedMult", modSpeedMult);
+            root.put("modJumpMult", modJumpMult);
+            root.put("modInfBoost", modInfBoost);
+            root.put("modNoPolice", modNoPolice);
             root.put("stickEnabled", stickEnabled);
             root.put("stickNx", stickNx);
             root.put("stickNy", stickNy);
@@ -439,6 +479,7 @@ public class TouchControlsView extends View {
                 o.put("scale", b.scale);
                 o.put("keyCode", b.keyCode);
                 o.put("mouseBtn", b.mouseBtn);
+                o.put("vAction", b.vAction);
                 arr.put(o);
             }
             root.put("buttons", arr);
@@ -471,19 +512,33 @@ public class TouchControlsView extends View {
             aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_LABELS.length - 1);
             renderScalePct = clampInt(root.optInt("renderScalePct", 100), 25, 100);
             stretchDisplay = root.optBoolean("stretchDisplay", false);
+            modFov = (float) root.optDouble("modFov", 0.0);
+            modSpeedMult = clamp((float) root.optDouble("modSpeedMult", 1.0), 1.0f, 2.5f);
+            modJumpMult = clamp((float) root.optDouble("modJumpMult", 1.0), 1.0f, 2.0f);
+            modInfBoost = root.optBoolean("modInfBoost", false);
+            modNoPolice = root.optBoolean("modNoPolice", false);
             JSONArray arr = root.getJSONArray("buttons");
             buttons.clear();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
+                String lbl = o.getString("label");
+                int kc = o.getInt("keyCode");
+                int mb = o.optInt("mouseBtn", 0);
+                int va = o.has("vAction") ? o.optInt("vAction", -1) : inferVAction(kc, lbl);
+                if (layoutVer < 3 && (va == BrcTouchActivity.BTN_TRICK1 || va == BrcTouchActivity.BTN_TRICK2 || va == BrcTouchActivity.BTN_TRICK3)) {
+                    mb = 0;
+                }
                 buttons.add(new Btn(
-                    o.getString("label"),
+                    lbl,
                     (float) o.getDouble("nx"),
                     (float) o.getDouble("ny"),
                     (float) o.optDouble("scale", 1.0),
-                    o.getInt("keyCode"),
-                    o.optInt("mouseBtn", 0)
+                    kc,
+                    mb,
+                    va
                 ));
             }
+            if (layoutVer < 3) saveLayout();
             return true;
         } catch (Exception ignored) {
             return false;
@@ -501,7 +556,13 @@ public class TouchControlsView extends View {
     }
 
     private void syncVirtualMode() {
-        boolean want = wantsVirtualController() && activity.isBridgeReady();
+        boolean ready = activity.isBridgeReady();
+        if (ready && !modConfigPushed) {
+            activity.applyModConfig(modFov, modInfBoost, modSpeedMult, modJumpMult, modNoPolice);
+            activity.autoLoadStartupPlugins();
+            modConfigPushed = true;
+        }
+        boolean want = wantsVirtualController() && ready;
         if (want != virtualEnabledState) {
             if (!want) {
                 setAnalogMove(0f, 0f);
@@ -512,7 +573,7 @@ public class TouchControlsView extends View {
         }
         boolean wantMouse = controlsVisible && !editMode
             && (inputMode == MODE_PC || (inputMode == MODE_HYBRID && !hybridUseStick))
-            && activity.isBridgeReady();
+            && ready;
         if (wantMouse != mouseHookState) {
             activity.resetCameraDelta();
             activity.setMouseHookEnabled(wantMouse);
@@ -652,6 +713,11 @@ public class TouchControlsView extends View {
             canvas.drawRoundRect(camBtnRect, 18f, 18f, bgPaint);
             canvas.drawRoundRect(camBtnRect, 18f, 18f, editStrokePaint);
             drawCenteredText(canvas, "CAM", camBtnRect.centerX(), camBtnRect.centerY());
+
+            boolean modsOn = (modFov >= 45f || modSpeedMult > 1.01f || modJumpMult > 1.01f || modInfBoost || modNoPolice);
+            canvas.drawRoundRect(modBtnRect, 18f, 18f, modsOn ? activePaint : bgPaint);
+            canvas.drawRoundRect(modBtnRect, 18f, 18f, editStrokePaint);
+            drawCenteredText(canvas, "MOD", modBtnRect.centerX(), modBtnRect.centerY());
 
             canvas.drawRoundRect(resetBtnRect, 18f, 18f, bgPaint);
             canvas.drawRoundRect(resetBtnRect, 18f, 18f, editStrokePaint);
@@ -794,6 +860,10 @@ public class TouchControlsView extends View {
                 }
                 if (camBtnRect.contains(x, y)) {
                     if (action == MotionEvent.ACTION_DOWN) showCamSensDialog();
+                    return true;
+                }
+                if (modBtnRect.contains(x, y)) {
+                    if (action == MotionEvent.ACTION_DOWN) showModDialog();
                     return true;
                 }
                 if (resetBtnRect.contains(x, y)) {
@@ -985,6 +1055,265 @@ public class TouchControlsView extends View {
         }
 
         return false;
+    }
+
+    private void showModDialog() {
+        ScrollView sv = new ScrollView(activity);
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (unit * 0.28f);
+        layout.setPadding(pad, pad, pad, pad);
+        sv.addView(layout);
+
+        Button musicBtn = new Button(activity);
+        int mCount = activity.listCustomMusicFiles().size();
+        musicBtn.setText("Своя музыка (.mp3 / .ogg / .wav) [" + mCount + "]");
+        musicBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showMusicModsDialog(); }
+        });
+        layout.addView(musicBtn);
+
+        Button bundlesBtn = new Button(activity);
+        int pCount = activity.loadModRegistry().size();
+        bundlesBtn.setText("Моды ассетов и плагины (.zip / Bundle / .so) [" + pCount + "]");
+        bundlesBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showBundleModsDialog(); }
+        });
+        layout.addView(bundlesBtn);
+
+        TextView hdr = new TextView(activity);
+        hdr.setText("\nЖивые моды (без перезапуска):");
+        hdr.setTextColor(0xFF9CDCFE);
+        layout.addView(hdr);
+
+        final int initFovProg = (modFov >= 50f) ? clampInt(Math.round(modFov) - 49, 1, 71) : 0;
+        final TextView fovTv = new TextView(activity);
+        fovTv.setText("FOV камеры: " + (initFovProg == 0 ? "Стандарт" : (49 + initFovProg) + "\u00B0"));
+        fovTv.setTextColor(0xFFFFFFFF);
+        layout.addView(fovTv);
+
+        final SeekBar fovSeek = new SeekBar(activity);
+        fovSeek.setMax(71);
+        fovSeek.setProgress(initFovProg);
+        fovSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean u) {
+                fovTv.setText("FOV камеры: " + (p == 0 ? "Стандарт" : (49 + p) + "\u00B0"));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) { }
+            @Override public void onStopTrackingTouch(SeekBar sb) { }
+        });
+        layout.addView(fovSeek);
+
+        final int initSpdProg = clampInt(Math.round((modSpeedMult - 1.0f) * 100f), 0, 150);
+        final TextView spdTv = new TextView(activity);
+        spdTv.setText(String.format(Locale.US, "Скорость движения: %.2fx", 1.0f + initSpdProg / 100f));
+        spdTv.setTextColor(0xFFFFFFFF);
+        layout.addView(spdTv);
+
+        final SeekBar spdSeek = new SeekBar(activity);
+        spdSeek.setMax(150);
+        spdSeek.setProgress(initSpdProg);
+        spdSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean u) {
+                spdTv.setText(String.format(Locale.US, "Скорость движения: %.2fx", 1.0f + p / 100f));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) { }
+            @Override public void onStopTrackingTouch(SeekBar sb) { }
+        });
+        layout.addView(spdSeek);
+
+        final int initJmpProg = clampInt(Math.round((modJumpMult - 1.0f) * 100f), 0, 100);
+        final TextView jmpTv = new TextView(activity);
+        jmpTv.setText(String.format(Locale.US, "Высота прыжка: %.2fx", 1.0f + initJmpProg / 100f));
+        jmpTv.setTextColor(0xFFFFFFFF);
+        layout.addView(jmpTv);
+
+        final SeekBar jmpSeek = new SeekBar(activity);
+        jmpSeek.setMax(100);
+        jmpSeek.setProgress(initJmpProg);
+        jmpSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean u) {
+                jmpTv.setText(String.format(Locale.US, "Высота прыжка: %.2fx", 1.0f + p / 100f));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) { }
+            @Override public void onStopTrackingTouch(SeekBar sb) { }
+        });
+        layout.addView(jmpSeek);
+
+        final CheckBox boostBox = new CheckBox(activity);
+        boostBox.setText("Бесконечный буст");
+        boostBox.setTextColor(0xFFFFFFFF);
+        boostBox.setChecked(modInfBoost);
+        layout.addView(boostBox);
+
+        final CheckBox policeBox = new CheckBox(activity);
+        policeBox.setText("Отключить полицию (No Police)");
+        policeBox.setTextColor(0xFFFFFFFF);
+        policeBox.setChecked(modNoPolice);
+        layout.addView(policeBox);
+
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Моды (MOD)")
+            .setView(sv)
+            .setPositiveButton("Применить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    int fp = fovSeek.getProgress();
+                    modFov = (fp == 0) ? 0f : (49f + fp);
+                    modSpeedMult = 1.0f + spdSeek.getProgress() / 100f;
+                    modJumpMult = 1.0f + jmpSeek.getProgress() / 100f;
+                    modInfBoost = boostBox.isChecked();
+                    modNoPolice = policeBox.isChecked();
+                    activity.applyModConfig(modFov, modInfBoost, modSpeedMult, modJumpMult, modNoPolice);
+                    modConfigPushed = true;
+                    saveLayout();
+                    invalidate();
+                }
+            })
+            .setNeutralButton("Сбросить всё", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    modFov = 0f;
+                    modSpeedMult = 1.0f;
+                    modJumpMult = 1.0f;
+                    modInfBoost = false;
+                    modNoPolice = false;
+                    activity.applyModConfig(0f, false, 1.0f, 1.0f, false);
+                    modConfigPushed = true;
+                    saveLayout();
+                    invalidate();
+                }
+            })
+            .setNegativeButton("Закрыть", null)
+            .show();
+    }
+
+    private void showMusicModsDialog() {
+        final List<File> tracks = activity.listCustomMusicFiles();
+        ScrollView sv = new ScrollView(activity);
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (unit * 0.28f);
+        layout.setPadding(pad, pad, pad, pad);
+        sv.addView(layout);
+
+        TextView info = new TextView(activity);
+        info.setText("Нажмите на трек, чтобы включить его в игре (.mp3 / .ogg / .wav).\n");
+        info.setTextColor(0xFFD0D7DE);
+        layout.addView(info);
+
+        Button nextBtn = new Button(activity);
+        nextBtn.setText("Следующий трек в плеере");
+        nextBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activity.skipMusicTrack(); }
+        });
+        layout.addView(nextBtn);
+
+        final AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Своя музыка (" + tracks.size() + ")")
+            .setView(sv)
+            .setPositiveButton("Добавить трек", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) { activity.launchMusicImport(); }
+            })
+            .setNegativeButton("Назад", null)
+            .create();
+
+        for (final File f : tracks) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            Button playBtn = new Button(activity);
+            playBtn.setText("\u25B6 " + f.getName());
+            playBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            playBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    activity.queueCustomMusicFile(f, true);
+                    Toast.makeText(activity, "Трек отправлен в плеер", Toast.LENGTH_SHORT).show();
+                }
+            });
+            Button delBtn = new Button(activity);
+            delBtn.setText("X");
+            delBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    f.delete();
+                    dlg.dismiss();
+                    showMusicModsDialog();
+                }
+            });
+            row.addView(playBtn);
+            row.addView(delBtn);
+            layout.addView(row);
+        }
+
+        if (tracks.isEmpty()) {
+            TextView empty = new TextView(activity);
+            empty.setText("\nСписок пуст. Нажмите «Добавить трек» ниже.");
+            empty.setTextColor(0xFF9CDCFE);
+            layout.addView(empty);
+        }
+        dlg.show();
+    }
+
+    private void showBundleModsDialog() {
+        List<BrcTouchActivity.ModEntry> packs = activity.loadModRegistry();
+        ScrollView sv = new ScrollView(activity);
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (unit * 0.28f);
+        layout.setPadding(pad, pad, pad, pad);
+        sv.addView(layout);
+
+        TextView info = new TextView(activity);
+        info.setText("Путь данных: " + activity.resolvePersistentRoot().getAbsolutePath()
+            + "/Assets\n\nПоддерживаются: Android AssetBundle замены (char_*, текстуры, шейдеры), .zip и ARM64 .so плагины.\n"
+            + "ПК-моды (.cbb / .dll) без портирования под Android IL2CPP не работают.\n");
+        info.setTextColor(0xFFD0D7DE);
+        layout.addView(info);
+
+        final AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Моды ассетов и .so (" + packs.size() + ")")
+            .setView(sv)
+            .setPositiveButton("Импорт (.zip / Bundle / .so)", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) { activity.launchModImport(); }
+            })
+            .setNeutralButton("Перезапустить игру", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) { activity.restartGame(); }
+            })
+            .setNegativeButton("Назад", null)
+            .create();
+
+        for (final BrcTouchActivity.ModEntry p : packs) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            CheckBox cb = new CheckBox(activity);
+            cb.setText(p.name + " [" + p.type + ", " + p.files.size() + "]");
+            cb.setTextColor(0xFFFFFFFF);
+            cb.setChecked(p.enabled);
+            cb.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override public void onCheckedChanged(CompoundButton bv, boolean checked) {
+                    activity.setModEnabled(p.id, checked);
+                    Toast.makeText(activity, "Перезапустите игру для применения ассетов", Toast.LENGTH_SHORT).show();
+                }
+            });
+            Button delBtn = new Button(activity);
+            delBtn.setText("X");
+            delBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    activity.deleteMod(p.id);
+                    dlg.dismiss();
+                    showBundleModsDialog();
+                }
+            });
+            row.addView(cb);
+            row.addView(delBtn);
+            layout.addView(row);
+        }
+
+        if (packs.isEmpty()) {
+            TextView empty = new TextView(activity);
+            empty.setText("Моды ещё не установлены.");
+            empty.setTextColor(0xFF9CDCFE);
+            layout.addView(empty);
+        }
+        dlg.show();
     }
 
     private void showSavesDialog() {
@@ -1257,7 +1586,7 @@ public class TouchControlsView extends View {
                     String lbl = labelInput.getText().toString().trim();
                     if (lbl.isEmpty()) lbl = opt.defaultLabel;
                     float sc = (50 + sizeSeek.getProgress()) / 100f;
-                    buttons.add(new Btn(lbl, 0.50f, 0.50f, sc, opt.keyCode, opt.mouseBtn));
+                    buttons.add(new Btn(lbl, 0.50f, 0.50f, sc, opt.keyCode, opt.mouseBtn, opt.vAction));
                     saveLayout();
                     invalidate();
                 }
@@ -1280,7 +1609,7 @@ public class TouchControlsView extends View {
         spinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, KEY_OPTIONS));
         int currentIdx = 0;
         for (int i = 0; i < KEY_OPTIONS.length; i++) {
-            if (KEY_OPTIONS[i].keyCode == b.keyCode && KEY_OPTIONS[i].mouseBtn == b.mouseBtn) {
+            if (KEY_OPTIONS[i].keyCode == b.keyCode && KEY_OPTIONS[i].mouseBtn == b.mouseBtn && KEY_OPTIONS[i].vAction == b.vAction) {
                 currentIdx = i;
                 break;
             }
@@ -1320,6 +1649,7 @@ public class TouchControlsView extends View {
                     KeyOption opt = (KeyOption) spinner.getSelectedItem();
                     b.keyCode = opt.keyCode;
                     b.mouseBtn = opt.mouseBtn;
+                    b.vAction = opt.vAction;
                     String lbl = labelInput.getText().toString().trim();
                     if (!lbl.isEmpty()) b.label = lbl;
                     b.scale = (50 + sizeSeek.getProgress()) / 100f;
@@ -1484,6 +1814,16 @@ public class TouchControlsView extends View {
     }
 
     private void pressBtn(Btn b, boolean down) {
+        boolean ready = activity.isBridgeReady();
+        if (ready && (inputMode == MODE_HYBRID || inputMode == MODE_GAMEPAD)) {
+            boolean isTrick = (b.vAction == BrcTouchActivity.BTN_TRICK1
+                || b.vAction == BrcTouchActivity.BTN_TRICK2
+                || b.vAction == BrcTouchActivity.BTN_TRICK3);
+            if (isTrick || (inputMode == MODE_GAMEPAD && b.vAction >= 0)) {
+                activity.setVirtualButton(b.vAction, down);
+                return;
+            }
+        }
         if (b.keyCode != 0) activity.sendKey(b.keyCode, down);
         if (b.mouseBtn != 0) activity.sendMouseButton(b.mouseBtn, down);
     }
