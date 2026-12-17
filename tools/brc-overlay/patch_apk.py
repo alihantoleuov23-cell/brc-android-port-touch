@@ -5,6 +5,13 @@ import zipfile
 
 GATE_RET = bytes.fromhex("c0035fd6")
 
+PATCH_TARGETS = [
+    ("Reptile", "GameInput", "ApplyAndroidTouchCameraGate"),
+    ("Reptile.AndroidPort", "AndroidSafeArea", "AttachTo"),
+    ("Reptile.AndroidPort", "AndroidSafeArea", "Apply"),
+    ("Reptile.AndroidPort", "AndroidSafeArea", "ApplyInternal"),
+]
+
 FORCE_STORED = {
     "resources.arsc",
     "assets/Assets/common_game_shaders",
@@ -13,7 +20,11 @@ FORCE_STORED = {
 }
 
 
-def find_gate_offset(so_data: bytes, meta_data: bytes) -> tuple[int, int, int]:
+def find_method_offsets(
+    so_data: bytes,
+    meta_data: bytes,
+    targets: list[tuple[str, str, str]],
+) -> dict[tuple[str, str, str], tuple[int, int, int]]:
     hdr = struct.unpack_from("<64I", meta_data, 0)
     if hdr[0] != 0xFAB11BAF or hdr[1] != 29:
         raise RuntimeError(f"Unsupported global-metadata: magic=0x{hdr[0]:x} ver={hdr[1]}")
@@ -41,27 +52,40 @@ def find_gate_offset(so_data: bytes, meta_data: bytes) -> tuple[int, int, int]:
     if type_start is None:
         raise RuntimeError("Assembly-CSharp.dll image not found in global-metadata.dat")
 
-    game_input_type = None
+    wanted_types = {(ns, cls) for ns, cls, _ in targets}
+    type_map: dict[tuple[str, str], int] = {}
     for t in range(type_start, type_start + type_count):
         name_idx, ns_idx = struct.unpack_from("<2I", meta_data, type_off + t * 88)
-        if get_str(name_idx) == "GameInput" and get_str(ns_idx) == "Reptile":
-            game_input_type = t
-            break
-    if game_input_type is None:
-        raise RuntimeError("Reptile.GameInput type not found in global-metadata.dat")
+        key = (get_str(ns_idx), get_str(name_idx))
+        if key in wanted_types:
+            type_map[key] = t
+            if len(type_map) == len(wanted_types):
+                break
+    for ns, cls in wanted_types:
+        if (ns, cls) not in type_map:
+            raise RuntimeError(f"{ns}.{cls} type not found in global-metadata.dat")
 
-    token = None
+    by_decl: dict[int, list[tuple[str, str, str]]] = {}
+    for ns, cls, meth in targets:
+        by_decl.setdefault(type_map[(ns, cls)], []).append((ns, cls, meth))
+
+    tokens: dict[tuple[str, str, str], int] = {}
     meth_count = meth_sz // 32
     for m in range(meth_count):
         off = meth_off + m * 32
         decl = struct.unpack_from("<i", meta_data, off + 4)[0]
-        if decl == game_input_type:
+        if decl in by_decl:
             name_idx = struct.unpack_from("<I", meta_data, off)[0]
-            if get_str(name_idx) == "ApplyAndroidTouchCameraGate":
-                token = struct.unpack_from("<I", meta_data, off + 20)[0]
-                break
-    if token is None or (token >> 24) != 0x06:
-        raise RuntimeError(f"ApplyAndroidTouchCameraGate method token invalid: {token}")
+            mname = get_str(name_idx)
+            for key in by_decl[decl]:
+                if key[2] == mname:
+                    token = struct.unpack_from("<I", meta_data, off + 20)[0]
+                    if (token >> 24) != 0x06:
+                        raise RuntimeError(f"{key[0]}.{key[1]}::{key[2]} method token invalid: {token}")
+                    tokens[key] = token
+    for ns, cls, meth in targets:
+        if (ns, cls, meth) not in tokens:
+            raise RuntimeError(f"{ns}.{cls}::{meth} method not found in global-metadata.dat")
 
     if so_data[:4] != b"\x7fELF" or so_data[4] != 2:
         raise RuntimeError("libil2cpp.so is not ELF64")
@@ -152,20 +176,23 @@ def find_gate_offset(so_data: bytes, meta_data: bytes) -> tuple[int, int, int]:
     if mp_va is None:
         raise RuntimeError("Assembly-CSharp CodeGenModule not found in libil2cpp.so")
 
-    rid_idx = (token & 0x00FFFFFF) - 1
-    if not (0 <= rid_idx < cgm_method_count):
-        raise RuntimeError(f"Method RID index {rid_idx} out of range (0..{cgm_method_count})")
+    results: dict[tuple[str, str, str], tuple[int, int, int]] = {}
+    for key, token in tokens.items():
+        rid_idx = (token & 0x00FFFFFF) - 1
+        if not (0 <= rid_idx < cgm_method_count):
+            raise RuntimeError(f"Method RID index {rid_idx} out of range (0..{cgm_method_count})")
 
-    slot_va = mp_va + rid_idx * 8
-    func_va = relocs.get(slot_va)
-    if func_va is None:
-        func_va = struct.unpack_from("<Q", so_data, va_to_fo(slot_va))[0]
+        slot_va = mp_va + rid_idx * 8
+        func_va = relocs.get(slot_va)
+        if func_va is None:
+            func_va = struct.unpack_from("<Q", so_data, va_to_fo(slot_va))[0]
 
-    if not is_exec_va(func_va) or not any(va <= func_va < va + sz for _, va, sz in exec_secs):
-        raise RuntimeError(f"Resolved VA 0x{func_va:x} is outside executable ELF sections")
+        if not is_exec_va(func_va) or not any(va <= func_va < va + sz for _, va, sz in exec_secs):
+            raise RuntimeError(f"Resolved VA 0x{func_va:x} is outside executable ELF sections")
 
-    func_fo = va_to_fo(func_va)
-    return token, func_va, func_fo
+        func_fo = va_to_fo(func_va)
+        results[key] = (token, func_va, func_fo)
+    return results
 
 
 def cmd_prepare(decoded_dir: str) -> None:
@@ -189,17 +216,18 @@ def cmd_prepare(decoded_dir: str) -> None:
     with open(meta_path, "rb") as f:
         meta_data = f.read()
 
-    token, func_va, func_fo = find_gate_offset(bytes(so_data), meta_data)
-    orig = bytes(so_data[func_fo:func_fo + 4])
-    if orig == GATE_RET:
-        raise RuntimeError(f"Function at fo=0x{func_fo:x} is already RET")
-    so_data[func_fo:func_fo + 4] = GATE_RET
+    offsets = find_method_offsets(bytes(so_data), meta_data, PATCH_TARGETS)
+    for (ns, cls, meth), (token, func_va, func_fo) in offsets.items():
+        orig = bytes(so_data[func_fo:func_fo + 4])
+        if orig == GATE_RET:
+            raise RuntimeError(f"{ns}.{cls}::{meth} at fo=0x{func_fo:x} is already RET")
+        so_data[func_fo:func_fo + 4] = GATE_RET
+        print(
+            f"Patched {ns}.{cls}::{meth} token=0x{token:08x} "
+            f"va=0x{func_va:x} fo=0x{func_fo:x}: {orig.hex()} -> {GATE_RET.hex()}"
+        )
     with open(so_path, "wb") as f:
         f.write(so_data)
-    print(
-        f"Patched ApplyAndroidTouchCameraGate token=0x{token:08x} "
-        f"va=0x{func_va:x} fo=0x{func_fo:x}: {orig.hex()} -> {GATE_RET.hex()}"
-    )
 
 
 def cmd_finalize(rebuilt_apk: str, classes2_dex: str, orig_apk: str, out_apk: str) -> None:
@@ -259,12 +287,13 @@ def cmd_verify(apk_path: str) -> None:
 
         so_data = z.read("lib/arm64-v8a/libil2cpp.so")
         meta_data = z.read("assets/bin/Data/Managed/Metadata/global-metadata.dat")
-        token, func_va, func_fo = find_gate_offset(so_data, meta_data)
-        actual = so_data[func_fo:func_fo + 4]
-        if actual != GATE_RET:
-            raise RuntimeError(
-                f"libil2cpp.so token=0x{token:08x} @ fo=0x{func_fo:x} = {actual.hex()}, expected {GATE_RET.hex()}"
-            )
+        offsets = find_method_offsets(so_data, meta_data, PATCH_TARGETS)
+        for (ns, cls, meth), (token, func_va, func_fo) in offsets.items():
+            actual = so_data[func_fo:func_fo + 4]
+            if actual != GATE_RET:
+                raise RuntimeError(
+                    f"libil2cpp.so {ns}.{cls}::{meth} token=0x{token:08x} @ fo=0x{func_fo:x} = {actual.hex()}, expected {GATE_RET.hex()}"
+                )
 
         for stored in FORCE_STORED:
             if stored in names:
@@ -272,7 +301,11 @@ def cmd_verify(apk_path: str) -> None:
                 if info.compress_type != zipfile.ZIP_STORED:
                     raise RuntimeError(f"{stored} must be ZIP_STORED (got {info.compress_type})")
 
-    print(f"VERIFY PASS: {apk_path} (gate patched @ fo=0x{func_fo:x}, va=0x{func_va:x}, libbrcoverlay.so ok)")
+    summary = ", ".join(
+        f"{cls}.{meth}@0x{fo:x}"
+        for (_, cls, meth), (_, _, fo) in offsets.items()
+    )
+    print(f"VERIFY PASS: {apk_path} ({summary}, libbrcoverlay.so ok)")
 
 
 if __name__ == "__main__":
