@@ -580,7 +580,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 try {
                     android.view.Window w = getWindow();
                     if (w == null) return;
-                    if (Build.VERSION.SDK_INT >= 23) {
+                    if (android.os.Build.VERSION.SDK_INT >= 23) {
                         android.view.WindowManager.LayoutParams lp = w.getAttributes();
                         int wantModeId = 0;
                         float targetHz = (targetFps < 0) ? 240f : (float) targetFps;
@@ -610,7 +610,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                             w.setAttributes(lp);
                         }
                     }
-                    if (Build.VERSION.SDK_INT >= 30 && mUnityPlayer != null) {
+                    if (android.os.Build.VERSION.SDK_INT >= 30 && mUnityPlayer != null) {
                         SurfaceView sv = findSurfaceView(mUnityPlayer);
                         if (sv != null && sv.getHolder() != null && sv.getHolder().getSurface() != null) {
                             android.view.Surface surf = sv.getHolder().getSurface();
