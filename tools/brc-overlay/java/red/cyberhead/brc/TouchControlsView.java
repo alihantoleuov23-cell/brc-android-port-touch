@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -232,6 +233,8 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
     private int m3OnPrimary = 0xFF221D4A;
     private final Paint hudDotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint topTextActivePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint zoneGuidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint camHandleTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private int inputMode = MODE_HYBRID;
     private boolean langEn = !"ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
@@ -313,6 +316,8 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
 
     private boolean stickEnabled = true;
     private float stickNx = 0.151f, stickNy = 0.748f, stickScale = 1.10f;
+    private boolean stickExpandHit = true;
+    private int stickHitPct = 185;
     private float knobX, knobY;
     private int stickPid = -1;
     private boolean wHeld, aHeld, sHeld, dHeld;
@@ -321,6 +326,7 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
     private float camLastX, camLastY;
     private float camSens = 2.20f;
     private float camBoost = 1.90f;
+    private int camZoneLeftPct = 32;
     private float pendingCamDx = 0f, pendingCamDy = 0f;
     private float smoothCamX = 0f, smoothCamY = 0f;
     private long lastCamMoveMs = 0L;
@@ -333,6 +339,7 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
 
     private int editPid = -1;
     private boolean editDraggingStick = false;
+    private boolean editDraggingCamLine = false;
     private Btn editDraggingBtn = null;
     private float editDownX, editDownY, editStartNx, editStartNy;
     private boolean editMoved = false;
@@ -416,6 +423,13 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
         topTextActivePaint.setColor(m3OnPrimary);
         topTextActivePaint.setTypeface(M3Ui.TF_BOLD);
         topTextActivePaint.setTextAlign(Paint.Align.CENTER);
+
+        zoneGuidePaint.setColor((0x9E << 24) | (m3Primary & 0x00FFFFFF));
+        zoneGuidePaint.setStyle(Paint.Style.STROKE);
+
+        camHandleTextPaint.setColor(0xFFF3EFF8);
+        camHandleTextPaint.setTypeface(M3Ui.TF_BOLD);
+        camHandleTextPaint.setTextAlign(Paint.Align.CENTER);
 
         hudBgPaint.setColor(0xC41A1821);
         hudBgPaint.setStyle(Paint.Style.FILL);
@@ -505,16 +519,24 @@ cachedRamW=hudTextPaint.measureText(cachedRamStr);
 }
 }
 
-    private boolean isInMenuState() {
-        return uiState == BrcTouchActivity.UI_STATE_MENU || uiState == BrcTouchActivity.UI_STATE_TITLE;
-    }
-
     private boolean isInSequenceState() {
         return uiState == BrcTouchActivity.UI_STATE_SEQUENCE;
     }
 
+    private boolean isGameplayState() {
+        return uiState == BrcTouchActivity.UI_STATE_GAMEPLAY;
+    }
+
     private boolean isControlsActive() {
-        return controlsVisible && !gamepadAutoHidden && (editMode || (!isInMenuState() && !isInSequenceState()));
+        return controlsVisible && !gamepadAutoHidden && (editMode || isGameplayState());
+    }
+
+    private float camZoneLeftX() {
+        return viewW * (clampInt(camZoneLeftPct, 0, 75) / 100f);
+    }
+
+    private boolean isTouchCameraAllowed(float x) {
+        return !editMode && controlsVisible && !gamepadAutoHidden && isGameplayState() && x >= camZoneLeftX();
     }
 
     void onPhysicalGamepadInput() {
@@ -589,6 +611,7 @@ cachedRamW=hudTextPaint.measureText(cachedRamStr);
     private float stickCx() { return stickNx * viewW; }
     private float stickCy() { return stickNy * viewH; }
     private float stickR() { return unit * 1.40f * stickScale; }
+    private float stickHitR() { return stickR() * (stickExpandHit ? (clampInt(stickHitPct, 120, 260) / 100f) : 1.10f); }
     private float knobR() { return unit * 0.50f * stickScale; }
 
     @Override
@@ -602,6 +625,9 @@ cachedRamW=hudTextPaint.measureText(cachedRamStr);
         strokePaint.setStrokeWidth(Math.max(2f, unit * 0.028f));
         padStrokePaint.setStrokeWidth(Math.max(2f, unit * 0.028f));
         editStrokePaint.setStrokeWidth(Math.max(3f, unit * 0.04f));
+        zoneGuidePaint.setStrokeWidth(Math.max(2f, unit * 0.032f));
+        zoneGuidePaint.setPathEffect(new DashPathEffect(new float[] { Math.max(6f, unit * 0.16f), Math.max(4f, unit * 0.11f) }, 0f));
+        camHandleTextPaint.setTextSize(unit * 0.21f);
         knobRingPaint.setStrokeWidth(Math.max(2f, unit * 0.025f));
 btnStrokePaint.setStrokeWidth(strokePaint.getStrokeWidth());btnKnobRingPaint.setStrokeWidth(knobRingPaint.getStrokeWidth());
         textPaint.setTextSize(unit * 0.23f);
@@ -658,8 +684,11 @@ Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hf
         stickNx = 0.151f;
         stickNy = 0.748f;
         stickScale = 1.10f;
+        stickExpandHit = true;
+        stickHitPct = 185;
         camSens = 2.20f;
         camBoost = 1.90f;
+        camZoneLeftPct = 32;
         camInvertY = false;
         hybridUseStick = false;
         btnGlobalScale = 1.18f;
@@ -701,8 +730,11 @@ Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hf
             root.put("stickNx", stickNx);
             root.put("stickNy", stickNy);
             root.put("stickScale", stickScale);
+            root.put("stickExpandHit", stickExpandHit);
+            root.put("stickHitPct", stickHitPct);
             root.put("camSens", camSens);
             root.put("camBoost", camBoost);
+            root.put("camZoneLeftPct", camZoneLeftPct);
             root.put("inputMode", inputMode);
             root.put("lang", langEn ? "en" : "ru");
             root.put("showHud", showHud);
@@ -753,9 +785,12 @@ Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hf
             stickNx = (float) root.optDouble("stickNx", 0.151);
             stickNy = (float) root.optDouble("stickNy", 0.748);
             stickScale = (float) root.optDouble("stickScale", 1.10);
+            stickExpandHit = root.optBoolean("stickExpandHit", true);
+            stickHitPct = clampInt(root.optInt("stickHitPct", 185), 120, 260);
             int layoutVer = root.optInt("layoutVer", 1);
             camSens = (float) root.optDouble("camSens", 2.20);
             camBoost = (float) root.optDouble("camBoost", 1.90);
+            camZoneLeftPct = clampInt(root.optInt("camZoneLeftPct", 32), 0, 75);
             if (layoutVer < 2) {
                 camSens = clamp(camSens * (9.5f / 34.0f), 0.70f, 1.80f);
                 camBoost = 1.00f;
@@ -850,7 +885,7 @@ Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hf
             activity.setVirtualEnabled(want);
             virtualEnabledState = want;
         }
-        boolean wantMouse = isControlsActive() && !editMode
+        boolean wantMouse = isGameplayState() && controlsVisible && !gamepadAutoHidden && !editMode
             && (inputMode == MODE_PC || (inputMode == MODE_HYBRID && !hybridUseStick))
             && ready;
         if (wantMouse != mouseHookState) {
@@ -1012,12 +1047,30 @@ Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hf
 
         if (stickEnabled) {
             float scx = stickCx(), scy = stickCy(), sr = stickR(), kr = knobR();
+            if ((editMode || btnOptPreview) && stickExpandHit) {
+                canvas.drawCircle(scx, scy, stickHitR(), zoneGuidePaint);
+            }
             canvas.drawCircle(scx, scy, sr, fill);
             canvas.drawCircle(scx, scy, sr, st);
             float kx = editMode ? scx : knobX;
             float ky = editMode ? scy : knobY;
             canvas.drawCircle(kx, ky, kr, stickPid!=-1?btnActivePaint:btnKnobPaint);
             canvas.drawCircle(kx, ky, kr, btnKnobRingPaint);
+        }
+        if (editMode && !btnOptPreview) {
+            float camX = camZoneLeftX();
+            float lineTop = padToggleRect.bottom + unit * 0.14f;
+            float lineBot = viewH - unit * 0.12f;
+            if (camZoneLeftPct > 0) {
+                canvas.drawLine(camX, lineTop, camX, lineBot, zoneGuidePaint);
+            }
+            float hw = unit * 0.86f, hh = unit * 0.42f;
+            float hcx = clamp(camX, hw * 0.5f + unit * 0.08f, viewW - hw * 0.5f - unit * 0.08f);
+            float hcy = viewH * 0.50f;
+            tmpArcRect.set(hcx - hw * 0.5f, hcy - hh * 0.5f, hcx + hw * 0.5f, hcy + hh * 0.5f);
+            canvas.drawRoundRect(tmpArcRect, hh * 0.5f, hh * 0.5f, editDraggingCamLine ? activePaint : bgPaint);
+            canvas.drawRoundRect(tmpArcRect, hh * 0.5f, hh * 0.5f, editStrokePaint);
+            drawCenteredText(canvas, "\u2194 " + camZoneLeftPct + "%", hcx, hcy, editDraggingCamLine ? topTextActivePaint : camHandleTextPaint);
         }
 
         for (Btn b : buttons) {
@@ -1219,11 +1272,29 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                     if (stickEnabled && dist(x, y, stickCx(), stickCy()) <= stickR() * 1.15f) {
                         editPid = pid;
                         editDraggingStick = true;
+                        editDraggingCamLine = false;
                         editDraggingBtn = null;
                         editDownX = x;
                         editDownY = y;
                         editStartNx = stickNx;
                         editStartNy = stickNy;
+                        editMoved = false;
+                        invalidate();
+                        return true;
+                    }
+                    float camX = camZoneLeftX();
+                    float hw = unit * 0.86f, hh = unit * 0.42f;
+                    float hcx = clamp(camX, hw * 0.5f + unit * 0.08f, viewW - hw * 0.5f - unit * 0.08f);
+                    float hcy = viewH * 0.50f;
+                    boolean onHandle = Math.abs(x - hcx) <= hw * 0.65f && Math.abs(y - hcy) <= hh * 0.85f;
+                    boolean onLine = camZoneLeftPct > 0 && y > padToggleRect.bottom + unit * 0.10f && Math.abs(x - camX) <= unit * 0.28f;
+                    if (onHandle || onLine) {
+                        editPid = pid;
+                        editDraggingCamLine = true;
+                        editDraggingStick = false;
+                        editDraggingBtn = null;
+                        editDownX = x;
+                        editDownY = y;
                         editMoved = false;
                         invalidate();
                         return true;
@@ -1234,7 +1305,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
 
             if (!isControlsActive()) return false;
 
-            if (stickEnabled && stickPid == -1 && dist(x, y, stickCx(), stickCy()) <= stickR() * 1.35f) {
+            if (stickEnabled && stickPid == -1 && dist(x, y, stickCx(), stickCy()) <= stickR() * 1.05f) {
                 stickPid = pid;
                 syncVirtualMode();
                 updateStick(x, y);
@@ -1242,7 +1313,8 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 return true;
             }
 
-            for (Btn b : buttons) {
+            for (int i = buttons.size() - 1; i >= 0; i--) {
+                Btn b = buttons.get(i);
                 if (b.pid == -1 && dist(x, y, b.cx(viewW), b.cy(viewH)) <= b.r(unit)*btnGlobalScale*1.18f) {
                     b.pid = pid;vibrateBtn(vibeStrength);
                     pressBtn(b, true);
@@ -1251,7 +1323,15 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 }
             }
 
-            if (camPid == -1) {
+            if (stickEnabled && stickPid == -1 && dist(x, y, stickCx(), stickCy()) <= stickHitR()) {
+                stickPid = pid;
+                syncVirtualMode();
+                updateStick(x, y);
+                invalidate();
+                return true;
+            }
+
+            if (camPid == -1 && isTouchCameraAllowed(x)) {
                 camPid = pid;
                 camLastX = x;
                 camLastY = y;
@@ -1261,8 +1341,9 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 long now = SystemClock.uptimeMillis();
                 lastCamMoveMs = now;
                 prevCamEventMs = now;
+                return true;
             }
-            return true;
+            return false;
         }
 
         if (action == MotionEvent.ACTION_MOVE) {
@@ -1273,16 +1354,20 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                     float y = e.getY(eIdx);
                     if (dist(x, y, editDownX, editDownY) > unit * 0.14f) editMoved = true;
                     if (editMoved) {
-                        float nx = clamp(editStartNx + (x - editDownX) / viewW, 0.03f, 0.97f);
-                        float ny = clamp(editStartNy + (y - editDownY) / viewH, 0.05f, 0.95f);
-                        if (editDraggingStick) {
-                            stickNx = nx;
-                            stickNy = ny;
-                            knobX = stickCx();
-                            knobY = stickCy();
-                        } else if (editDraggingBtn != null) {
-                            editDraggingBtn.nx = nx;
-                            editDraggingBtn.ny = ny;
+                        if (editDraggingCamLine) {
+                            camZoneLeftPct = clampInt(Math.round((x / Math.max(1f, viewW)) * 100f), 0, 75);
+                        } else {
+                            float nx = clamp(editStartNx + (x - editDownX) / viewW, 0.03f, 0.97f);
+                            float ny = clamp(editStartNy + (y - editDownY) / viewH, 0.05f, 0.95f);
+                            if (editDraggingStick) {
+                                stickNx = nx;
+                                stickNy = ny;
+                                knobX = stickCx();
+                                knobY = stickCy();
+                            } else if (editDraggingBtn != null) {
+                                editDraggingBtn.nx = nx;
+                                editDraggingBtn.ny = ny;
+                            }
                         }
                         invalidate();
                     }
@@ -1316,6 +1401,12 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             }
 
             if (camPid != -1) {
+                if (!isGameplayState()) {
+                    camPid = -1;
+                    smoothCamX = 0f;
+                    smoothCamY = 0f;
+                    setAnalogCamera(0f, 0f);
+                } else {
                 int cIdx = e.findPointerIndex(camPid);
                 if (cIdx >= 0) {
                     float x = e.getX(cIdx);
@@ -1342,6 +1433,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                         prevCamEventMs = now;
                     }
                 }
+                }
             }
             boolean swept = false;
             for (Btn b : buttons) {
@@ -1360,12 +1452,15 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 boolean wasTap = !editMoved;
                 Btn tappedBtn = editDraggingBtn;
                 boolean tappedStick = editDraggingStick;
+                boolean tappedCamLine = editDraggingCamLine;
                 editPid = -1;
                 editDraggingBtn = null;
                 editDraggingStick = false;
+                editDraggingCamLine = false;
                 if (wasTap) {
                     if (tappedBtn != null) showEditButtonDialog(tappedBtn);
                     else if (tappedStick) showEditStickDialog();
+                    else if (tappedCamLine) showCamSensDialog();
                 } else {
                     saveLayout();
                 }
@@ -1415,13 +1510,14 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 }
             }
             if (handled) invalidate();
-            return handled || isControlsActive();
+            return handled;
         }
 
         if (action == MotionEvent.ACTION_CANCEL) {
             editPid = -1;
             editDraggingBtn = null;
             editDraggingStick = false;
+            editDraggingCamLine = false;
             camPid = -1;
             uiHandler.removeCallbacks(camStopRunnable);
             releaseAll();
@@ -2244,8 +2340,8 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
 
     private void showBtnOptionsDialog() {
         final float oS = btnGlobalScale;
-        final int oA = uiAlphaPct, oV = vibeStrength;
-        final boolean oH = showKeyHints, oG = autoHideGamepad;
+        final int oA = uiAlphaPct, oV = vibeStrength, oSHP = stickHitPct;
+        final boolean oH = showKeyHints, oG = autoHideGamepad, oSE = stickExpandHit;
         btnOptPreview = true;
         invalidate();
 
@@ -2298,9 +2394,38 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         final M3Ui.SwitchRow cbG = new M3Ui.SwitchRow(activity, tr("Авто-скрытие при геймпаде", "Auto-hide on Gamepad"), null, oG);
         layout.addView(cbG);
 
+        final int initSHP = clampInt(oSHP - 120, 0, 140);
+        final M3Ui.SliderHolder hSH = M3Ui.sliderCard(activity, tr("Радиус захвата стика: ", "Stick Hit Radius: ") + (120 + initSHP) + "%", 140, initSHP, null);
+        hSH.slider.setOnSliderChangeListener(new M3Ui.OnSliderChangeListener() {
+            @Override public void onProgressChanged(M3Ui.SliderView sb, int pr, boolean u) {
+                stickHitPct = 120 + pr;
+                hSH.label.setText(tr("Радиус захвата стика: ", "Stick Hit Radius: ") + stickHitPct + "%");
+                invalidate();
+            }
+            @Override public void onStopTrackingTouch(M3Ui.SliderView sb) { }
+        });
+        hSH.card.setVisibility(oSE ? View.VISIBLE : View.GONE);
+
+        final M3Ui.SwitchRow cbSE = new M3Ui.SwitchRow(
+            activity,
+            tr("Увеличенная зона стика", "Expanded Stick Hit Zone"),
+            tr("Невидимый радиус захвата вокруг стика", "Invisible grab radius around stick"),
+            oSE
+        );
+        cbSE.setOnCheckedChangeListener(new M3Ui.OnCheckedListener() {
+            @Override public void onCheckedChanged(M3Ui.SwitchRow b, boolean c) {
+                stickExpandHit = c;
+                hSH.card.setVisibility(c ? View.VISIBLE : View.GONE);
+                invalidate();
+            }
+        });
+        layout.addView(cbSE);
+        layout.addView(hSH.card);
+
         final Runnable rst = new Runnable() {
             @Override public void run() {
                 btnGlobalScale = oS; uiAlphaPct = oA; vibeStrength = oV; showKeyHints = oH; autoHideGamepad = oG;
+                stickExpandHit = oSE; stickHitPct = oSHP;
                 btnOptPreview = false; applyBtnStyle(); invalidate();
             }
         };
@@ -2315,6 +2440,8 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                     vibeStrength = hV.slider.getProgress();
                     showKeyHints = cbH.isChecked();
                     autoHideGamepad = cbG.isChecked();
+                    stickExpandHit = cbSE.isChecked();
+                    stickHitPct = 120 + hSH.slider.getProgress();
                     if (!autoHideGamepad) gamepadAutoHidden = false;
                     btnOptPreview = false;
                     applyBtnStyle();
@@ -2326,6 +2453,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             .setNeutralButton(tr("Сброс", "Reset"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     btnGlobalScale = 1.18f; uiAlphaPct = 100; vibeStrength = 45;
+                    stickExpandHit = true; stickHitPct = 185;
                     btnOptPreview = false; showKeyHints = true; autoHideGamepad = true;
                     applyBtnStyle(); saveLayout(); invalidate();
                 }
@@ -2371,6 +2499,23 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         });
         layout.addView(boostH.card);
 
+        final int initZone = clampInt(camZoneLeftPct, 0, 75);
+        final M3Ui.SliderHolder zoneH = M3Ui.sliderCard(
+            activity,
+            initZone == 0 ? tr("Левая граница тач-камеры: весь экран (0%)", "Touch Camera Left Edge: Full screen (0%)")
+                          : tr("Левая граница тач-камеры: от ", "Touch Camera Left Edge: from ") + initZone + "%",
+            75, initZone, null
+        );
+        zoneH.slider.setOnSliderChangeListener(new M3Ui.OnSliderChangeListener() {
+            @Override public void onProgressChanged(M3Ui.SliderView sb, int p, boolean fromUser) {
+                zoneH.label.setText(p == 0
+                    ? tr("Левая граница тач-камеры: весь экран (0%)", "Touch Camera Left Edge: Full screen (0%)")
+                    : tr("Левая граница тач-камеры: от ", "Touch Camera Left Edge: from ") + p + "%");
+            }
+            @Override public void onStopTrackingTouch(M3Ui.SliderView sb) { }
+        });
+        layout.addView(zoneH.card);
+
         final M3Ui.SwitchRow invBox = new M3Ui.SwitchRow(activity, tr("Инверсия Y камеры", "Invert Camera Y"), null, camInvertY);
         layout.addView(invBox);
 
@@ -2392,10 +2537,12 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 @Override public void onClick(DialogInterface d, int w) {
                     camSens = (30 + sensH.slider.getProgress()) / 100f;
                     camBoost = (100 + boostH.slider.getProgress()) / 100f;
+                    camZoneLeftPct = clampInt(zoneH.slider.getProgress(), 0, 75);
                     camInvertY = invBox.isChecked();
                     hybridUseStick = stickCamBox.isChecked();
                     setAnalogCamera(0f, 0f);
                     saveLayout();
+                    invalidate();
                 }
             })
             .setNegativeButton(tr("Отмена", "Cancel"), null)
@@ -2519,12 +2666,38 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         });
         layout.addView(sizeH.card);
 
+        final int initHitP = clampInt(stickHitPct - 120, 0, 140);
+        final M3Ui.SliderHolder hitH = M3Ui.sliderCard(activity, tr("Радиус захвата: ", "Capture Radius: ") + (120 + initHitP) + "%", 140, initHitP, null);
+        hitH.slider.setOnSliderChangeListener(new M3Ui.OnSliderChangeListener() {
+            @Override public void onProgressChanged(M3Ui.SliderView sb, int p, boolean fromUser) {
+                hitH.label.setText(tr("Радиус захвата: ", "Capture Radius: ") + (120 + p) + "%");
+            }
+            @Override public void onStopTrackingTouch(M3Ui.SliderView sb) { }
+        });
+        hitH.card.setVisibility(stickExpandHit ? View.VISIBLE : View.GONE);
+
+        final M3Ui.SwitchRow expandBox = new M3Ui.SwitchRow(
+            activity,
+            tr("Увеличенная зона нажатия", "Expanded Hit Zone"),
+            tr("Невидимый радиус, чтобы проще попадать пальцем", "Invisible extra radius for easier thumb grab"),
+            stickExpandHit
+        );
+        expandBox.setOnCheckedChangeListener(new M3Ui.OnCheckedListener() {
+            @Override public void onCheckedChanged(M3Ui.SwitchRow b, boolean c) {
+                hitH.card.setVisibility(c ? View.VISIBLE : View.GONE);
+            }
+        });
+        layout.addView(expandBox);
+        layout.addView(hitH.card);
+
         new M3Ui.M3DialogBuilder(activity)
             .setTitle(tr("Настройка стика", "Stick Settings"))
             .setView(layout)
             .setPositiveButton(tr("Сохранить", "Save"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     stickScale = (50 + sizeH.slider.getProgress()) / 100f;
+                    stickExpandHit = expandBox.isChecked();
+                    stickHitPct = 120 + hitH.slider.getProgress();
                     saveLayout();
                     invalidate();
                 }
