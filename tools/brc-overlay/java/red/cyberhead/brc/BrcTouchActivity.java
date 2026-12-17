@@ -1,6 +1,5 @@
 package red.cyberhead.brc;
 
-import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.ClipData;
 import android.content.Context;
@@ -452,7 +451,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         }
 
         if (imported == 0) {
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            new M3Ui.M3DialogBuilder(this)
                 .setTitle(tr("Сейвы не найдены", "No Saves Found"))
                 .setMessage(tr("В выбранном файле нет .brp / .brps / .bra / .brss / .brs файлов Bomb Rush Cyberfunk.", "No Bomb Rush Cyberfunk .brp / .brps / .bra / .brss / .brs files found in selection."))
                 .setPositiveButton(tr("ОК", "OK"), null)
@@ -460,7 +459,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             return;
         }
 
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        new M3Ui.M3DialogBuilder(this)
             .setTitle(tr("Импорт завершён (" + imported + " файл.)", "Import complete (" + imported + " file(s))"))
             .setMessage(tr("Загружены: " + names.toString() + "\n\nПерезапустить игру сейчас, чтобы автосейв при выходе не перезаписал новый прогресс?", "Loaded: " + names.toString() + "\n\nRestart the game now so auto-save on exit will not overwrite your new progress?"))
             .setCancelable(false)
@@ -1416,7 +1415,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                             if (fItem != null) activateSkinItem(fItem);
                             Toast.makeText(BrcTouchActivity.this, tr("Импортировано скинов CrewBoom: ", "Imported CrewBoom skins: ") + fCount, Toast.LENGTH_LONG).show();
                         } else if (errLog.length() > 0) {
-                            new AlertDialog.Builder(BrcTouchActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                            new M3Ui.M3DialogBuilder(BrcTouchActivity.this)
                                 .setTitle(tr("Ошибка импорта скина", "Skin Import Error"))
                                 .setMessage(errLog.toString())
                                 .setPositiveButton(tr("ОК", "OK"), null)
@@ -1644,7 +1643,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         }
 
         if (bundlesCount > 0) {
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            new M3Ui.M3DialogBuilder(this)
                 .setTitle(tr("Мод установлен", "Mod Installed"))
                 .setMessage(tr(
                     "Активировано бандлов: " + bundlesCount
@@ -1664,7 +1663,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         } else if (soCount > 0 || musicCount > 0) {
             Toast.makeText(this, tr("Загружено (.so: " + soCount + ", треков: " + musicCount + ")", "Loaded (.so: " + soCount + ", tracks: " + musicCount + ")"), Toast.LENGTH_LONG).show();
         } else {
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            new M3Ui.M3DialogBuilder(this)
                 .setTitle(tr("Мод не распознан", "Unrecognized Mod"))
                 .setMessage(tr("Поддерживаются: .zip (с бандлами/музыкой/.so), Android AssetBundle (UnityFS), .mp3/.ogg/.wav и .so плагины.\n", "Supported: .zip (bundles/music/.so), Android AssetBundle (UnityFS), .mp3/.ogg/.wav and .so plugins.\n") + errLog.toString())
                 .setPositiveButton(tr("ОК", "OK"), null)
