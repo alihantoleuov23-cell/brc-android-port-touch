@@ -195,6 +195,90 @@ def find_method_offsets(
     return results
 
 
+
+def find_custom_icon() -> str | None:
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in ("app_icon.png", "app_icon.jpg", "app_icon.jpeg", "app_icon.webp"):
+        p = os.path.join(here, name)
+        if os.path.isfile(p):
+            return p
+    for name in sorted(os.listdir(here)):
+        if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            p = os.path.join(here, name)
+            if os.path.isfile(p):
+                return p
+    return None
+
+
+def patch_icons(decoded_dir: str) -> None:
+    icon_path = find_custom_icon()
+    if not icon_path:
+        print("No custom app_icon found in tools/brc-overlay/; keeping original icon")
+        return
+
+    from PIL import Image, ImageDraw, ImageFilter
+
+    resample = getattr(Image, "Resampling", Image).LANCZOS
+    src = Image.open(icon_path).convert("RGBA")
+    sw, sh = src.size
+    side = min(sw, sh)
+    src = src.crop(((sw - side) // 2, (sh - side) // 2, (sw + side) // 2, (sh + side) // 2))
+
+    corners = [
+        src.getpixel((0, 0)),
+        src.getpixel((side - 1, 0)),
+        src.getpixel((0, side - 1)),
+        src.getpixel((side - 1, side - 1)),
+    ]
+    if any(r > 230 and g > 230 and b > 230 and a > 200 for (r, g, b, a) in corners):
+        m = max(1, int(round(side * 0.038)))
+        src = src.crop((m, m, side - m, side - m))
+
+    res_dir = os.path.join(decoded_dir, "res")
+    if not os.path.isdir(res_dir):
+        return
+
+    replaced = 0
+    for d in sorted(os.listdir(res_dir)):
+        if not d.startswith("mipmap-") or "anydpi" in d:
+            continue
+        mdir = os.path.join(res_dir, d)
+        if not os.path.isdir(mdir):
+            continue
+        for fname in os.listdir(mdir):
+            if fname not in (
+                "app_icon.png",
+                "app_icon_round.png",
+                "ic_launcher_background.png",
+                "ic_launcher_foreground.png",
+            ):
+                continue
+            fpath = os.path.join(mdir, fname)
+            with Image.open(fpath) as orig:
+                w, h = orig.size
+            if fname == "ic_launcher_background.png":
+                out = src.resize((w, h), resample).filter(
+                    ImageFilter.GaussianBlur(radius=max(2, w // 24))
+                )
+            elif fname == "ic_launcher_foreground.png":
+                fw = max(1, int(round(w * 0.78)))
+                fh = max(1, int(round(h * 0.78)))
+                fg = src.resize((fw, fh), resample)
+                out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                out.paste(fg, ((w - fw) // 2, (h - fh) // 2), fg)
+            elif fname == "app_icon_round.png":
+                im = src.resize((w, h), resample)
+                mask = Image.new("L", (w, h), 0)
+                ImageDraw.Draw(mask).ellipse((0, 0, w - 1, h - 1), fill=255)
+                out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                out.paste(im, (0, 0), mask)
+            else:
+                out = src.resize((w, h), resample)
+            out.save(fpath, "PNG")
+            replaced += 1
+    print(f"Patched {replaced} icon PNGs from {os.path.basename(icon_path)}")
+
+
 def cmd_prepare(decoded_dir: str) -> None:
     manifest_path = os.path.join(decoded_dir, "AndroidManifest.xml")
     with open(manifest_path, "r", encoding="utf-8") as f:
@@ -228,6 +312,7 @@ def cmd_prepare(decoded_dir: str) -> None:
         )
     with open(so_path, "wb") as f:
         f.write(so_data)
+    patch_icons(decoded_dir)
 
 
 def cmd_finalize(rebuilt_apk: str, classes2_dex: str, orig_apk: str, out_apk: str) -> None:
