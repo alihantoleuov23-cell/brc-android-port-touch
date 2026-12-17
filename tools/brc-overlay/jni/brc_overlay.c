@@ -3164,10 +3164,8 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
             }
         }
     } else if (g_m_ab_load_file && s_string_new) {
-        SkinManifest man;
-        load_skin_manifest_for_bundle(path, &man);
-        g_active_manifest = man;
-        g_active_manifest_valid = man.valid;
+        load_skin_manifest_for_bundle(path, &g_active_manifest);
+        g_active_manifest_valid = g_active_manifest.valid;
         snprintf(g_applied_skin_path, sizeof(g_applied_skin_path), "%s", path);
         void* pstr = s_string_new(path);
         if (pstr) {
@@ -3179,9 +3177,9 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
                 if (s_gchandle_free && g_active_bundle_gc) { s_gchandle_free(g_active_bundle_gc); g_active_bundle_gc = 0; }
                 g_active_bundle = ab;
                 if (s_gchandle_new) g_active_bundle_gc = s_gchandle_new(ab, 0);
-                void* loaded_go = find_prefab_in_bundle(ab, prefab_n, &man);
+                void* loaded_go = find_prefab_in_bundle(ab, prefab_n, &g_active_manifest);
                 if (is_unity_obj_alive(loaded_go)) {
-                    apply_prefab_to_player_visual(pl, ab, loaded_go, &man, outfit_idx, rends_n);
+                    apply_prefab_to_player_visual(pl, ab, loaded_go, &g_active_manifest, outfit_idx, rends_n);
                 } else {
                     if (mesh_n && mesh_n[0] && g_m_ab_load_asset && g_t_mesh) {
                         void* ms = s_string_new(mesh_n);

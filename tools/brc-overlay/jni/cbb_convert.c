@@ -978,8 +978,11 @@ static int process_cab(UfsNode* cab,UfsNode* ns,size_t ncnt,const StreamFooterIn
   if(df+ents[i].obs+ents[i].obz>sz){free(ents);free(cl);return -1;}
  }
  ContainerExtra* extras=NULL;int n_extra=0,has_cont=0;
- CbDef cb_cur;parse_crewboom_cab(d,(size_t)df,ents,oc,sfi,&cb_cur,&extras,&n_extra,pf,ms,&has_cont);
- if(cb_cur.valid||(!cb_out->valid&&cb_cur.char_name[0]))*cb_out=cb_cur;
+ CbDef* cb_cur=calloc(1,sizeof(CbDef));
+ if(!cb_cur){free(ents);free(cl);return -1;}
+ parse_crewboom_cab(d,(size_t)df,ents,oc,sfi,cb_cur,&extras,&n_extra,pf,ms,&has_cont);
+ if(cb_cur->valid||(!cb_out->valid&&cb_cur->char_name[0]))*cb_out=*cb_cur;
+ free(cb_cur);
  BB nd={0};
  for(int32_t i=0;i<oc;i++){
   uint8_t* ent=d+ot+(size_t)i*24u;
@@ -1019,15 +1022,22 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
  int rc=parse_unityfs(fb,fl,&ns,&nc,uv,sizeof(uv));free(fb);
  if(rc!=0){if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"ufs=%d",rc);return -5;}
  StrList pf={0},ms={0},tx={0};
- CbDef cb;memset(&cb,0,sizeof(cb));cb.freestyle_anim=-1;cb.bounce_anim=-1;cb.default_ms=-1;
+ CbDef* cb=calloc(1,sizeof(CbDef));
+ if(!cb){
+  for(size_t i=0;i<nc;i++){free(ns[i].name);free(ns[i].data);}free(ns);
+  if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"oom");
+  return -3;
+ }
+ cb->freestyle_anim=-1;cb->bounce_anim=-1;cb->default_ms=-1;
  int tex_ok=0,tex_fail=0,cab_cnt=0,cab_err=0;
  for(size_t i=0;i<nc;i++){
   if(!ends_with_ci(ns[i].name,".resS")&&!ends_with_ci(ns[i].name,".resource")){
    cab_cnt++;
-   if(process_cab(&ns[i],ns,nc,&sfi,&pf,&ms,&tx,&cb,&tex_ok,&tex_fail)!=0)cab_err++;
+   if(process_cab(&ns[i],ns,nc,&sfi,&pf,&ms,&tx,cb,&tex_ok,&tex_fail)!=0)cab_err++;
   }
  }
  if(!cab_cnt||cab_err==cab_cnt){
+  free(cb);
   for(size_t i=0;i<nc;i++){free(ns[i].name);free(ns[i].data);}free(ns);
   sl_free(&pf);sl_free(&ms);sl_free(&tx);
   if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"cab=%d",cab_err);
@@ -1042,20 +1052,20 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
  char obn[300],obp[1024];snprintf(obn,sizeof(obn),"%s.bundle",st);snprintf(obp,sizeof(obp),"%s/%s",out_dir,obn);
  rc=pack_unityfs(obp,uv,ns,nc);
  for(size_t i=0;i<nc;i++){free(ns[i].name);free(ns[i].data);}free(ns);
- if(rc!=0){if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"pack");sl_free(&pf);sl_free(&ms);sl_free(&tx);return -6;}
+ if(rc!=0){free(cb);if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"pack");sl_free(&pf);sl_free(&ms);sl_free(&tx);return -6;}
 
- const char* char_disp=cb.char_name[0]?cb.char_name:(sfi.has_stream&&sfi.name[0]?sfi.name:st);
- const char* guid_str=cb.guid[0]?cb.guid:(sfi.has_stream?sfi.id:"");
- int32_t dms=(cb.default_ms>=0)?cb.default_ms:sfi.default_movestyle;
+ const char* char_disp=cb->char_name[0]?cb->char_name:(sfi.has_stream&&sfi.name[0]?sfi.name:st);
+ const char* guid_str=cb->guid[0]?cb->guid:(sfi.has_stream?sfi.id:"");
+ int32_t dms=(cb->default_ms>=0)?cb->default_ms:sfi.default_movestyle;
  StrList ar={0};
- if(cb.valid&&cb.outfit_count>0){
-  for(int r=0;r<cb.outfits[0].rend_count;r++)if(cb.outfits[0].rends[r].enabled)sl_add(&ar,cb.outfits[0].rends[r].renderer_name);
- }else if(cb.valid){
-  for(int r=0;r<cb.renderer_count;r++)sl_add(&ar,cb.renderer_names[r]);
+ if(cb->valid&&cb->outfit_count>0){
+  for(int r=0;r<cb->outfits[0].rend_count;r++)if(cb->outfits[0].rends[r].enabled)sl_add(&ar,cb->outfits[0].rends[r].renderer_name);
+ }else if(cb->valid){
+  for(int r=0;r<cb->renderer_count;r++)sl_add(&ar,cb->renderer_names[r]);
  }
 
- const char* ppf=cb.root_prefab_key[0]?cb.root_prefab_key:(pf.count?pf.items[0]:"");
- if(!cb.root_prefab_key[0]){
+ const char* ppf=cb->root_prefab_key[0]?cb->root_prefab_key:(pf.count?pf.items[0]:"");
+ if(!cb->root_prefab_key[0]){
   for(size_t i=0;i<pf.count;i++)if(strstr(pf.items[i],"_character.prefab")||strstr(pf.items[i],"_Character.prefab")){ppf=pf.items[i];break;}
  }
  const char* pms=ar.count?ar.items[0]:(ms.count?ms.items[0]:"");
@@ -1069,19 +1079,19 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
   fprintf(mf,"{\n  \"manifestVer\": 2,\n  \"name\": ");json_esc(mf,st);
   fprintf(mf,",\n  \"characterName\": ");json_esc(mf,char_disp);
   fprintf(mf,",\n  \"id\": ");json_esc(mf,guid_str);
-  fprintf(mf,",\n  \"freestyleAnim\": %d",cb.freestyle_anim);
-  fprintf(mf,",\n  \"bounceAnim\": %d",cb.bounce_anim);
+  fprintf(mf,",\n  \"freestyleAnim\": %d",cb->freestyle_anim);
+  fprintf(mf,",\n  \"bounceAnim\": %d",cb->bounce_anim);
   fprintf(mf,",\n  \"defaultMovestyle\": %d",dms);
-  fprintf(mf,",\n  \"canBlink\": %s",cb.can_blink?"true":"false");
+  fprintf(mf,",\n  \"canBlink\": %s",cb->can_blink?"true":"false");
   fprintf(mf,",\n  \"decodedTextures\": %d",tex_ok);
   fprintf(mf,",\n  \"unsupportedTextures\": %d",tex_fail);
   fprintf(mf,",\n  \"target\": \"Android\",\n  \"bundles\": [");json_esc(mf,obn);
   fprintf(mf,"],\n  \"prefabs\": [");for(size_t i=0;i<pf.count;i++){if(i)fputs(", ",mf);json_esc(mf,pf.items[i]);}
-  fprintf(mf,"],\n  \"renderers\": [");for(int i=0;i<cb.renderer_count;i++){if(i)fputs(", ",mf);json_esc(mf,cb.renderer_names[i]);}
+  fprintf(mf,"],\n  \"renderers\": [");for(int i=0;i<cb->renderer_count;i++){if(i)fputs(", ",mf);json_esc(mf,cb->renderer_names[i]);}
   fprintf(mf,"],\n  \"activeRenderers\": [");for(size_t i=0;i<ar.count;i++){if(i)fputs(", ",mf);json_esc(mf,ar.items[i]);}
   fprintf(mf,"],\n  \"outfits\": [");
-  for(int o=0;o<cb.outfit_count;o++){
-   const CbOutfit* co=&cb.outfits[o];
+  for(int o=0;o<cb->outfit_count;o++){
+   const CbOutfit* co=&cb->outfits[o];
    if(o)fputs(", ",mf);
    fprintf(mf,"\n    {\"name\": ");json_esc(mf,co->name);
    fprintf(mf,", \"enabledRenderers\": [");
@@ -1108,5 +1118,5 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
   fprintf(mf,",\n  \"primaryTexture\": ");json_esc(mf,ptx);
   fprintf(mf,"\n}\n");fclose(mf);
  }
- sl_free(&pf);sl_free(&ms);sl_free(&tx);sl_free(&ar);return 0;
+ free(cb);sl_free(&pf);sl_free(&ms);sl_free(&tx);sl_free(&ar);return 0;
 }
