@@ -7,6 +7,7 @@ import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.system.Os;
@@ -217,12 +218,16 @@ private final Paint badgeBgPaint=new Paint(Paint.ANTI_ALIAS_FLAG),badgeTextPaint
     private final RectF langBtnRect = new RectF();
 private final RectF btnOptRect = new RectF();
     private final RectF hudRect = new RectF();
+    private final Path tmpMainPath = new Path(), tmpBadgePath = new Path();
+    private final RectF tmpArcRect = new RectF();
 
     private final List<Btn> buttons = new ArrayList<>();
     private boolean controlsVisible = true;
     private boolean editMode = false;
     private int uiState = BrcTouchActivity.UI_STATE_UNKNOWN;
     private int skipPid = -1;
+    private int seqNextPid = -1;
+    private float seqNextCx = 0f, seqNextCy = 0f, seqNextR = 50f;
     private int titlePid = -1;
 private int uiAlphaPct=100,vibeStrength=45,lastHudFps=-2,lastHudRam=-1;
 private final Vibrator vibrator;
@@ -580,6 +585,9 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
 
         float sw = unit * 1.45f, sh = unit * 0.54f, rightMargin = unit * 0.20f;
         skipBtnRect.set(w - rightMargin - sw, top, w - rightMargin, top + sh);
+        seqNextR = unit * 0.56f;
+        seqNextCx = w - unit * 0.85f;
+        seqNextCy = h - unit * 0.80f;
 
         if (buttons.isEmpty()) {
             if (!loadLayout()) loadDefaultLayout();
@@ -875,6 +883,9 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             canvas.drawRoundRect(skipBtnRect, 18f, 18f, skipPid != -1 ? activePaint : bgPaint);
             canvas.drawRoundRect(skipBtnRect, 18f, 18f, strokePaint);
             drawCenteredText(canvas, tr("ПРОПУСК", "SKIP"), skipBtnRect.centerX(), skipBtnRect.centerY());
+            canvas.drawCircle(seqNextCx, seqNextCy, seqNextR, seqNextPid != -1 ? activePaint : bgPaint);
+            canvas.drawCircle(seqNextCx, seqNextCy, seqNextR, strokePaint);
+            drawCenteredText(canvas, "A", seqNextCx, seqNextCy);
             if (showHud) drawHud(canvas);
             return;
         }
@@ -953,19 +964,37 @@ canvas.drawRoundRect(btnOptRect,18f,18f,bgPaint);canvas.drawRoundRect(btnOptRect
         }
 
         for (Btn b : buttons) {
-            float cx = b.cx(viewW), cy = b.cy(viewH), r=b.r(unit)*btnGlobalScale;
+            float cx = b.cx(viewW), cy = b.cy(viewH), r = b.r(unit) * btnGlobalScale;
             boolean down = b.pid != -1 || b == editDraggingBtn;
-            canvas.drawCircle(cx, cy, r, down?btnActivePaint:fill);
-            canvas.drawCircle(cx, cy, r, st);
-            drawCenteredText(canvas,b.label,cx,cy,btnTextPaint);
+            Paint bf = down ? btnActivePaint : fill;
             if (showKeyHints && b.hint != null) {
                 float br = Math.max(unit * 0.17f, r * 0.34f);
                 float bx = cx - r * 0.72f, by = cy + r * 0.72f;
-                canvas.drawCircle(bx, by, br, badgeBgPaint);
+                tmpMainPath.reset();
+                tmpMainPath.addCircle(cx, cy, r, Path.Direction.CW);
+                tmpBadgePath.reset();
+                tmpBadgePath.addCircle(bx, by, br, Path.Direction.CW);
+                tmpMainPath.op(tmpBadgePath, Path.Op.DIFFERENCE);
+                canvas.drawPath(tmpMainPath, bf);
+                canvas.drawCircle(bx, by, br, bf);
+                float d = (float) Math.hypot(bx - cx, by - cy);
+                if (d > Math.abs(r - br) && d < r + br) {
+                    float cosA = clamp((r * r + d * d - br * br) / (2f * r * d), -1f, 1f);
+                    float aDeg = (float) Math.toDegrees(Math.acos(cosA));
+                    tmpArcRect.set(cx - r, cy - r, cx + r, cy + r);
+                    canvas.drawArc(tmpArcRect, 135f + aDeg, 360f - 2f * aDeg, false, st);
+                } else {
+                    canvas.drawCircle(cx, cy, r, st);
+                }
                 canvas.drawCircle(bx, by, br, st);
+                drawCenteredText(canvas, b.label, cx, cy, btnTextPaint);
                 int hl = b.hint.length();
                 badgeTextPaint.setTextSize(br * (hl <= 2 ? 0.90f : (hl <= 4 ? 0.62f : 0.48f)));
                 drawCenteredText(canvas, b.hint, bx, by, badgeTextPaint);
+            } else {
+                canvas.drawCircle(cx, cy, r, bf);
+                canvas.drawCircle(cx, cy, r, st);
+                drawCenteredText(canvas, b.label, cx, cy, btnTextPaint);
             }
         }
     }
@@ -1003,6 +1032,13 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
                     skipPid = pid;vibrateBtn(vibeStrength);
                     syncVirtualMode();
                     activity.setVirtualButton(BrcTouchActivity.BTN_MENU_SKIP, true);
+                    activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, true);
+                    invalidate();
+                    return true;
+                }
+                if (seqNextPid == -1 && (dist(x, y, seqNextCx, seqNextCy) <= seqNextR * 1.45f || y >= viewH * 0.72f)) {
+                    seqNextPid = pid; vibrateBtn(vibeStrength);
+                    syncVirtualMode();
                     activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, true);
                     invalidate();
                     return true;
@@ -1191,7 +1227,12 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
                     activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, false);
                     invalidate();
                 }
-                return skipPid != -1;
+                if (seqNextPid != -1 && e.findPointerIndex(seqNextPid) < 0) {
+                    seqNextPid = -1;
+                    activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, false);
+                    invalidate();
+                }
+                return skipPid != -1 || seqNextPid != -1;
             }
             if (!editMode && uiState == BrcTouchActivity.UI_STATE_TITLE) return titlePid != -1;
             if (!isControlsActive()) return false;
@@ -1267,7 +1308,13 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
             if (skipPid != -1 && (pid == skipPid || isLastUp || e.findPointerIndex(skipPid) < 0)) {
                 skipPid = -1;
                 activity.setVirtualButton(BrcTouchActivity.BTN_MENU_SKIP, false);
-                activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, false);
+                if (seqNextPid == -1) activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, false);
+                invalidate();
+                return true;
+            }
+            if (seqNextPid != -1 && (pid == seqNextPid || isLastUp || e.findPointerIndex(seqNextPid) < 0)) {
+                seqNextPid = -1;
+                if (skipPid == -1) activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, false);
                 invalidate();
                 return true;
             }
@@ -2314,6 +2361,7 @@ private void showCamSensDialog() {
     public void releaseAll() {
         skipPid = -1;
         titlePid = -1;
+        seqNextPid = -1;
         camPid = -1;
         uiHandler.removeCallbacks(camStopRunnable);
         setAnalogCamera(0f, 0f);
