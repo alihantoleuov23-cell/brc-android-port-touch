@@ -8,11 +8,26 @@ This fork replaces the controller-only / basic touch experience with a full cust
 
 ## Screenshots
 
-| HUD Layout Editor & Toolbar | Gameplay & Performance Overlay |
+### Latest Version (`v1.1.0-touch` / Touch v2.12)
+
+| Main Menu (Cutout Fix & Auto-Hide) | HUD Editor (`BTN`, `RU·EN` & Key Badges) |
 | :---: | :---: |
-| ![HUD Editor](docs/Screenshot_2026-12-17-00-26-45-633_red.cyberhead.brc.jpg) | ![Gameplay FPS](docs/Screenshot_2026-12-17-00-24-02-080_red.cyberhead.brc.jpg) |
-| **Touch Controls (Jump & Air)** | **Touch Controls (Exploration)** |
-| ![Gameplay Jump](docs/Screenshot_2026-12-17-00-23-29-901_red.cyberhead.brc.jpg) | ![Gameplay Walk](docs/Screenshot_2026-12-17-00-23-46-013_red.cyberhead.brc.jpg) |
+| ![Main Menu](docs/Screenshot_2026-12-17-16-19-41-138_red.cyberhead.brc.jpg) | ![HUD Editor v2.12](docs/Screenshot_2026-12-17-16-19-53-038_red.cyberhead.brc.jpg) |
+| **Gameplay & Shadow V2 (`v1.1.0` Base)** | **Action, Analog Stick & 60 FPS HUD** |
+| ![Gameplay Shadow V2](docs/Screenshot_2026-12-17-16-20-13-905_red.cyberhead.brc.jpg) | ![Gameplay Action](docs/Screenshot_2026-12-17-16-20-33-924_red.cyberhead.brc.jpg) |
+
+### Previous Version (`v1.0.0-touch` — Legacy Screenshots)
+
+<details>
+<summary>Show screenshots from the older v1.0.0-based version</summary>
+
+| HUD Layout Editor & Toolbar (Old) | Gameplay & Performance Overlay (Old) |
+| :---: | :---: |
+| ![Old HUD Editor](docs/Screenshot_2026-12-17-00-26-45-633_red.cyberhead.brc.jpg) | ![Old Gameplay FPS](docs/Screenshot_2026-12-17-00-24-02-080_red.cyberhead.brc.jpg) |
+| **Touch Controls — Jump & Air (Old)** | **Touch Controls — Exploration (Old)** |
+| ![Old Gameplay Jump](docs/Screenshot_2026-12-17-00-23-29-901_red.cyberhead.brc.jpg) | ![Old Gameplay Walk](docs/Screenshot_2026-12-17-00-23-46-013_red.cyberhead.brc.jpg) |
+
+</details>
 
 ## Table of Contents
 - [Fork Features](#fork-features)
