@@ -1,39 +1,54 @@
+#define _POSIX_C_SOURCE 200809L
 #include "cbb_convert.h"
 #include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+
 static inline uint16_t rd16b(const uint8_t* p){return (uint16_t)((p[0]<<8)|p[1]);}
-static inline uint32_t rd32b(const uint8_t* p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];}
-static inline uint64_t rd64b(const uint8_t* p){return ((uint64_t)rd32b(p)<<32)|rd32b(p+4);}
 static inline uint16_t rd16l(const uint8_t* p){return (uint16_t)(p[0]|(p[1]<<8));}
+static inline uint32_t rd32b(const uint8_t* p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|(uint32_t)p[3];}
 static inline uint32_t rd32l(const uint8_t* p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 static inline int32_t rdi32l(const uint8_t* p){return (int32_t)rd32l(p);}
+static inline uint64_t rd64b(const uint8_t* p){return ((uint64_t)rd32b(p)<<32)|(uint64_t)rd32b(p+4);}
 static inline uint64_t rd64l(const uint8_t* p){return (uint64_t)rd32l(p)|((uint64_t)rd32l(p+4)<<32);}
 static inline int64_t rdi64l(const uint8_t* p){return (int64_t)rd64l(p);}
+static inline float rdf32l(const uint8_t* p){uint32_t u=rd32l(p);float f=0.0f;memcpy(&f,&u,4);return f;}
 static inline void wr16b(uint8_t* p,uint16_t v){p[0]=(uint8_t)(v>>8);p[1]=(uint8_t)v;}
-static inline void wr32b(uint8_t* p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
-static inline void wr64b(uint8_t* p,uint64_t v){wr32b(p,(uint32_t)(v>>32));wr32b(p+4,(uint32_t)v);}
 static inline void wr16l(uint8_t* p,uint16_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);}
+static inline void wr32b(uint8_t* p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
 static inline void wr32l(uint8_t* p,uint32_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);p[2]=(uint8_t)(v>>16);p[3]=(uint8_t)(v>>24);}
+static inline void wr64b(uint8_t* p,uint64_t v){wr32b(p,(uint32_t)(v>>32));wr32b(p+4,(uint32_t)v);}
 static inline size_t aln4(size_t v){return (v+3u)&~(size_t)3u;}
 static inline size_t aln16(size_t v){return (v+15u)&~(size_t)15u;}
+
 typedef struct{uint8_t* d;size_t len,cap;}BB;
 static int bb_add(BB* b,const void* s,size_t n){
  if(!n)return 0;
- if(b->len+n>b->cap){size_t c=b->cap?b->cap*2:4096;while(c<b->len+n)c*=2;uint8_t* p=realloc(b->d,c);if(!p)return -1;b->d=p;b->cap=c;}
- if(s)memcpy(b->d+b->len,s,n);else memset(b->d+b->len,0,n);
- b->len+=n;return 0;
+ if(b->len+n>b->cap){
+  size_t nc=b->cap?b->cap*2u:4096u;
+  while(nc<b->len+n)nc*=2u;
+  uint8_t* np=realloc(b->d,nc);
+  if(!np)return -1;
+  b->d=np;b->cap=nc;
+ }
+ if(s)memcpy(b->d+b->len,s,n);
+ else memset(b->d+b->len,0,n);
+ b->len+=n;
+ return 0;
 }
 static inline int bb8(BB* b,uint8_t v){return bb_add(b,&v,1);}
 static inline int bb16b(BB* b,uint16_t v){uint8_t t[2];wr16b(t,v);return bb_add(b,t,2);}
 static inline int bb32b(BB* b,uint32_t v){uint8_t t[4];wr32b(t,v);return bb_add(b,t,4);}
 static inline int bb64b(BB* b,uint64_t v){uint8_t t[8];wr64b(t,v);return bb_add(b,t,8);}
 static inline int bb32l(BB* b,uint32_t v){uint8_t t[4];wr32l(t,v);return bb_add(b,t,4);}
+static inline int bbi64l(BB* b,int64_t v){uint64_t u=(uint64_t)v;uint8_t t[8];wr32l(t,(uint32_t)u);wr32l(t+4,(uint32_t)(u>>32));return bb_add(b,t,8);}
+
 static int lz4_dec(const uint8_t* s,size_t sl,uint8_t* d,size_t dl){
  size_t sp=0,dp=0;
  while(sp<sl){
@@ -51,6 +66,7 @@ static int lz4_dec(const uint8_t* s,size_t sl,uint8_t* d,size_t dl){
  }
  return dp==dl?0:-1;
 }
+
 static size_t lz4_enc(const uint8_t* s,size_t sl,uint8_t* d,size_t dc){
  if(!sl||dc<sl+16u)return 0;
  uint32_t* ht=calloc(16384u,4);if(!ht)return 0;
@@ -75,6 +91,7 @@ static size_t lz4_enc(const uint8_t* s,size_t sl,uint8_t* d,size_t dc){
  if(tl){memcpy(d+op,s+anc,tl);op+=tl;}
  free(ht);return op;
 }
+
 typedef struct{const uint8_t* p,*e;uint32_t rg,cd;}LRC;
 static inline uint8_t rci(LRC* r){return r->p<r->e?*r->p++:0;}
 static int rcb(LRC* r,uint16_t* pr){
@@ -150,7 +167,8 @@ static int lzma_dec(const uint8_t* src,size_t sl,uint8_t* dst,size_t dl){
  for(size_t i=0;i<sizeof(LLD)/2;i++)p1[i]=p2[i]=1024u;
  for(int i=0;i<12;i++){c->ir[i]=c->g0[i]=c->g1[i]=c->g2[i]=1024u;for(int j=0;j<16;j++)c->im[i][j]=c->r0l[i][j]=1024u;}
  for(int i=0;i<4;i++)for(int j=0;j<64;j++)c->psd[i][j]=1024u;
- for(int i=0;i<128;i++)c->pd[i]=1024u;for(int i=0;i<16;i++)c->pa[i]=1024u;
+ for(int i=0;i<128;i++)c->pd[i]=1024u;
+ for(int i=0;i<16;i++)c->pa[i]=1024u;
  c->lc=lc;c->pm=(1u<<pb)-1u;c->lm=(1u<<lp)-1u;c->r0=c->r1=c->r2=c->r3=1u;
  c->rc=(LRC){src+5u,src+sl,0xFFFFFFFFu,0u};
  if(rci(&c->rc)!=0){free(c->lpr);free(c);return -1;}
@@ -158,9 +176,17 @@ static int lzma_dec(const uint8_t* src,size_t sl,uint8_t* dst,size_t dl){
  size_t op=0;int rc=0;while(op<dl&&(rc=lzma_step(c,dst,dl,&op))==0){}
  free(c->lpr);free(c);return(rc>=0&&op==dl)?0:-1;
 }
+
 static void unpack_rgb565(uint16_t c,uint8_t* r,uint8_t* g,uint8_t* b){
  uint8_t r5=(uint8_t)((c>>11)&31u),g6=(uint8_t)((c>>5)&63u),b5=(uint8_t)(c&31u);
  *r=(uint8_t)((r5<<3)|(r5>>2));*g=(uint8_t)((g6<<2)|(g6>>4));*b=(uint8_t)((b5<<3)|(b5>>2));
+}
+static void dec_bc4_blk(const uint8_t* blk,uint8_t out[16]){
+ uint8_t a[8];a[0]=blk[0];a[1]=blk[1];
+ if(a[0]>a[1])for(int i=1;i<=6;i++)a[i+1]=(uint8_t)(((7-i)*a[0]+i*a[1]+3)/7);
+ else{for(int i=1;i<=4;i++)a[i+1]=(uint8_t)(((5-i)*a[0]+i*a[1]+2)/5);a[6]=0u;a[7]=255u;}
+ uint64_t al=0;for(int i=0;i<6;i++)al|=((uint64_t)blk[2+i])<<(8*i);
+ for(int i=0;i<16;i++)out[i]=a[(uint32_t)((al>>(i*3))&7u)];
 }
 static void dec_dxt1_blk(const uint8_t* blk,uint8_t out[64],int f4){
  uint16_t c0=rd16l(blk),c1=rd16l(blk+2);uint32_t lut=rd32l(blk+4);uint8_t pal[4][4];
@@ -173,11 +199,9 @@ static void dec_dxt1_blk(const uint8_t* blk,uint8_t out[64],int f4){
  for(int i=0;i<16;i++)memcpy(out+i*4,pal[(lut>>(i*2))&3u],4);
 }
 static void dec_dxt5_blk(const uint8_t* blk,uint8_t out[64]){
- uint8_t a[8];a[0]=blk[0];a[1]=blk[1];
- if(a[0]>a[1])for(int i=1;i<=6;i++)a[i+1]=(uint8_t)(((7-i)*a[0]+i*a[1]+3)/7);
- else{for(int i=1;i<=4;i++)a[i+1]=(uint8_t)(((5-i)*a[0]+i*a[1]+2)/5);a[6]=0u;a[7]=255u;}
- dec_dxt1_blk(blk+8,out,1);uint64_t al=0;for(int i=0;i<6;i++)al|=((uint64_t)blk[2+i])<<(8*i);
- for(int i=0;i<16;i++)out[i*4+3]=a[(uint32_t)((al>>(i*3))&7u)];
+ uint8_t av[16];dec_bc4_blk(blk,av);
+ dec_dxt1_blk(blk+8,out,1);
+ for(int i=0;i<16;i++)out[i*4+3]=av[i];
 }
 typedef struct{const uint8_t* b;int pos;}BitRd;
 static uint32_t br_bits(BitRd* r,int n){uint32_t v=0;for(int i=0;i<n;i++){int p=r->pos++;v|=(((uint32_t)(r->b[p>>3]>>(p&7))&1u)<<i);}return v;}
@@ -188,7 +212,8 @@ static uint8_t bc7_lrp(uint8_t e0,uint8_t e1,int idx,int ib){
 }
 static int bc7_sub(int ns,int part,int t){
  static const uint16_t p2[16]={0x3333u,0x1111u,0x7777u,0x1337u,0x0113u,0x377Fu,0x137Fu,0x0137u,0x0013u,0x37FFu,0x017Fu,0x0017u,0x17FFu,0x00FFu,0x0FFFu,0x000Fu};
- if(ns<=1)return 0;int x=t&3,y=t>>2;
+ if(ns<=1)return 0;
+ int x=t&3,y=t>>2;
  if(ns==2){if(part<16)return(p2[part]>>t)&1;int ax=(part&3)+1,ay=((part>>2)&3)+1,thr=((part>>4)&1)?(ax*2+ay):(ax+ay*2);return(ax*x+ay*y>=thr)?1:0;}
  int d=x+y,m=part&3;if(m==0)return(x==0)?0:(x<3?1:2);if(m==1)return(y==0)?0:(y<3?1:2);if(m==2)return(d<2)?0:(d<4?1:2);return(x<2)?((y<2)?0:1):2;
 }
@@ -218,8 +243,21 @@ static void dec_bc7_blk(const uint8_t* blk,uint8_t out[64]){
   memcpy(out+t*4,rgba,4);
  }
 }
+static float half_to_float(uint16_t h){
+ uint32_t s=(uint32_t)(h>>15),e=(uint32_t)((h>>10)&31u),m=(uint32_t)(h&1023u);
+ if(e==31u)return 0.0f;
+ float v=(e==0u)?ldexpf((float)m,-24):ldexpf((float)(1024u+m),(int)e-25);
+ return s?-v:v;
+}
+static uint8_t f01_to_u8(float v){
+ if(!(v>0.0f))return 0u;
+ if(v>=1.0f)return 255u;
+ return(uint8_t)(v*255.0f+0.5f);
+}
+
 static int decode_tex_to_rgba32(const uint8_t* src,size_t sl,int w,int h,int fmt,uint8_t* dst){
- if(w<=0||h<=0||!src||!dst)return -1;size_t npx=(size_t)w*(size_t)h;
+ if(w<=0||h<=0||!src||!dst)return -1;
+ size_t npx=(size_t)w*(size_t)h;
  if(fmt==4){if(sl<npx*4u)return -1;memcpy(dst,src,npx*4u);return 0;}
  if(fmt==3){if(sl<npx*3u)return -1;for(size_t i=0;i<npx;i++){dst[i*4]=src[i*3];dst[i*4+1]=src[i*3+1];dst[i*4+2]=src[i*3+2];dst[i*4+3]=255u;}return 0;}
  if(fmt==5){if(sl<npx*4u)return -1;for(size_t i=0;i<npx;i++){dst[i*4]=src[i*4+1];dst[i*4+1]=src[i*4+2];dst[i*4+2]=src[i*4+3];dst[i*4+3]=src[i*4];}return 0;}
@@ -229,26 +267,138 @@ static int decode_tex_to_rgba32(const uint8_t* src,size_t sl,int w,int h,int fmt
   for(size_t i=0;i<npx;i++){uint8_t v=src[i];if(fmt==1){dst[i*4]=255;dst[i*4+1]=255;dst[i*4+2]=255;dst[i*4+3]=v;}else{dst[i*4]=v;dst[i*4+1]=v;dst[i*4+2]=v;dst[i*4+3]=255;}}
   return 0;
  }
- if(fmt==10||fmt==12||fmt==25){
-  int bw=(w+3)/4,bh=(h+3)/4;size_t bsz=(fmt==10)?8u:16u;
+ if(fmt==2){ /* ARGB4444 */
+  if(sl<npx*2u)return -1;
+  for(size_t i=0;i<npx;i++){uint16_t p=rd16l(src+i*2u);uint8_t a=(uint8_t)((p>>12)&15u),r=(uint8_t)((p>>8)&15u),g=(uint8_t)((p>>4)&15u),b=(uint8_t)(p&15u);dst[i*4]=(uint8_t)((r<<4)|r);dst[i*4+1]=(uint8_t)((g<<4)|g);dst[i*4+2]=(uint8_t)((b<<4)|b);dst[i*4+3]=(uint8_t)((a<<4)|a);}
+  return 0;
+ }
+ if(fmt==13){ /* RGBA4444 */
+  if(sl<npx*2u)return -1;
+  for(size_t i=0;i<npx;i++){uint16_t p=rd16l(src+i*2u);uint8_t r=(uint8_t)((p>>12)&15u),g=(uint8_t)((p>>8)&15u),b=(uint8_t)((p>>4)&15u),a=(uint8_t)(p&15u);dst[i*4]=(uint8_t)((r<<4)|r);dst[i*4+1]=(uint8_t)((g<<4)|g);dst[i*4+2]=(uint8_t)((b<<4)|b);dst[i*4+3]=(uint8_t)((a<<4)|a);}
+  return 0;
+ }
+ if(fmt==7){ /* RGB565 */
+  if(sl<npx*2u)return -1;
+  for(size_t i=0;i<npx;i++){unpack_rgb565(rd16l(src+i*2u),&dst[i*4],&dst[i*4+1],&dst[i*4+2]);dst[i*4+3]=255u;}
+  return 0;
+ }
+ if(fmt==9){ /* R16 */
+  if(sl<npx*2u)return -1;
+  for(size_t i=0;i<npx;i++){uint8_t v=(uint8_t)(rd16l(src+i*2u)>>8);dst[i*4]=v;dst[i*4+1]=v;dst[i*4+2]=v;dst[i*4+3]=255u;}
+  return 0;
+ }
+ if(fmt==62){ /* RG16 */
+  if(sl<npx*2u)return -1;
+  for(size_t i=0;i<npx;i++){dst[i*4]=src[i*2];dst[i*4+1]=src[i*2+1];dst[i*4+2]=0u;dst[i*4+3]=255u;}
+  return 0;
+ }
+ if(fmt==17){ /* RGBAHalf */
+  if(sl<npx*8u)return -1;
+  for(size_t i=0;i<npx;i++){for(int c=0;c<4;c++)dst[i*4+c]=f01_to_u8(half_to_float(rd16l(src+i*8u+(size_t)c*2u)));}
+  return 0;
+ }
+ if(fmt==20){ /* RGBAFloat */
+  if(sl<npx*16u)return -1;
+  for(size_t i=0;i<npx;i++){for(int c=0;c<4;c++)dst[i*4+c]=f01_to_u8(rdf32l(src+i*16u+(size_t)c*4u));}
+  return 0;
+ }
+ if(fmt==10||fmt==12||fmt==25||fmt==26||fmt==27){
+  int bw=(w+3)/4,bh=(h+3)/4;
+  size_t bsz=(fmt==10||fmt==26)?8u:16u;
   if(sl<(size_t)bw*(size_t)bh*bsz)return -1;
   for(int by=0;by<bh;by++)for(int bx=0;bx<bw;bx++){
    uint8_t px[64];const uint8_t* blk=src+((size_t)by*(size_t)bw+(size_t)bx)*bsz;
-   if(fmt==10)dec_dxt1_blk(blk,px,0);else if(fmt==12)dec_dxt5_blk(blk,px);else dec_bc7_blk(blk,px);
+   if(fmt==10)dec_dxt1_blk(blk,px,0);
+   else if(fmt==12)dec_dxt5_blk(blk,px);
+   else if(fmt==25)dec_bc7_blk(blk,px);
+   else if(fmt==26){
+    uint8_t rch[16];dec_bc4_blk(blk,rch);
+    for(int i=0;i<16;i++){px[i*4]=rch[i];px[i*4+1]=rch[i];px[i*4+2]=rch[i];px[i*4+3]=255u;}
+   }else{
+    uint8_t rch[16],gch[16];dec_bc4_blk(blk,rch);dec_bc4_blk(blk+8,gch);
+    for(int i=0;i<16;i++){px[i*4]=rch[i];px[i*4+1]=gch[i];px[i*4+2]=0u;px[i*4+3]=255u;}
+   }
    for(int py=0;py<4;py++){int y=by*4+py;if(y>=h)continue;for(int px_i=0;px_i<4;px_i++){int x=bx*4+px_i;if(x>=w)continue;memcpy(dst+((size_t)y*(size_t)w+(size_t)x)*4u,px+(py*4+px_i)*4,4);}}
   }
   return 0;
  }
  return -1;
 }
+
 static void sanitize_name(const char* in,char* out,size_t cap){
  size_t j=0;for(size_t i=0;in&&in[i]&&j+1<cap;i++){unsigned char c=(unsigned char)in[i];out[j++]=(isalnum(c)||c=='.'||c=='_'||c=='-')?(char)c:'_';}
- while(j>0&&out[j-1]=='_')j--;if(j==0&&cap>5){memcpy(out,"skin",5);return;}out[j]='\0';
+ while(j>0&&out[j-1]=='_')j--;
+ if(j==0&&cap>5){memcpy(out,"skin",5);return;}
+ out[j]='\0';
 }
 static int ends_with_ci(const char* s,const char* suf){size_t ls=strlen(s),lf=strlen(suf);return ls>=lf&&strcasecmp(s+ls-lf,suf)==0;}
 static void json_esc(FILE* fp,const char* s){
- fputc('"',fp);for(const unsigned char* p=(const unsigned char*)s;p&&*p;p++){if(*p=='"'||*p=='\\'){fputc('\\',fp);fputc(*p,fp);}else if(*p<0x20)fprintf(fp,"\\u%04x",*p);else fputc(*p,fp);}fputc('"',fp);
+ fputc('"',fp);
+ for(const unsigned char* p=(const unsigned char*)s;p&&*p;p++){
+  if(*p=='"'||*p=='\\'){fputc('\\',fp);fputc(*p,fp);}
+  else if(*p=='\n')fputs("\\n",fp);
+  else if(*p=='\r')fputs("\\r",fp);
+  else if(*p=='\t')fputs("\\t",fp);
+  else if(*p<0x20)fprintf(fp,"\\u%04x",*p);
+  else fputc(*p,fp);
+ }
+ fputc('"',fp);
 }
+
+typedef struct{
+ int has_stream;
+ char id[64];
+ char name[128];
+ int32_t unlock_type;
+ int32_t default_movestyle;
+ int32_t idle_dance;
+}StreamFooterInfo;
+
+static int rd_cs_str(const uint8_t* f,size_t end,size_t* p,char* out,size_t cap){
+ uint32_t len=0,sh=0;
+ for(int i=0;i<5;i++){
+  if(*p>=end)return -1;
+  uint8_t b=f[(*p)++];
+  len|=(uint32_t)(b&0x7Fu)<<sh;
+  if(!(b&0x80u))break;
+  sh+=7u;
+ }
+ if(*p+len>end)return -1;
+ size_t cp=len<cap?len:(cap?cap-1u:0u);
+ if(out&&cap){if(cp)memcpy(out,f+*p,cp);out[cp]='\0';}
+ *p+=len;
+ return 0;
+}
+
+static void parse_stream_footer(const uint8_t* f,size_t fl,StreamFooterInfo* si){
+ memset(si,0,sizeof(*si));
+ si->default_movestyle=-1;
+ si->idle_dance=-1;
+ if(fl<16u)return;
+ if(memcmp(f+fl-7u,"STREAM",6)!=0||f[fl-1u]!=0u)return;
+ uint32_t soff=rd32l(f+fl-11u);
+ size_t end=fl-11u;
+ if(soff==0||soff>=end)return;
+ size_t p=(size_t)soff;
+ uint8_t ver=f[p++];
+ if(ver!=0u)return;
+ if(rd_cs_str(f,end,&p,si->id,sizeof(si->id))!=0)return;
+ if(p+8u>end)return;
+ si->unlock_type=rdi32l(f+p);
+ si->default_movestyle=rdi32l(f+p+4u);
+ p+=8u;
+ if(rd_cs_str(f,end,&p,si->name,sizeof(si->name))!=0)return;
+ if(p+1u>end)return;
+ /* uint8_t has_graf = f[p++]; */
+ p+=1u;
+ char tmp[128];
+ if(rd_cs_str(f,end,&p,tmp,sizeof(tmp))!=0)return; /* grafTitle */
+ if(rd_cs_str(f,end,&p,tmp,sizeof(tmp))!=0)return; /* grafAuthor */
+ if(p+4u>end)return;
+ si->idle_dance=rdi32l(f+p);p+=4u;
+ si->has_stream=1;
+}
+
 typedef struct{char* name;uint8_t* data;size_t size;uint32_t flags;}UfsNode;
 static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_cnt,char* uv,size_t uvc){
  if(fl<64||memcmp(f,"UnityFS\0",8)!=0)return -1;
@@ -256,15 +406,17 @@ static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_
  size_t us=p;while(p<fl&&f[p])p++;if(p>=fl)return -1;
  size_t ul=p-us;if(ul>=uvc)ul=uvc-1u;memcpy(uv,f+us,ul);uv[ul]='\0';p++;
  if(p+20u>fl)return -1;
+ uint64_t m_sz=rd64b(f+p);
  uint32_t csz=rd32b(f+p+8),dsz=rd32b(f+p+12),flg=rd32b(f+p+16);p+=20u;
- size_t bp0=(flg&0x80u)?(fl-csz):(fmt>=7u?aln16(p):p);
- if(bp0+csz>fl||!dsz||dsz>64u*1024u*1024u)return -2;
+ size_t bundle_end=(m_sz>=64u&&m_sz<=fl)?(size_t)m_sz:fl;
+ size_t bp0=(flg&0x80u)?(bundle_end-csz):(fmt>=7u?aln16(p):p);
+ if(bp0<p||bp0+csz>bundle_end||!dsz||dsz>64u*1024u*1024u)return -2;
  uint8_t* bi=malloc(dsz);if(!bi)return -3;
  uint32_t bc0=flg&0x3Fu;
  if(bc0==0){if(csz<dsz){free(bi);return -4;}memcpy(bi,f+bp0,dsz);}
  else if(bc0==2u||bc0==3u){if(lz4_dec(f+bp0,csz,bi,dsz)!=0){free(bi);return -4;}}
  else{free(bi);return -4;}
- size_t dp0=(flg&0x80u)?(fmt>=7u?aln16(p):p):((flg&0x200u)?aln16(bp0+csz):(bp0+csz));
+ size_t dp0=(flg&0x80u)?((fmt>=7u||(flg&0x200u))?aln16(p):p):((flg&0x200u)?aln16(bp0+csz):(bp0+csz));
  if(dsz<24u){free(bi);return -5;}
  size_t bp=16u;uint32_t bcnt=rd32b(bi+bp);bp+=4u;
  if(bcnt>65535u||bp+(size_t)bcnt*10u+4u>dsz){free(bi);return -5;}
@@ -274,7 +426,7 @@ static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_
  size_t rp=0,sp=dp0;
  for(uint32_t i=0;i<bcnt;i++){
   uint32_t usz=rd32b(bi+bp),cb=rd32b(bi+bp+4u);uint16_t bfl=rd16b(bi+bp+8u);bp+=10u;
-  if(sp+cb>fl||rp+usz>traw){free(raw);free(bi);return -6;}
+  if(sp+cb>bundle_end||rp+usz>traw){free(raw);free(bi);return -6;}
   uint16_t k=bfl&0x3Fu;int ok=0;
   if(k==0){if(cb>=usz){memcpy(raw+rp,f+sp,usz);ok=1;}}
   else if(k==1u)ok=(lzma_dec(f+sp,cb,raw+rp,usz)==0);
@@ -286,22 +438,24 @@ static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_
  uint32_t ncnt=rd32b(bi+bp);bp+=4u;if(!ncnt||ncnt>1024u){free(raw);free(bi);return -5;}
  UfsNode* ns=calloc(ncnt,sizeof(UfsNode));if(!ns){free(raw);free(bi);return -3;}
  for(uint32_t i=0;i<ncnt;i++){
-  if(bp+20u>dsz){free(ns);free(raw);free(bi);return -5;}
+  if(bp+20u>dsz){for(uint32_t j=0;j<i;j++){free(ns[j].name);free(ns[j].data);}free(ns);free(raw);free(bi);return -5;}
   uint64_t no=rd64b(bi+bp),nz=rd64b(bi+bp+8u);uint32_t nf=rd32b(bi+bp+16u);bp+=20u;size_t s0=bp;
   while(bp<dsz&&bi[bp])bp++;
-  if(bp>=dsz||no+nz>traw){free(ns);free(raw);free(bi);return -5;}
+  if(bp>=dsz||no+nz>traw){for(uint32_t j=0;j<i;j++){free(ns[j].name);free(ns[j].data);}free(ns);free(raw);free(bi);return -5;}
   ns[i].name=strdup((const char*)(bi+s0));ns[i].size=(size_t)nz;ns[i].flags=nf;
-  ns[i].data=malloc((size_t)nz+1u);if(ns[i].data)memcpy(ns[i].data,raw+no,(size_t)nz);bp++;
+  ns[i].data=malloc((size_t)nz+1u);if(ns[i].data){memcpy(ns[i].data,raw+no,(size_t)nz);ns[i].data[nz]='\0';}
+  bp++;
  }
  free(raw);free(bi);*out_n=ns;*out_cnt=ncnt;return 0;
 }
+
 static int pack_unityfs(const char* opath,const char* uv,UfsNode* ns,size_t ncnt){
  size_t traw=0;for(size_t i=0;i<ncnt;i++)traw+=ns[i].size;
  uint8_t* raw=malloc(traw?traw:1u);if(!raw)return -1;
  size_t rp=0;for(size_t i=0;i<ncnt;i++){if(ns[i].size)memcpy(raw+rp,ns[i].data,ns[i].size);rp+=ns[i].size;}
  const size_t CH=131072u;size_t nb=(traw+CH-1u)/CH;if(!nb)nb=1u;
  BB bi={0},blk={0};bb_add(&bi,NULL,16u);bb32b(&bi,(uint32_t)nb);
- uint8_t* ct=malloc(CH+256u);if(!ct){free(raw);return -1;}
+ uint8_t* ct=malloc(CH+256u);if(!ct){free(raw);free(bi.d);return -1;}
  for(size_t b=0;b<nb;b++){
   size_t off=b*CH,uz=(off+CH<=traw)?CH:(traw-off),cz=lz4_enc(raw+off,uz,ct,CH+256u);uint16_t fl=0x43u;
   if(!cz||cz>=uz){cz=uz;fl=0x40u;bb_add(&blk,raw+off,uz);}else bb_add(&blk,ct,cz);
@@ -319,27 +473,33 @@ static int pack_unityfs(const char* opath,const char* uv,UfsNode* ns,size_t ncnt
  fwrite(hd.d,1,hd.len,fp);fwrite(bo,1,bcz,fp);fwrite(blk.d,1,blk.len,fp);fclose(fp);
  free(hd.d);free(bi.d);free(bco);free(blk.d);return 0;
 }
+
 typedef struct{char** items;size_t count;}StrList;
 static void sl_add(StrList* l,const char* s){
- if(!s||!s[0])return;for(size_t i=0;i<l->count;i++)if(!strcmp(l->items[i],s))return;
- char** np=realloc(l->items,(l->count+1u)*sizeof(char*));if(np){l->items=np;l->items[l->count++]=strdup(s);}
+ if(!s||!s[0])return;
+ for(size_t i=0;i<l->count;i++)if(!strcmp(l->items[i],s))return;
+ char** np=realloc(l->items,(l->count+1u)*sizeof(char*));
+ if(np){l->items=np;l->items[l->count++]=strdup(s);}
 }
 static void sl_free(StrList* l){for(size_t i=0;i<l->count;i++)free(l->items[i]);free(l->items);l->items=NULL;l->count=0;}
+
 static const uint8_t* find_ress(UfsNode* ns,size_t n,size_t* sz){
  for(size_t i=0;i<n;i++)if(ends_with_ci(ns[i].name,".resS")){*sz=ns[i].size;return ns[i].data;}
  *sz=0;return NULL;
 }
+
 static int cab_meta(uint8_t* d,size_t sz,uint64_t* doff,int32_t** tcls,int32_t* ocnt,size_t* otoff){
  if(sz<64u||rd32b(d+8)<22u||d[16]!=0)return -1;
  uint64_t df=rd64b(d+32);if(df>=sz)return -1;
  size_t p=48u;while(p<df&&d[p])p++;p++;if(p+5u>df)return -1;
  wr32l(d+p,13u);p+=4u;uint8_t tt=d[p++];if(p+4u>df)return -1;
- int32_t tc=rdi32l(d+p);p+=4u;if(tc<=0||tc>10000)return -1;
+ int32_t tc=rdi32l(d+p);p+=4u;if(tc<=0||tc>20000)return -1;
  int32_t* cl=calloc((size_t)tc,4);if(!cl)return -1;
  for(int32_t i=0;i<tc;i++){
   if(p+7u>df){free(cl);return -1;}
   int32_t cid=rdi32l(d+p);p+=5u;int16_t si=(int16_t)rd16l(d+p);p+=2u;cl[i]=cid;
-  if(si>=0||cid==114)p+=16u;p+=16u;
+  if(si>=0||cid==114)p+=16u;
+  p+=16u;
   if(tt){if(p+8u>df){free(cl);return -1;}p+=8u+(size_t)rd32l(d+p)*32u+(size_t)rd32l(d+p+4u);if(p+4u>df){free(cl);return -1;}p+=4u+(size_t)rd32l(d+p)*4u;}
   if(p>df){free(cl);return -1;}
  }
@@ -358,79 +518,401 @@ static int cab_meta(uint8_t* d,size_t sz,uint64_t* doff,int32_t** tcls,int32_t* 
  if(ot==(size_t)-1){free(cl);return -1;}
  *doff=df;*tcls=cl;*ocnt=oc;*otoff=ot;return 0;
 }
-typedef struct{int64_t pid;int64_t go_pid;char name[128];}CabObjInfo;
-static void parse_chardef_and_smrs(const uint8_t* d,size_t df,int32_t* cl,int32_t oc,size_t ot,
-                                   char* char_name,size_t cn_cap,int32_t* def_ms,StrList* active_rends){
- if(!d||!cl||oc<=0)return;
- CabObjInfo* gos=calloc((size_t)oc,sizeof(CabObjInfo));
- CabObjInfo* smrs=calloc((size_t)oc,sizeof(CabObjInfo));
- int ngo=0,nsmr=0;
+
+/* CrewBoom structured extraction */
+#define CB_MAX_OUTFITS 4
+#define CB_MAX_RENDS 64
+#define CB_MAX_MATS_PER_REND 16
+
+typedef struct{
+ int64_t pid;
+ int32_t cid;
+ uint64_t obs;
+ uint32_t obz;
+}CabEnt;
+
+typedef struct{
+ int64_t pid;
+ int64_t go_pid;
+ int32_t cid;
+ char name[128];
+ int is_cutout;
+ char* container_key;
+}CabObj;
+
+typedef struct{
+ char asset_key[256];
+ int use_shader;
+ int cutout;
+}CbMatSlot;
+
+typedef struct{
+ char renderer_name[128];
+ int enabled;
+ CbMatSlot mats[CB_MAX_MATS_PER_REND];
+ int mat_count;
+}CbOutfitRend;
+
+typedef struct{
+ char name[64];
+ CbOutfitRend rends[CB_MAX_RENDS];
+ int rend_count;
+}CbOutfit;
+
+typedef struct{
+ int valid;
+ char char_name[128];
+ char guid[64];
+ int32_t freestyle_anim;
+ int32_t bounce_anim;
+ int32_t default_ms;
+ int32_t can_blink;
+ int64_t root_go_pid;
+ char renderer_names[CB_MAX_RENDS][128];
+ int64_t renderer_pids[CB_MAX_RENDS];
+ int renderer_count;
+ CbOutfit outfits[CB_MAX_OUTFITS];
+ int outfit_count;
+}CbDef;
+
+typedef struct{
+ int64_t pid;
+ char key[256];
+}ContainerExtra;
+
+static int rd_unity_str(const uint8_t* o,uint32_t oz,size_t* p,char* out,size_t cap){
+ if(*p+4u>oz)return -1;
+ uint32_t l=rd32l(o+*p);*p+=4u;
+ if(l>65535u||*p+l>oz)return -1;
+ if(out&&cap){size_t c=l<cap?l:cap-1u;if(c)memcpy(out,o+*p,c);out[c]='\0';}
+ *p+=aln4(l);
+ return (*p<=oz)?0:-1;
+}
+
+static int find_obj_idx(const CabObj* objs,int n,int64_t pid){
+ for(int i=0;i<n;i++)if(objs[i].pid==pid)return i;
+ return -1;
+}
+
+static int has_substr_ci(const char* h,const char* n){
+ if(!h||!n||!n[0])return 0;
+ size_t nl=strlen(n);
+ for(const char* p=h;*p;p++)if(strncasecmp(p,n,nl)==0)return 1;
+ return 0;
+}
+
+static void inspect_material_obj(const uint8_t* o,uint32_t oz,char* out_name,size_t ncap,int* out_cutout){
+ *out_cutout=0;if(ncap)out_name[0]='\0';
+ size_t op=0;
+ if(rd_unity_str(o,oz,&op,out_name,ncap)!=0)return;
+ if(op+12u>oz)return;
+ op+=12u; /* PPtr<Shader> */
+ /* Unity 2021.3+: m_ValidKeywords (vec<str>), m_InvalidKeywords (vec<str>) */
+ for(int kwv=0;kwv<2&&op+4u<=oz;kwv++){
+  uint32_t kc=rd32l(o+op);if(kc>256u)return;
+  op+=4u;
+  for(uint32_t i=0;i<kc;i++){
+   char kw[96];if(rd_unity_str(o,oz,&op,kw,sizeof(kw))!=0)return;
+   if(kwv==0&&(strcasecmp(kw,"_ALPHATEST_ON")==0||strcasecmp(kw,"_ALPHABLEND_ON")==0||strcasecmp(kw,"_ALPHAPREMULTIPLY_ON")==0))
+    *out_cutout=1;
+  }
+ }
+ if(op+12u>oz)return;
+ /* m_LightmapFlags(4), m_EnableInstancingVariants+m_DoubleSidedGI+pad(4), m_CustomRenderQueue(4) */
+ int32_t rq=rdi32l(o+op+8u);
+ op+=12u;
+ if(rq>=2450&&rq<=3500)*out_cutout=1;
+ /* stringTagMap */
+ if(op+4u<=oz){
+  uint32_t tc=rd32l(o+op);op+=4u;
+  if(tc<=64u){
+   for(uint32_t i=0;i<tc;i++){
+    char k[64],v[64];
+    if(rd_unity_str(o,oz,&op,k,sizeof(k))!=0||rd_unity_str(o,oz,&op,v,sizeof(v))!=0)return;
+    if(strcasecmp(k,"RenderType")==0&&(has_substr_ci(v,"Cutout")||has_substr_ci(v,"Transparent")))*out_cutout=1;
+   }
+  }else return;
+ }
+ /* disabledShaderPasses */
+ if(op+4u<=oz){
+  uint32_t dc=rd32l(o+op);op+=4u;
+  if(dc<=64u){for(uint32_t i=0;i<dc;i++){if(rd_unity_str(o,oz,&op,NULL,0)!=0)return;}}else return;
+ }
+ /* m_TexEnvs */
+ if(op+4u<=oz){
+  uint32_t tec=rd32l(o+op);op+=4u;
+  if(tec<=128u){
+   for(uint32_t i=0;i<tec;i++){if(rd_unity_str(o,oz,&op,NULL,0)!=0||op+28u>oz)return;op+=28u;}
+  }else return;
+ }
+ /* m_Ints (Unity 2021.1+) */
+ if(op+4u<=oz){
+  uint32_t ic=rd32l(o+op);op+=4u;
+  if(ic<=256u){for(uint32_t i=0;i<ic;i++){if(rd_unity_str(o,oz,&op,NULL,0)!=0||op+4u>oz)return;op+=4u;}}else return;
+ }
+ /* m_Floats */
+ if(op+4u<=oz){
+  uint32_t fc=rd32l(o+op);op+=4u;
+  if(fc<=256u){
+   for(uint32_t i=0;i<fc;i++){
+    char fn[64];if(rd_unity_str(o,oz,&op,fn,sizeof(fn))!=0||op+4u>oz)return;
+    float fv=rdf32l(o+op);op+=4u;
+    if((strcasecmp(fn,"_AlphaClip")==0||strcasecmp(fn,"_Mode")==0)&&fv>=0.5f)*out_cutout=1;
+   }
+  }
+ }
+}
+
+static void parse_crewboom_cab(
+  const uint8_t* d,size_t df,const CabEnt* ents,int32_t oc,
+  const StreamFooterInfo* sfi,CbDef* cb,
+  ContainerExtra** out_extras,int* out_extra_cnt,
+  StrList* pf,StrList* ms,int* has_container){
+ memset(cb,0,sizeof(*cb));
+ cb->freestyle_anim=-1;cb->bounce_anim=-1;cb->default_ms=-1;
+ *out_extras=NULL;*out_extra_cnt=0;*has_container=0;
+ CabObj* objs=calloc((size_t)oc,sizeof(CabObj));
+ if(!objs)return;
  for(int32_t i=0;i<oc;i++){
-  const uint8_t* ent=d+ot+(size_t)i*24u;
-  int64_t pid=rdi64l(ent);uint64_t obs=(uint64_t)rdi64l(ent+8u);uint32_t obz=rd32l(ent+16u);
-  int32_t cid=cl[rdi32l(ent+20u)];const uint8_t* obj=d+(size_t)df+(size_t)obs;
-  if(cid==1&&obz>=20u){
+  objs[i].pid=ents[i].pid;objs[i].cid=ents[i].cid;
+  const uint8_t* obj=d+df+ents[i].obs;uint32_t obz=ents[i].obz;
+  if(ents[i].cid==1&&obz>=12u){
    uint32_t cc=rd32l(obj);size_t np=4u+(size_t)cc*12u+4u;
-   if(np+4u<=obz){
-    uint32_t nl=rd32l(obj+np);
-    if(nl>0&&nl<sizeof(gos[0].name)&&np+4u+nl<=obz){
-     gos[ngo].pid=pid;gos[ngo].go_pid=pid;
-     memcpy(gos[ngo].name,obj+np+4u,nl);gos[ngo].name[nl]='\0';ngo++;
+   objs[i].go_pid=ents[i].pid;
+   if(np+4u<=obz){size_t tp=np;rd_unity_str(obj,obz,&tp,objs[i].name,sizeof(objs[i].name));}
+  }else if((ents[i].cid==137||ents[i].cid==23)&&obz>=16u){
+   objs[i].go_pid=rdi64l(obj+4u);
+  }else if(ents[i].cid==21&&obz>=16u){
+   inspect_material_obj(obj,obz,objs[i].name,sizeof(objs[i].name),&objs[i].is_cutout);
+  }else if(ents[i].cid==43&&obz>4u){
+   size_t tp=0;rd_unity_str(obj,obz,&tp,objs[i].name,sizeof(objs[i].name));
+   if(objs[i].name[0])sl_add(ms,objs[i].name);
+  }
+ }
+ /* Resolve renderer GameObject names + scan AssetBundle m_Container */
+ for(int32_t i=0;i<oc;i++){
+  if((objs[i].cid==137||objs[i].cid==23)&&objs[i].go_pid){
+   int gi=find_obj_idx(objs,oc,objs[i].go_pid);
+   if(gi>=0)snprintf(objs[i].name,sizeof(objs[i].name),"%s",objs[gi].name);
+  }
+  if(ents[i].cid==142&&ents[i].obz>16u){
+   *has_container=1;
+   const uint8_t* o=d+df+ents[i].obs;uint32_t osz=ents[i].obz;size_t op=0;
+   if(rd_unity_str(o,osz,&op,NULL,0)==0&&op+4u<=osz){
+    uint32_t plc=rd32l(o+op);op+=4u+(size_t)plc*12u;
+    if(op+4u<=osz){
+     uint32_t cc=rd32l(o+op);op+=4u;
+     for(uint32_t k=0;k<cc&&op+4u<=osz;k++){
+      char path[512]="";if(rd_unity_str(o,osz,&op,path,sizeof(path))!=0||op+20u>osz)break;
+      int32_t fid=rdi32l(o+op+8u);int64_t apid=rdi64l(o+op+12u);op+=20u;
+      if(ends_with_ci(path,".prefab"))sl_add(pf,path);
+      if(fid==0&&apid!=0){
+       int oi=find_obj_idx(objs,oc,apid);
+       if(oi>=0&&!objs[oi].container_key)objs[oi].container_key=strdup(path);
+      }
+     }
     }
    }
-  }else if((cid==137||cid==23)&&obz>=16u){
-   smrs[nsmr].pid=pid;smrs[nsmr].go_pid=rdi64l(obj+4u);nsmr++;
   }
  }
- for(int32_t i=0;i<oc;i++){
-  const uint8_t* ent=d+ot+(size_t)i*24u;
-  uint64_t obs=(uint64_t)rdi64l(ent+8u);uint32_t obz=rd32l(ent+16u);
-  int32_t cid=cl[rdi32l(ent+20u)];const uint8_t* obj=d+(size_t)df+(size_t)obs;
-  if(cid!=114||obz<96u)continue;
-  /* CharacterDefinition layout: 28b MonoBehaviour header + m_Name(0) + string Id(32) + string CharacterName + int32[3] + vector<PPtr Renderers> */
+
+ /* Find CharacterDefinition MonoBehaviour (cid == 114) */
+ for(int32_t i=0;i<oc&&!cb->valid;i++){
+  if(ents[i].cid!=114||ents[i].obz<96u)continue;
+  const uint8_t* obj=d+df+ents[i].obs;uint32_t obz=ents[i].obz;
+  int64_t go_pid=rdi64l(obj+4u);
   size_t op=28u;
-  if(op+4u>obz)continue;
-  uint32_t mn=rd32l(obj+op);op+=4u;if(op+aln4(mn)+4u>obz)continue;
-  op+=aln4(mn);
-  uint32_t l1=rd32l(obj+op);op+=4u;if(l1>=cn_cap||op+aln4(l1)+4u>obz)continue;
-  char s1[128];memcpy(s1,obj+op,l1);s1[l1]='\0';op+=aln4(l1);
-  uint32_t l2=rd32l(obj+op);op+=4u;if(!l2||l2>=cn_cap||op+aln4(l2)+16u>obz)continue;
-  char s2[128];memcpy(s2,obj+op,l2);s2[l2]='\0';op+=aln4(l2);
-  /* Validate printable ASCII name */
-  int ok=1;for(uint32_t k=0;k<l2;k++)if((unsigned char)s2[k]<32||(unsigned char)s2[k]>126){ok=0;break;}
-  if(!ok)continue;
-  uint32_t l3=rd32l(obj+op);op+=4u;if(l3>=cn_cap||op+aln4(l3)+16u>obz)continue;
-  op+=aln4(l3);
-  int32_t dms=rdi32l(obj+op+8u);op+=12u;
-  uint32_t rcnt=rd32l(obj+op);op+=4u;
-  if(rcnt==0||rcnt>64u||op+(size_t)rcnt*12u>obz)continue;
-  snprintf(char_name,cn_cap,"%s",s2);
-  if(dms>=0&&dms<=4)*def_ms=dms;
-  for(uint32_t r=0;r<rcnt;r++){
-   int64_t rpid=rdi64l(obj+op+(size_t)r*12u+4u);
-   int64_t gpid=rpid;
-   for(int s=0;s<nsmr;s++)if(smrs[s].pid==rpid){gpid=smrs[s].go_pid;break;}
-   for(int g=0;g<ngo;g++)if(gos[g].pid==gpid){sl_add(active_rends,gos[g].name);break;}
+  if(rd_unity_str(obj,obz,&op,NULL,0)!=0)continue; /* m_Name */
+
+  /* Try Layout A (LD-CrewBoom): CharacterName, FreestyleAnimation, BounceAnimation, DefaultMovestyle,
+     UnlockType, BoEBounceAnimation, BoEBounceAnimationVanilla, Renderers[], Outfits[], ... */
+  size_t p=op;
+  char cname[128]="";
+  int ok_a=(rd_unity_str(obj,obz,&p,cname,sizeof(cname))==0&&cname[0]&&p+16u<=obz);
+  if(ok_a){
+   for(size_t k=0;cname[k];k++)if((unsigned char)cname[k]<32){ok_a=0;break;}
   }
-  if(active_rends->count>0)break;
- }
- free(gos);free(smrs);
-}
-static void cab_scan_meta(const uint8_t* o,uint32_t osz,int32_t cid,StrList* pf,StrList* ms){
- if(cid==142&&osz>16u){
-  size_t op=0;uint32_t nl=rd32l(o);op+=4u;if(op+nl>osz)return;op+=aln4(nl);
-  if(op+4u>osz)return;op+=4u+(size_t)rd32l(o+op)*12u;if(op+4u>osz)return;
-  uint32_t cc=rd32l(o+op);op+=4u;
-  for(uint32_t k=0;k<cc&&op+4u<=osz;k++){
-   uint32_t pl=rd32l(o+op);op+=4u;
-   if(pl>0&&pl<512u&&op+pl<=osz){char b[512];memcpy(b,o+op,pl);b[pl]='\0';if(ends_with_ci(b,".prefab"))sl_add(pf,b);}
-   op+=aln4(pl)+20u;
+  if(ok_a){
+   int32_t free_a=rdi32l(obj+p),bnc_a=rdi32l(obj+p+4u),dms=rdi32l(obj+p+8u),utype=rdi32l(obj+p+12u);
+   p+=16u;
+   char boe[128]="";
+   if(free_a>=-1&&free_a<=64&&bnc_a>=-1&&bnc_a<=64&&dms>=0&&dms<=10&&utype>=0&&utype<=10&&
+      rd_unity_str(obj,obz,&p,boe,sizeof(boe))==0&&p+8u<=obz){
+    uint32_t boe_v=rd32l(obj+p);p+=4u; /* bool + 3B align */
+    uint32_t rcnt=rd32l(obj+p);p+=4u;
+    if(boe_v<=1u&&rcnt>=1u&&rcnt<=CB_MAX_RENDS&&p+(size_t)rcnt*12u+4u<=obz){
+     int all_smr=1;
+     for(uint32_t r=0;r<rcnt;r++){
+      int64_t rpid=rdi64l(obj+p+(size_t)r*12u+4u);
+      int ri=find_obj_idx(objs,oc,rpid);
+      if(ri<0||(objs[ri].cid!=137&&objs[ri].cid!=23)){all_smr=0;break;}
+     }
+     if(all_smr){
+      size_t r_off=p;p+=(size_t)rcnt*12u;
+      uint32_t ocnt=rd32l(obj+p);p+=4u;
+      if(ocnt<=16u&&p+(size_t)ocnt*12u<=obz){
+       cb->valid=1;
+       snprintf(cb->char_name,sizeof(cb->char_name),"%s",cname);
+       cb->freestyle_anim=free_a;cb->bounce_anim=bnc_a;cb->default_ms=dms;
+       cb->root_go_pid=go_pid;
+       cb->renderer_count=(int)rcnt;
+       for(uint32_t r=0;r<rcnt;r++){
+        int64_t rpid=rdi64l(obj+r_off+(size_t)r*12u+4u);
+        cb->renderer_pids[r]=rpid;
+        int ri=find_obj_idx(objs,oc,rpid);
+        snprintf(cb->renderer_names[r],sizeof(cb->renderer_names[r]),"%s",(ri>=0&&objs[ri].name[0])?objs[ri].name:"Renderer");
+       }
+       size_t o_off=p;p+=(size_t)ocnt*12u;
+       /* Walk remainder to reach CanBlink & Id */
+       if(p+12u<=obz){
+        p+=12u; /* Graffiti PPtr */
+        if(rd_unity_str(obj,obz,&p,NULL,0)==0&&rd_unity_str(obj,obz,&p,NULL,0)==0){
+         int v_ok=1;
+         for(int v=0;v<7;v++){
+          if(p+4u>obz){v_ok=0;break;}
+          uint32_t vc=rd32l(obj+p);p+=4u;
+          if(vc>256u||p+(size_t)vc*12u>obz){v_ok=0;break;}
+          p+=(size_t)vc*12u;
+         }
+         if(v_ok&&p+8u<=obz){
+          cb->can_blink=(rd32l(obj+p)!=0)?1:0;p+=4u;
+          rd_unity_str(obj,obz,&p,cb->guid,sizeof(cb->guid));
+         }
+        }
+       }
+       /* Parse CharacterOutfits */
+       int out_max=(int)ocnt<CB_MAX_OUTFITS?(int)ocnt:CB_MAX_OUTFITS;
+       for(int oidx=0;oidx<out_max;oidx++){
+        int64_t opid=rdi64l(obj+o_off+(size_t)oidx*12u+4u);
+        int oi=find_obj_idx(objs,oc,opid);
+        if(oi<0||objs[oi].cid!=114)continue;
+        const uint8_t* oo=d+df+ents[oi].obs;uint32_t ooz=ents[oi].obz;
+        size_t q=28u;
+        if(rd_unity_str(oo,ooz,&q,NULL,0)!=0)continue; /* m_Name */
+        CbOutfit* co=&cb->outfits[cb->outfit_count];
+        memset(co,0,sizeof(*co));
+        if(rd_unity_str(oo,ooz,&q,co->name,sizeof(co->name))!=0)continue;
+        if(!co->name[0])snprintf(co->name,sizeof(co->name),"Outfit %d",oidx+1);
+        if(q+4u>ooz)continue;
+        uint32_t ecnt=rd32l(oo+q);q+=4u;
+        if(ecnt>CB_MAX_RENDS||q+aln4(ecnt)+4u>ooz)continue;
+        const uint8_t* enb=oo+q;q+=aln4(ecnt);
+        uint32_t mcnt=rd32l(oo+q);q+=4u;
+        if(mcnt>CB_MAX_RENDS||q+(size_t)mcnt*12u>ooz)continue;
+        int nrend=cb->renderer_count;
+        if((int)ecnt<nrend)nrend=(int)ecnt;
+        if((int)mcnt<nrend)nrend=(int)mcnt;
+        co->rend_count=nrend;
+        for(int r=0;r<nrend;r++){
+         CbOutfitRend* cr=&co->rends[r];
+         snprintf(cr->renderer_name,sizeof(cr->renderer_name),"%s",cb->renderer_names[r]);
+         cr->enabled=enb[r]?1:0;
+         int64_t rpid=rdi64l(oo+q+(size_t)r*12u+4u);
+         int ri=find_obj_idx(objs,oc,rpid);
+         if(ri<0||objs[ri].cid!=114)continue;
+         const uint8_t* ro=d+df+ents[ri].obs;uint32_t roz=ents[ri].obz;
+         size_t u=28u;
+         if(rd_unity_str(ro,roz,&u,NULL,0)!=0||u+4u>roz)continue; /* m_Name */
+         uint32_t nmat=rd32l(ro+u);u+=4u;
+         if(nmat>64u||u+(size_t)nmat*12u+4u>roz)continue;
+         size_t mp=u;u+=(size_t)nmat*12u;
+         uint32_t nuse=rd32l(ro+u);u+=4u;
+         const uint8_t* us=(nuse<=64u&&u+aln4(nuse)<=roz)?(ro+u):NULL;
+         int nm=(int)nmat<CB_MAX_MATS_PER_REND?(int)nmat:CB_MAX_MATS_PER_REND;
+         cr->mat_count=nm;
+         for(int m=0;m<nm;m++){
+          int32_t mfid=rdi32l(ro+mp+(size_t)m*12u);
+          int64_t mpid=rdi64l(ro+mp+(size_t)m*12u+4u);
+          cr->mats[m].use_shader=(us&&m<(int)nuse)?(us[m]?1:0):1;
+          if(mfid==0&&mpid!=0){
+           int mi=find_obj_idx(objs,oc,mpid);
+           if(mi>=0){
+            cr->mats[m].cutout=objs[mi].is_cutout;
+            if(objs[mi].container_key){
+             snprintf(cr->mats[m].asset_key,sizeof(cr->mats[m].asset_key),"%s",objs[mi].container_key);
+            }else{
+             char msn[96];sanitize_name(objs[mi].name[0]?objs[mi].name:"mat",msn,sizeof(msn));
+             snprintf(cr->mats[m].asset_key,sizeof(cr->mats[m].asset_key),"__brc_mat/%lld_%s.mat",(long long)mpid,msn);
+             objs[mi].container_key=strdup(cr->mats[m].asset_key);
+             ContainerExtra* ne=realloc(*out_extras,(size_t)(*out_extra_cnt+1)*sizeof(ContainerExtra));
+             if(ne){
+              *out_extras=ne;
+              ne[*out_extra_cnt].pid=mpid;
+              snprintf(ne[*out_extra_cnt].key,sizeof(ne[*out_extra_cnt].key),"%s",cr->mats[m].asset_key);
+              (*out_extra_cnt)++;
+             }
+            }
+           }
+          }
+         }
+        }
+        cb->outfit_count++;
+       }
+      }
+     }
+    }
+   }
   }
- }else if(cid==43&&osz>4u){
-  uint32_t nl=rd32l(o);if(nl>0&&nl<256u&&4u+nl<=osz){char b[256];memcpy(b,o+4u,nl);b[nl]='\0';sl_add(ms,b);}
  }
+
+ /* Ensure primary prefab root GameObject is in AssetBundle m_Container */
+ if(cb->valid&&pf->count==0&&cb->root_go_pid!=0&&*has_container){
+  int gi=find_obj_idx(objs,oc,cb->root_go_pid);
+  if(gi>=0){
+   if(objs[gi].container_key){
+    sl_add(pf,objs[gi].container_key);
+   }else{
+    char gsn[96];sanitize_name(objs[gi].name[0]?objs[gi].name:"character",gsn,sizeof(gsn));
+    char key[256];snprintf(key,sizeof(key),"__brc_prefab/%s.prefab",gsn);
+    ContainerExtra* ne=realloc(*out_extras,(size_t)(*out_extra_cnt+1)*sizeof(ContainerExtra));
+    if(ne){
+     *out_extras=ne;
+     ne[*out_extra_cnt].pid=cb->root_go_pid;
+     snprintf(ne[*out_extra_cnt].key,sizeof(ne[*out_extra_cnt].key),"%s",key);
+     (*out_extra_cnt)++;
+     sl_add(pf,key);
+    }
+   }
+  }
+ }
+
+ if(sfi&&sfi->has_stream){
+  if(!cb->char_name[0]&&sfi->name[0])snprintf(cb->char_name,sizeof(cb->char_name),"%s",sfi->name);
+  if(!cb->guid[0]&&sfi->id[0])snprintf(cb->guid,sizeof(cb->guid),"%s",sfi->id);
+  if(cb->default_ms<0&&sfi->default_movestyle>=0)cb->default_ms=sfi->default_movestyle;
+  if(cb->bounce_anim<0&&sfi->idle_dance>=0)cb->bounce_anim=sfi->idle_dance;
+ }
+
+ for(int32_t i=0;i<oc;i++)if(objs[i].container_key)free(objs[i].container_key);
+ free(objs);
 }
-static int cab_patch_tex(const uint8_t* o,uint32_t osz,const uint8_t* ress,size_t rsz,StrList* tx,BB* nd,uint32_t* nbsz){
+
+static int patch_assetbundle_container(const uint8_t* o,uint32_t osz,const ContainerExtra* ex,int n_ex,BB* nd,uint32_t* nbsz){
+ if(n_ex<=0||osz<16u)return 0;
+ size_t op=0;
+ if(rd_unity_str(o,osz,&op,NULL,0)!=0||op+4u>osz)return 0;
+ uint32_t plc=rd32l(o+op);op+=4u+(size_t)plc*12u;
+ if(op+4u>osz)return 0;
+ size_t cc_off=op;uint32_t cc=rd32l(o+op);op+=4u;
+ for(uint32_t k=0;k<cc;k++){if(rd_unity_str(o,osz,&op,NULL,0)!=0||op+20u>osz)return 0;op+=20u;}
+ size_t ins_off=op;
+ size_t bb0=nd->len;
+ bb_add(nd,o,ins_off);
+ wr32l(nd->d+bb0+cc_off,cc+(uint32_t)n_ex);
+ for(int i=0;i<n_ex;i++){
+  uint32_t kl=(uint32_t)strlen(ex[i].key);
+  bb32l(nd,kl);
+  bb_add(nd,ex[i].key,kl);
+  size_t pad=aln4(kl)-kl;if(pad)bb_add(nd,NULL,pad);
+  bb32l(nd,0u);bb32l(nd,0u); /* preloadIndex, preloadSize */
+  bb32l(nd,0u);bbi64l(nd,ex[i].pid); /* PPtr(fileID=0, pathID) */
+ }
+ if(ins_off<osz)bb_add(nd,o+ins_off,osz-ins_off);
+ *nbsz=(uint32_t)(nd->len-bb0);
+ return 1;
+}
+
+static int cab_patch_tex(const uint8_t* o,uint32_t osz,const uint8_t* ress,size_t rsz,StrList* tx,BB* nd,uint32_t* nbsz,int* dec_ok,int* dec_fail){
  size_t op=0;uint32_t nl=rd32l(o);op+=4u;char tn[256]="tex";
  if(nl>0&&nl<256u&&op+nl<=osz){memcpy(tn,o+op,nl);tn[nl]='\0';}
  op+=aln4(nl);if(op+68u>osz)return 0;
@@ -442,42 +924,56 @@ static int cab_patch_tex(const uint8_t* o,uint32_t osz,const uint8_t* ress,size_
  if((op!=osz&&aln4(op)!=osz)||w<=0||h<=0||w>8192||h>8192)return 0;
  const uint8_t* spx=(il>0&&id+il<=osz)?(o+id):((ss>0&&ress&&so+ss<=rsz)?(ress+so):NULL);
  size_t ssz=(il>0&&id+il<=osz)?il:ss,rsz2=(size_t)w*(size_t)h*4u;
- uint8_t* rgba=spx?malloc(rsz2):NULL;if(!rgba)return 0;
- if(decode_tex_to_rgba32(spx,ssz,w,h,fm,rgba)!=0){free(rgba);return 0;}
- sl_add(tx,tn);
+ uint8_t* rgba=spx?malloc(rsz2):NULL;if(!rgba){if(dec_fail)(*dec_fail)++;return 0;}
+ if(decode_tex_to_rgba32(spx,ssz,w,h,fm,rgba)!=0){free(rgba);if(dec_fail)(*dec_fail)++;return 0;}
+ sl_add(tx,tn);if(dec_ok)(*dec_ok)++;
  size_t bb0=nd->len;bb_add(nd,o,he);uint8_t* ho=nd->d+bb0;
  wr32l(ho+po+8u,(uint32_t)rsz2);wr32l(ho+po+12u,0u);wr32l(ho+po+16u,4u);wr32l(ho+po+20u,1u);
  ho[po+27u]=0u;wr32l(ho+po+32u,1u);
  bb32l(nd,0u);bb32l(nd,(uint32_t)rsz2);bb_add(nd,rgba,rsz2);bb_add(nd,NULL,16u);
  *nbsz=(uint32_t)(nd->len-bb0);free(rgba);return 1;
 }
-static int process_cab(UfsNode* cab,UfsNode* ns,size_t ncnt,StrList* pf,StrList* ms,StrList* tx,
-                       char* char_name,size_t cn_cap,int32_t* def_ms,StrList* active_rends){
+
+static int process_cab(UfsNode* cab,UfsNode* ns,size_t ncnt,const StreamFooterInfo* sfi,
+                       StrList* pf,StrList* ms,StrList* tx,CbDef* cb_out,
+                       int* tex_ok,int* tex_fail){
  uint64_t df=0;int32_t* cl=NULL,oc=0;size_t ot=0;
  if(cab_meta(cab->data,cab->size,&df,&cl,&oc,&ot)!=0)return -1;
  uint8_t* d=cab->data;size_t sz=cab->size,rsz=0;const uint8_t* ress=find_ress(ns,ncnt,&rsz);
- parse_chardef_and_smrs(d,(size_t)df,cl,oc,ot,char_name,cn_cap,def_ms,active_rends);
+ CabEnt* ents=calloc((size_t)oc,sizeof(CabEnt));if(!ents){free(cl);return -1;}
+ for(int32_t i=0;i<oc;i++){
+  const uint8_t* ent=d+ot+(size_t)i*24u;
+  ents[i].pid=rdi64l(ent);ents[i].obs=(uint64_t)rdi64l(ent+8u);
+  ents[i].obz=rd32l(ent+16u);ents[i].cid=cl[rdi32l(ent+20u)];
+  if(df+ents[i].obs+ents[i].obz>sz){free(ents);free(cl);return -1;}
+ }
+ ContainerExtra* extras=NULL;int n_extra=0,has_cont=0;
+ CbDef cb_cur;parse_crewboom_cab(d,(size_t)df,ents,oc,sfi,&cb_cur,&extras,&n_extra,pf,ms,&has_cont);
+ if(cb_cur.valid||(!cb_out->valid&&cb_cur.char_name[0]))*cb_out=cb_cur;
  BB nd={0};
  for(int32_t i=0;i<oc;i++){
-  uint8_t* ent=d+ot+(size_t)i*24u;uint64_t obs=(uint64_t)rdi64l(ent+8u);uint32_t obz=rd32l(ent+16u);
-  int32_t cid=cl[rdi32l(ent+20u)];const uint8_t* obj=d+(size_t)df+(size_t)obs;
-  if((size_t)df+(size_t)obs+obz>sz){free(nd.d);free(cl);return -1;}
-  while(nd.len&7u)bb8(&nd,0);uint64_t nbs=(uint64_t)nd.len;uint32_t nbz=obz;
-  if(cid==142||cid==43){cab_scan_meta(obj,obz,cid,pf,ms);bb_add(&nd,obj,obz);}
-  else if(cid==28){if(!cab_patch_tex(obj,obz,ress,rsz,tx,&nd,&nbz))bb_add(&nd,obj,obz);}
+  uint8_t* ent=d+ot+(size_t)i*24u;
+  const uint8_t* obj=d+(size_t)df+ents[i].obs;uint32_t obz=ents[i].obz;int32_t cid=ents[i].cid;
+  while(nd.len&7u)bb8(&nd,0);
+  uint64_t nbs=(uint64_t)nd.len;uint32_t nbz=obz;
+  if(cid==28){if(!cab_patch_tex(obj,obz,ress,rsz,tx,&nd,&nbz,tex_ok,tex_fail))bb_add(&nd,obj,obz);}
+  else if(cid==142&&n_extra>0){if(!patch_assetbundle_container(obj,obz,extras,n_extra,&nd,&nbz))bb_add(&nd,obj,obz);}
   else bb_add(&nd,obj,obz);
   wr32l(ent+8u,(uint32_t)nbs);wr32l(ent+12u,(uint32_t)(nbs>>32));wr32l(ent+16u,nbz);
  }
- size_t fcs=(size_t)df+nd.len;uint8_t* fc=malloc(fcs);if(!fc){free(nd.d);free(cl);return -1;}
+ free(extras);free(ents);free(cl);
+ size_t fcs=(size_t)df+nd.len;uint8_t* fc=malloc(fcs);if(!fc){free(nd.d);return -1;}
  memcpy(fc,d,(size_t)df);if(nd.len)memcpy(fc+df,nd.d,nd.len);wr64b(fc+24u,(uint64_t)fcs);
- free(d);cab->data=fc;cab->size=fcs;free(nd.d);free(cl);return 0;
+ free(d);cab->data=fc;cab->size=fcs;free(nd.d);return 0;
 }
+
 static int is_garbage_tex_name(const char* s){
  if(!s)return 1;
  return strncasecmp(s,"thry",4)==0||strncasecmp(s,"T_icon",6)==0||strncasecmp(s,"sps_",4)==0
      ||strncasecmp(s,"snc",3)==0||strncasecmp(s,"ssn_",4)==0||strcasecmp(s,"spraycanTex")==0
      ||strcasecmp(s,"boostTex")==0||strcasecmp(s,"graffiti")==0;
 }
+
 int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,int err_cap){
  if(err_buf&&err_cap>0)err_buf[0]='\0';
  if(!in_path||!out_dir){if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"null");return -1;}
@@ -487,13 +983,26 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
  if(fsl<64||fsl>256L*1024L*1024L){fclose(fp);if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"size");return -3;}
  size_t fl=(size_t)fsl;uint8_t* fb=malloc(fl);
  if(!fb||fread(fb,1,fl,fp)!=fl){fclose(fp);free(fb);if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"read");return -4;}
- fclose(fp);UfsNode* ns=NULL;size_t nc=0;char uv[64]={0};
+ fclose(fp);
+ StreamFooterInfo sfi;parse_stream_footer(fb,fl,&sfi);
+ UfsNode* ns=NULL;size_t nc=0;char uv[64]={0};
  int rc=parse_unityfs(fb,fl,&ns,&nc,uv,sizeof(uv));free(fb);
  if(rc!=0){if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"ufs=%d",rc);return -5;}
- StrList pf={0},ms={0},tx={0},ar={0};
- char cname[128]={0};int32_t dms=-1;
- for(size_t i=0;i<nc;i++)if(!ends_with_ci(ns[i].name,".resS")&&!ends_with_ci(ns[i].name,".resource"))
-  process_cab(&ns[i],ns,nc,&pf,&ms,&tx,cname,sizeof(cname),&dms,&ar);
+ StrList pf={0},ms={0},tx={0};
+ CbDef cb;memset(&cb,0,sizeof(cb));cb.freestyle_anim=-1;cb.bounce_anim=-1;cb.default_ms=-1;
+ int tex_ok=0,tex_fail=0,cab_cnt=0,cab_err=0;
+ for(size_t i=0;i<nc;i++){
+  if(!ends_with_ci(ns[i].name,".resS")&&!ends_with_ci(ns[i].name,".resource")){
+   cab_cnt++;
+   if(process_cab(&ns[i],ns,nc,&sfi,&pf,&ms,&tx,&cb,&tex_ok,&tex_fail)!=0)cab_err++;
+  }
+ }
+ if(!cab_cnt||cab_err==cab_cnt){
+  for(size_t i=0;i<nc;i++){free(ns[i].name);free(ns[i].data);}free(ns);
+  sl_free(&pf);sl_free(&ms);sl_free(&tx);
+  if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"cab=%d",cab_err);
+  return -7;
+ }
  const char* sl=strrchr(in_path,'/'),*bs=sl?sl+1:in_path;
  char sr[256],st[256];strncpy(sr,bs,sizeof(sr)-1);sr[sizeof(sr)-1]='\0';
  if(ends_with_ci(sr,".in"))sr[strlen(sr)-3]='\0';
@@ -503,23 +1012,64 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
  char obn[300],obp[1024];snprintf(obn,sizeof(obn),"%s.bundle",st);snprintf(obp,sizeof(obp),"%s/%s",out_dir,obn);
  rc=pack_unityfs(obp,uv,ns,nc);
  for(size_t i=0;i<nc;i++){free(ns[i].name);free(ns[i].data);}free(ns);
- if(rc!=0){if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"pack");sl_free(&pf);sl_free(&ms);sl_free(&tx);sl_free(&ar);return -6;}
+ if(rc!=0){if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"pack");sl_free(&pf);sl_free(&ms);sl_free(&tx);return -6;}
+
+ const char* char_disp=cb.char_name[0]?cb.char_name:(sfi.has_stream&&sfi.name[0]?sfi.name:st);
+ const char* guid_str=cb.guid[0]?cb.guid:(sfi.has_stream?sfi.id:"");
+ int32_t dms=(cb.default_ms>=0)?cb.default_ms:sfi.default_movestyle;
+ StrList ar={0};
+ if(cb.valid&&cb.outfit_count>0){
+  for(int r=0;r<cb.outfits[0].rend_count;r++)if(cb.outfits[0].rends[r].enabled)sl_add(&ar,cb.outfits[0].rends[r].renderer_name);
+ }else if(cb.valid){
+  for(int r=0;r<cb.renderer_count;r++)sl_add(&ar,cb.renderer_names[r]);
+ }
+
  const char* ppf=pf.count?pf.items[0]:"";
  for(size_t i=0;i<pf.count;i++)if(strstr(pf.items[i],"_character.prefab")||strstr(pf.items[i],"_Character.prefab")){ppf=pf.items[i];break;}
  const char* pms=ar.count?ar.items[0]:(ms.count?ms.items[0]:"");
  if(!ar.count)for(size_t i=0;i<ms.count;i++)if(!strstr(ms.items[i],"skate")&&!strstr(ms.items[i],"phone")&&!strstr(ms.items[i],"spray")&&!strstr(ms.items[i],"boost")){pms=ms.items[i];break;}
  const char* ptx=tx.count?tx.items[0]:"";
  for(size_t i=0;i<tx.count;i++)if(!is_garbage_tex_name(tx.items[i])){ptx=tx.items[i];break;}
+
  char mfp[1024];snprintf(mfp,sizeof(mfp),"%s/skin_manifest.json",out_dir);
  FILE* mf=fopen(mfp,"w");
  if(mf){
   fprintf(mf,"{\n  \"name\": ");json_esc(mf,st);
-  fprintf(mf,",\n  \"characterName\": ");json_esc(mf,cname[0]?cname:st);
+  fprintf(mf,",\n  \"characterName\": ");json_esc(mf,char_disp);
+  fprintf(mf,",\n  \"id\": ");json_esc(mf,guid_str);
+  fprintf(mf,",\n  \"freestyleAnim\": %d",cb.freestyle_anim);
+  fprintf(mf,",\n  \"bounceAnim\": %d",cb.bounce_anim);
   fprintf(mf,",\n  \"defaultMovestyle\": %d",dms);
+  fprintf(mf,",\n  \"canBlink\": %s",cb.can_blink?"true":"false");
+  fprintf(mf,",\n  \"decodedTextures\": %d",tex_ok);
+  fprintf(mf,",\n  \"unsupportedTextures\": %d",tex_fail);
   fprintf(mf,",\n  \"target\": \"Android\",\n  \"bundles\": [");json_esc(mf,obn);
   fprintf(mf,"],\n  \"prefabs\": [");for(size_t i=0;i<pf.count;i++){if(i)fputs(", ",mf);json_esc(mf,pf.items[i]);}
+  fprintf(mf,"],\n  \"renderers\": [");for(int i=0;i<cb.renderer_count;i++){if(i)fputs(", ",mf);json_esc(mf,cb.renderer_names[i]);}
   fprintf(mf,"],\n  \"activeRenderers\": [");for(size_t i=0;i<ar.count;i++){if(i)fputs(", ",mf);json_esc(mf,ar.items[i]);}
-  fprintf(mf,"],\n  \"meshes\": [");for(size_t i=0;i<ms.count;i++){if(i)fputs(", ",mf);json_esc(mf,ms.items[i]);}
+  fprintf(mf,"],\n  \"outfits\": [");
+  for(int o=0;o<cb.outfit_count;o++){
+   const CbOutfit* co=&cb.outfits[o];
+   if(o)fputs(", ",mf);
+   fprintf(mf,"\n    {\"name\": ");json_esc(mf,co->name);
+   fprintf(mf,", \"enabledRenderers\": [");
+   int fe=1;for(int r=0;r<co->rend_count;r++)if(co->rends[r].enabled){if(!fe)fputs(", ",mf);fe=0;json_esc(mf,co->rends[r].renderer_name);}
+   fprintf(mf,"], \"rendererMaterials\": [");
+   for(int r=0;r<co->rend_count;r++){
+    const CbOutfitRend* cr=&co->rends[r];
+    if(r)fputs(", ",mf);
+    fprintf(mf,"{\"renderer\": ");json_esc(mf,cr->renderer_name);
+    fprintf(mf,", \"enabled\": %s, \"materials\": [",cr->enabled?"true":"false");
+    for(int m=0;m<cr->mat_count;m++){
+     if(m)fputs(", ",mf);
+     fprintf(mf,"{\"asset\": ");json_esc(mf,cr->mats[m].asset_key);
+     fprintf(mf,", \"useShader\": %s, \"cutout\": %s}",cr->mats[m].use_shader?"true":"false",cr->mats[m].cutout?"true":"false");
+    }
+    fputs("]}",mf);
+   }
+   fputs("]}",mf);
+  }
+  fprintf(mf,"\n  ],\n  \"meshes\": [");for(size_t i=0;i<ms.count;i++){if(i)fputs(", ",mf);json_esc(mf,ms.items[i]);}
   fprintf(mf,"],\n  \"textures\": [");for(size_t i=0;i<tx.count;i++){if(i)fputs(", ",mf);json_esc(mf,tx.items[i]);}
   fprintf(mf,"],\n  \"primaryPrefab\": ");json_esc(mf,ppf);
   fprintf(mf,",\n  \"primaryMesh\": ");json_esc(mf,pms);
