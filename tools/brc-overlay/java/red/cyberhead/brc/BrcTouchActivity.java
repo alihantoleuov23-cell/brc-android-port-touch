@@ -676,7 +676,14 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     void setPlayerLook(int characterId, int outfitId, int moveStyleId) {
         if (characterId >= 0) {
-            setActiveSkinPath("");
+            String boundPath = "";
+            for (SkinItem si : listSkinItems()) {
+                if (si.targetChar == characterId && si.file != null && si.file.isFile()) {
+                    boundPath = si.file.getAbsolutePath();
+                    break;
+                }
+            }
+            setActiveSkinPath(boundPath);
         }
         if (!isBridgeReady()) return;
         try {
@@ -1002,6 +1009,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         int outfitCount = 0;
         String[] outfitNames = new String[] { "Outfit 1", "Outfit 2", "Outfit 3", "Outfit 4" };
         String[] outfitActiveRends = new String[] { "", "", "", "" };
+        int manifestVer = 0;
         int decodedTextures = 0;
         int unsupportedTextures = 0;
         @Override public String toString() { return label; }
@@ -1111,6 +1119,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         int targetChar = mo != null ? mo.optInt("targetChar", 3) : 3;
         int defaultMs = mo != null ? mo.optInt("defaultMovestyle", -1) : -1;
         int selOutfit = mo != null ? Math.max(0, Math.min(3, mo.optInt("selectedOutfit", 0))) : 0;
+        int manVer = mo != null ? mo.optInt("manifestVer", 1) : 1;
         int decTex = mo != null ? mo.optInt("decodedTextures", 0) : 0;
         int unsupTex = mo != null ? mo.optInt("unsupportedTextures", 0) : 0;
         StringBuilder activeRends = new StringBuilder();
@@ -1180,6 +1189,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 it.outfitCount = oCount;
                 it.outfitNames = oNames;
                 it.outfitActiveRends = oRends;
+                it.manifestVer = manVer;
                 it.decodedTextures = decTex;
                 it.unsupportedTextures = unsupTex;
                 it.activeRends = (selOutfit < 4 && !oRends[selOutfit].isEmpty()) ? oRends[selOutfit] : activeRends.toString();
@@ -1483,6 +1493,29 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 int count = 0;
                 SkinItem firstItem = null;
                 final StringBuilder errLog = new StringBuilder();
+                Map<String, String> looseJsonByStem = new HashMap<>();
+                String looseFallbackChar = "None";
+                for (Uri uri : uris) {
+                    String jName = queryDisplayName(uri);
+                    if (jName == null) continue;
+                    String jBase = new File(jName).getName();
+                    String jLow = jBase.toLowerCase(Locale.US);
+                    if (jLow.endsWith(".json")) {
+                        try (InputStream is = getContentResolver().openInputStream(uri)) {
+                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                            byte[] buf = new byte[4096];
+                            int nr;
+                            while ((nr = is.read(buf)) > 0) baos.write(buf, 0, nr);
+                            String jt = new String(baos.toByteArray(), "UTF-8");
+                            String jStem = jLow.substring(0, jLow.length() - 5);
+                            looseJsonByStem.put(jStem, jt);
+                            JSONObject jo = new JSONObject(jt);
+                            if (jo.has("CharacterToReplace") && "None".equals(looseFallbackChar)) {
+                                looseFallbackChar = jo.optString("CharacterToReplace", "None");
+                            }
+                        } catch (Throwable ignored) { }
+                    }
+                }
                 for (Uri uri : uris) {
                     String name = queryDisplayName(uri);
                     if (name == null || name.isEmpty()) continue;
@@ -1571,7 +1604,16 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                             String err = nativeLoaded ? nativeConvertCbb(tmpCbb.getAbsolutePath(), packDir.getAbsolutePath()) : "native library not loaded";
                             tmpCbb.delete();
                             if (err == null) {
-                                saveTargetCharToManifest(packDir, "None");
+                                String rawStem = base.substring(0, base.length() - 4).toLowerCase(Locale.US);
+                                String cReplace = looseFallbackChar;
+                                String mj = looseJsonByStem.get(rawStem);
+                                if (mj != null) {
+                                    try {
+                                        JSONObject jo = new JSONObject(mj);
+                                        if (jo.has("CharacterToReplace")) cReplace = jo.optString("CharacterToReplace", cReplace);
+                                    } catch (Throwable ignored) { }
+                                }
+                                saveTargetCharToManifest(packDir, cReplace);
                                 SkinItem si = buildSkinItemFromPackDir(packDir);
                                 if (si != null) {
                                     if (firstItem == null) firstItem = si;

@@ -57,5 +57,9 @@
   - `mapCrewBoomCharName` maps both `Reptile.Characters` and CrewBoom `BrcCharacter` names (note: `DotExeMember`->11 `boarder`, `Solace`->19 `wideKid`, `Mesh`->7 `eightBall`).
   - `activateSkinItem(si, outfitIdx, applyDefaultStyle)` immediately switches `Player` character (`nativeSetPlayerLook`), optional default movestyle, outfit (`0..3`), and custom skin, and persists `active_skin_path` + `selectedOutfit` + `skin_apply_default_style`.
   - `TouchControlsView.showCharacterSkinDialog()` displays live diagnostics (`getSkinDiag()`), one-tap skin selection, `M3Ui.SegmentedGroup` outfit switcher, target character picker, and default-movestyle toggle.
+- **Latest Polish (Ready / Pending Device Verification)**:
+  - `cbb_convert.c`: writes `"manifestVer": 2`, resolves exact `root_prefab_key` from `CharacterDefinition.root_go_pid` (prevents picking extra prop prefabs in multi-prefab `.cbb` packs).
+  - `brc_overlay.c`: instant in-place outfit switching (`try_inplace_outfit_switch`) without unloading AssetBundle/respawning prefab, circular `[0, 1)` `normalizedTime` diff in `sync_custom_animator` so looping states never re-trigger `Play()` every frame, and `_AlphaClip`/`_Mode` cutout auto-detection.
+  - `BrcTouchActivity.java` & `TouchControlsView.java`: tracks `manifestVer` (flags old `v1` bundles to reimport), supports loose companion `.json` configs selected alongside `.cbb`, and keeps `active_skin_path` synced when switching characters manually via `setPlayerLook`.
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.

@@ -568,6 +568,7 @@ typedef struct{
  int32_t default_ms;
  int32_t can_blink;
  int64_t root_go_pid;
+ char root_prefab_key[256];
  char renderer_names[CB_MAX_RENDS][128];
  int64_t renderer_pids[CB_MAX_RENDS];
  int renderer_count;
@@ -872,14 +873,16 @@ static void parse_crewboom_cab(
   }
   try_parse_chardef_body(d,df,ents,oc,objs,obj,obz,p+8u,go_pid,cname,free_a,bnc_a,-1,cb,out_extras,out_extra_cnt);
  }
- /* Ensure primary prefab root GameObject is in AssetBundle m_Container */
- if(cb->valid&&pf->count==0&&cb->root_go_pid!=0&&*has_container){
+ /* Resolve exact character prefab from CharacterDefinition root_go_pid (injecting into m_Container if needed) */
+ if(cb->valid&&cb->root_go_pid!=0){
   int gi=find_obj_idx(objs,oc,cb->root_go_pid);
   if(gi>=0){
    if(objs[gi].container_key){
+    snprintf(cb->root_prefab_key,sizeof(cb->root_prefab_key),"%s",objs[gi].container_key);
     sl_add(pf,objs[gi].container_key);
-   }else{
+   }else if(*has_container){
     char gsn[96];sanitize_name(objs[gi].name[0]?objs[gi].name:"character",gsn,sizeof(gsn));
+    for(char* c=gsn;*c;c++)*c=(char)tolower((unsigned char)*c);
     char key[256];snprintf(key,sizeof(key),"__brc_prefab/%s.prefab",gsn);
     ContainerExtra* ne=realloc(*out_extras,(size_t)(*out_extra_cnt+1)*sizeof(ContainerExtra));
     if(ne){
@@ -887,6 +890,7 @@ static void parse_crewboom_cab(
      ne[*out_extra_cnt].pid=cb->root_go_pid;
      snprintf(ne[*out_extra_cnt].key,sizeof(ne[*out_extra_cnt].key),"%s",key);
      (*out_extra_cnt)++;
+     snprintf(cb->root_prefab_key,sizeof(cb->root_prefab_key),"%s",key);
      sl_add(pf,key);
     }
    }
@@ -1041,8 +1045,10 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
   for(int r=0;r<cb.renderer_count;r++)sl_add(&ar,cb.renderer_names[r]);
  }
 
- const char* ppf=pf.count?pf.items[0]:"";
- for(size_t i=0;i<pf.count;i++)if(strstr(pf.items[i],"_character.prefab")||strstr(pf.items[i],"_Character.prefab")){ppf=pf.items[i];break;}
+ const char* ppf=cb.root_prefab_key[0]?cb.root_prefab_key:(pf.count?pf.items[0]:"");
+ if(!cb.root_prefab_key[0]){
+  for(size_t i=0;i<pf.count;i++)if(strstr(pf.items[i],"_character.prefab")||strstr(pf.items[i],"_Character.prefab")){ppf=pf.items[i];break;}
+ }
  const char* pms=ar.count?ar.items[0]:(ms.count?ms.items[0]:"");
  if(!ar.count)for(size_t i=0;i<ms.count;i++)if(!strstr(ms.items[i],"skate")&&!strstr(ms.items[i],"phone")&&!strstr(ms.items[i],"spray")&&!strstr(ms.items[i],"boost")){pms=ms.items[i];break;}
  const char* ptx=tx.count?tx.items[0]:"";
@@ -1051,7 +1057,7 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
  char mfp[1024];snprintf(mfp,sizeof(mfp),"%s/skin_manifest.json",out_dir);
  FILE* mf=fopen(mfp,"w");
  if(mf){
-  fprintf(mf,"{\n  \"name\": ");json_esc(mf,st);
+  fprintf(mf,"{\n  \"manifestVer\": 2,\n  \"name\": ");json_esc(mf,st);
   fprintf(mf,",\n  \"characterName\": ");json_esc(mf,char_disp);
   fprintf(mf,",\n  \"id\": ");json_esc(mf,guid_str);
   fprintf(mf,",\n  \"freestyleAnim\": %d",cb.freestyle_anim);

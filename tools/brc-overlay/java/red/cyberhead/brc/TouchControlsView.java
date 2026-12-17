@@ -1648,6 +1648,10 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 if (si.unsupportedTextures > 0) {
                     meta.append(" (").append(si.unsupportedTextures).append(" !fmt)");
                 }
+                boolean isBundleChk = (si.file != null && si.file.getName().toLowerCase(Locale.US).endsWith(".bundle"));
+                if (isBundleChk && si.manifestVer < 2) {
+                    meta.append(tr(" • !v1 (переимпорт)", " • !v1 (reimport)"));
+                }
                 TextView metaTv = M3Ui.captionText(activity, meta.toString());
                 metaTv.setPadding(0, 0, 0, M3Ui.dp(activity, 8));
                 card.addView(metaTv);
