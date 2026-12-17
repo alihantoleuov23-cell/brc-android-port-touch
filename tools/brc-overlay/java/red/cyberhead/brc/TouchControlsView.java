@@ -14,6 +14,9 @@ import android.system.OsConstants;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import android.os.Handler;
+import android.os.Build;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
@@ -175,6 +178,7 @@ public class TouchControlsView extends View {
     private final Paint padActivePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint padStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint padTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+private final Paint btnBgPaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnActivePaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnStrokePaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnKnobPaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnKnobRingPaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnTextPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF padToggleRect = new RectF();
     private final RectF skipBtnRect = new RectF();
@@ -188,6 +192,7 @@ public class TouchControlsView extends View {
     private final RectF modBtnRect = new RectF();
     private final RectF resetBtnRect = new RectF();
     private final RectF langBtnRect = new RectF();
+private final RectF btnOptRect = new RectF();
     private final RectF hudRect = new RectF();
 
     private final List<Btn> buttons = new ArrayList<>();
@@ -196,6 +201,11 @@ public class TouchControlsView extends View {
     private int uiState = BrcTouchActivity.UI_STATE_UNKNOWN;
     private int skipPid = -1;
     private int titlePid = -1;
+private int uiAlphaPct=100,vibeStrength=45,lastHudFps=-2,lastHudRam=-1;
+private final Vibrator vibrator;
+private float btnGlobalScale=1f,cachedFpsW=0f,cachedRamW=0f,cachedHudOff=0f,lastHudFree=-1f,lastHudTot=-1f;
+private boolean btnOptPreview=false;
+private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
 
     private int viewW = 1, viewH = 1;
     private float unit = 100f;
@@ -313,7 +323,7 @@ public class TouchControlsView extends View {
                     currentFps = (frameCounter * 1_000_000_000f) / dtNs;
                     frameCounter = 0;
                     fpsWindowStartNs = frameTimeNanos;
-                    if (!editMode) invalidate();
+                    updateHudCache(false); if (!editMode) invalidate();
                 }
             }
             Choreographer.getInstance().postFrameCallback(this);
@@ -323,16 +333,14 @@ public class TouchControlsView extends View {
     private final Runnable hudTickRunnable = new Runnable() {
         @Override public void run() {
             syncVirtualMode();
-            if (showHud && !editMode) {
-                invalidate();
-            }
+            if (showHud) { updateHudCache(false); if (!editMode) invalidate(); }
             uiHandler.postDelayed(this, 1000);
         }
     };
 
     public TouchControlsView(BrcTouchActivity activity) {
         super(activity);
-        this.activity = activity;
+        this.activity = activity; this.vibrator=(Vibrator)activity.getSystemService(Context.VIBRATOR_SERVICE);
         setFocusable(false);
         setFocusableInTouchMode(false);
 
@@ -385,8 +393,53 @@ public class TouchControlsView extends View {
 
         padTextPaint.setColor(0x4DFFFFFF);
         padTextPaint.setTextAlign(Paint.Align.CENTER);
-        padTextPaint.setFakeBoldText(true);
+        padTextPaint.setFakeBoldText(true); initBtnPaints();
     }
+private void initBtnPaints(){
+btnBgPaint.setStyle(Paint.Style.FILL);btnActivePaint.setStyle(Paint.Style.FILL);
+btnStrokePaint.setStyle(Paint.Style.STROKE);btnKnobPaint.setStyle(Paint.Style.FILL);
+btnKnobRingPaint.setStyle(Paint.Style.STROKE);
+btnTextPaint.setTextAlign(Paint.Align.CENTER);btnTextPaint.setFakeBoldText(true);
+applyBtnStyle();
+}
+private void applyBtnStyle(){
+float a=clampInt(uiAlphaPct,15,100)/100f;
+btnBgPaint.setColor((Math.round(0x55*a)<<24)|0x121822);
+btnActivePaint.setColor((Math.round(0x99*a)<<24)|0x2898FF);
+btnStrokePaint.setColor((Math.round(0x99*a)<<24)|0xFFFFFF);
+btnKnobPaint.setColor((Math.round(0x99*a)<<24)|0xE8F2FF);
+btnKnobRingPaint.setColor((Math.round(0xDD*a)<<24)|0xFFFFFF);
+btnTextPaint.setColor((Math.round(0xEE*a)<<24)|0xFFFFFF);
+btnTextPaint.setTextSize(unit*0.24f*clamp(btnGlobalScale,0.65f,1.35f));
+}
+private void vibrateBtn(int str){
+if(str<=0||vibrator==null)return;
+try{
+if(!vibrator.hasVibrator())return;
+long d=Math.max(8L,Math.round(6f+str*0.28f));
+if(Build.VERSION.SDK_INT>=26){
+int amp=vibrator.hasAmplitudeControl()?clampInt((str*255)/100,1,255):VibrationEffect.DEFAULT_AMPLITUDE;
+vibrator.vibrate(VibrationEffect.createOneShot(d,amp));
+}else vibrator.vibrate(d);
+}catch(Throwable ignored){}
+}
+private void updateHudCache(boolean force){
+int f10=currentFps>=0f?Math.round(currentFps*10f):-1;
+if(force||f10!=lastHudFps){
+lastHudFps=f10;
+if(currentFps>=0f){
+int f=Math.round(currentFps);
+cachedFpsStr=String.format(Locale.US,"%d FPS %.1fms",f,currentFps>0.5f?(1000f/currentFps):99.9f);
+hudFpsPaint.setColor(f>=50?0xFF55FF88:(f>=30?0xFFFFCC33:0xFFFF5555));
+}else{cachedFpsStr="-- FPS";hudFpsPaint.setColor(0xFFCCCCCC);}
+cachedFpsW=hudFpsPaint.measureText(cachedFpsStr);
+}
+if(force||appRamMb!=lastHudRam||Math.abs(freeRamGb-lastHudFree)>=0.05f||Math.abs(totalRamGb-lastHudTot)>=0.5f){
+lastHudRam=appRamMb;lastHudFree=freeRamGb;lastHudTot=totalRamGb;
+cachedRamStr=appRamMb>=1024?String.format(Locale.US," | RAM %.2fG (%.1f/%.0fG)",appRamMb/1024f,freeRamGb,totalRamGb):String.format(Locale.US," | RAM %dM (%.1f/%.0fG)",appRamMb,freeRamGb,totalRamGb);
+cachedRamW=hudTextPaint.measureText(cachedRamStr);
+}
+}
 
     private boolean isInMenuState() {
         return uiState == BrcTouchActivity.UI_STATE_MENU || uiState == BrcTouchActivity.UI_STATE_TITLE;
@@ -473,10 +526,12 @@ public class TouchControlsView extends View {
         padStrokePaint.setStrokeWidth(Math.max(2f, unit * 0.028f));
         editStrokePaint.setStrokeWidth(Math.max(3f, unit * 0.04f));
         knobRingPaint.setStrokeWidth(Math.max(2f, unit * 0.025f));
+btnStrokePaint.setStrokeWidth(strokePaint.getStrokeWidth());btnKnobRingPaint.setStrokeWidth(knobRingPaint.getStrokeWidth());
         textPaint.setTextSize(unit * 0.24f);
         padTextPaint.setTextSize(unit * 0.24f);
         hudTextPaint.setTextSize(unit * 0.23f);
         hudFpsPaint.setTextSize(unit * 0.23f);
+Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hfm.descent)*0.5f;applyBtnStyle();updateHudCache(true);
 
         float bw = unit * 0.82f, mw = unit * 0.96f, bh = unit * 0.46f, gap = unit * 0.06f, top = unit * 0.14f;
         float cx = w * 0.5f;
@@ -495,6 +550,7 @@ public class TouchControlsView extends View {
         resetBtnRect.set(modBtnRect.right + gap, top, modBtnRect.right + bw + gap, top + bh);
         float lw = unit * 0.66f;
         langBtnRect.set(resetBtnRect.right + gap, top, resetBtnRect.right + lw + gap, top + bh);
+btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
 
         float sw = unit * 1.45f, sh = unit * 0.54f, rightMargin = unit * 0.20f;
         skipBtnRect.set(w - rightMargin - sw, top, w - rightMargin, top + sh);
@@ -521,7 +577,7 @@ public class TouchControlsView extends View {
         stickNx = 0.12f;
         stickNy = 0.77f;
         stickScale = 1.0f;
-        camSens = 1.15f;
+        camSens = 1.15f;btnGlobalScale=1f;uiAlphaPct=100;vibeStrength=45;applyBtnStyle();
 
         buttons.add(new Btn("\u25B2", 0.12f, 0.36f, 0.85f, KeyEvent.KEYCODE_DPAD_UP, 0, BrcTouchActivity.BTN_PHONE_UP));
         buttons.add(new Btn("\u25BC", 0.12f, 0.54f, 0.85f, KeyEvent.KEYCODE_DPAD_DOWN, 0, BrcTouchActivity.BTN_PHONE_DOWN));
@@ -564,7 +620,7 @@ public class TouchControlsView extends View {
             root.put("hybridUseStick", hybridUseStick);
             root.put("aspectIdx", aspectIdx);
             root.put("renderScalePct", renderScalePct);
-            root.put("stretchDisplay", stretchDisplay);
+            root.put("stretchDisplay", stretchDisplay);root.put("btnGlobalScale",btnGlobalScale);root.put("uiAlphaPct",uiAlphaPct);root.put("vibeStrength",vibeStrength);
             JSONArray arr = new JSONArray();
             for (Btn b : buttons) {
                 JSONObject o = new JSONObject();
@@ -610,7 +666,7 @@ public class TouchControlsView extends View {
             hybridUseStick = root.optBoolean("hybridUseStick", false);
             aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_COUNT - 1);
             renderScalePct = clampInt(root.optInt("renderScalePct", 100), 25, 100);
-            stretchDisplay = root.optBoolean("stretchDisplay", false);
+            stretchDisplay = root.optBoolean("stretchDisplay", false);btnGlobalScale=clamp((float)root.optDouble("btnGlobalScale",1.0),0.5f,1.8f);uiAlphaPct=clampInt(root.optInt("uiAlphaPct",100),15,100);vibeStrength=clampInt(root.optInt("vibeStrength",45),0,100);applyBtnStyle();
             modFov = (float) root.optDouble("modFov", 0.0);
             modSpeedMult = clamp((float) root.optDouble("modSpeedMult", 1.0), 1.0f, 2.5f);
             modJumpMult = clamp((float) root.optDouble("modJumpMult", 1.0), 1.0f, 2.0f);
@@ -841,6 +897,7 @@ public class TouchControlsView extends View {
             canvas.drawRoundRect(langBtnRect, 18f, 18f, langEn ? activePaint : bgPaint);
             canvas.drawRoundRect(langBtnRect, 18f, 18f, editStrokePaint);
             drawCenteredText(canvas, langEn ? "EN" : "RU", langBtnRect.centerX(), langBtnRect.centerY());
+canvas.drawRoundRect(btnOptRect,18f,18f,bgPaint);canvas.drawRoundRect(btnOptRect,18f,18f,editStrokePaint);drawCenteredText(canvas,"BTN",btnOptRect.centerX(),btnOptRect.centerY());
         }
 
         if (showHud && !editMode) {
@@ -849,8 +906,7 @@ public class TouchControlsView extends View {
 
         if (!isControlsActive() && !editMode) return;
 
-        Paint st = editMode ? editStrokePaint : strokePaint;
-        Paint fill = editMode ? editPaint : bgPaint;
+        boolean ue=editMode&&!btnOptPreview;Paint st=ue?editStrokePaint:btnStrokePaint,fill=ue?editPaint:btnBgPaint;
 
         if (stickEnabled) {
             float scx = stickCx(), scy = stickCy(), sr = stickR(), kr = knobR();
@@ -858,57 +914,28 @@ public class TouchControlsView extends View {
             canvas.drawCircle(scx, scy, sr, st);
             float kx = editMode ? scx : knobX;
             float ky = editMode ? scy : knobY;
-            canvas.drawCircle(kx, ky, kr, stickPid != -1 ? activePaint : knobPaint);
-            canvas.drawCircle(kx, ky, kr, knobRingPaint);
+            canvas.drawCircle(kx, ky, kr, stickPid!=-1?btnActivePaint:btnKnobPaint);
+            canvas.drawCircle(kx, ky, kr, btnKnobRingPaint);
         }
 
         for (Btn b : buttons) {
-            float cx = b.cx(viewW), cy = b.cy(viewH), r = b.r(unit);
+            float cx = b.cx(viewW), cy = b.cy(viewH), r=b.r(unit)*btnGlobalScale;
             boolean down = b.pid != -1 || b == editDraggingBtn;
-            canvas.drawCircle(cx, cy, r, down ? activePaint : fill);
+            canvas.drawCircle(cx, cy, r, down?btnActivePaint:fill);
             canvas.drawCircle(cx, cy, r, st);
-            drawCenteredText(canvas, b.label, cx, cy);
+            drawCenteredText(canvas,b.label,cx,cy,btnTextPaint);
         }
     }
 
-    private void drawHud(Canvas canvas) {
-        String fpsStr;
-        if (currentFps >= 0f) {
-            int f = Math.round(currentFps);
-            float ms = currentFps > 0.5f ? (1000f / currentFps) : 99.9f;
-            fpsStr = String.format(Locale.US, "%d FPS %.1fms", f, ms);
-            if (f >= 50) hudFpsPaint.setColor(0xFF55FF88);
-            else if (f >= 30) hudFpsPaint.setColor(0xFFFFCC33);
-            else hudFpsPaint.setColor(0xFFFF5555);
-        } else {
-            fpsStr = "-- FPS";
-            hudFpsPaint.setColor(0xFFCCCCCC);
-        }
-
-        String ramStr;
-        if (appRamMb >= 1024) {
-            ramStr = String.format(Locale.US, " | RAM %.2fG (%.1f/%.0fG)", appRamMb / 1024f, freeRamGb, totalRamGb);
-        } else {
-            ramStr = String.format(Locale.US, " | RAM %dM (%.1f/%.0fG)", appRamMb, freeRamGb, totalRamGb);
-        }
-
-        float w1 = hudFpsPaint.measureText(fpsStr);
-        float w2 = hudTextPaint.measureText(ramStr);
-        float padX = unit * 0.16f;
-        float boxW = w1 + w2 + padX * 2f;
-        float boxH = unit * 0.42f;
-        float right = (!editMode && isInSequenceState()) ? (skipBtnRect.left - unit * 0.14f) : (viewW - unit * 0.18f);
-        float top = unit * 0.14f;
-        hudRect.set(right - boxW, top, right, top + boxH);
-        canvas.drawRoundRect(hudRect, 14f, 14f, hudBgPaint);
-        canvas.drawRoundRect(hudRect, 14f, 14f, strokePaint);
-
-        Paint.FontMetrics fm = hudTextPaint.getFontMetrics();
-        float baseline = hudRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
-        canvas.drawText(fpsStr, hudRect.left + padX, baseline, hudFpsPaint);
-        canvas.drawText(ramStr, hudRect.left + padX + w1, baseline, hudTextPaint);
-    }
-
+private void drawHud(Canvas canvas){
+float px=unit*0.16f,bw=cachedFpsW+cachedRamW+px*2f,bh=unit*0.42f;
+float rt=(!editMode&&isInSequenceState())?(skipBtnRect.left-unit*0.14f):(viewW-unit*0.18f),tp=unit*0.14f;
+hudRect.set(rt-bw,tp,rt,tp+bh);
+canvas.drawRoundRect(hudRect,14f,14f,hudBgPaint);canvas.drawRoundRect(hudRect,14f,14f,strokePaint);
+float bl=hudRect.centerY()+cachedHudOff;
+canvas.drawText(cachedFpsStr,hudRect.left+px,bl,hudFpsPaint);
+canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
+}
     private void drawCenteredText(Canvas c, String s, float cx, float cy) {
         drawCenteredText(c, s, cx, cy, textPaint);
     }
@@ -930,7 +957,7 @@ public class TouchControlsView extends View {
 
             if (!editMode && isInSequenceState()) {
                 if (skipPid == -1 && skipBtnRect.contains(x, y)) {
-                    skipPid = pid;
+                    skipPid = pid;vibrateBtn(vibeStrength);
                     syncVirtualMode();
                     activity.setVirtualButton(BrcTouchActivity.BTN_MENU_SKIP, true);
                     activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, true);
@@ -977,6 +1004,7 @@ public class TouchControlsView extends View {
             }
 
             if (editMode) {
+                if(btnOptRect.contains(x,y)){if(action==MotionEvent.ACTION_DOWN)showBtnOptionsDialog();return true;}
                 if (savBtnRect.contains(x, y)) {
                     if (action == MotionEvent.ACTION_DOWN) showSavesDialog();
                     return true;
@@ -995,7 +1023,7 @@ public class TouchControlsView extends View {
                 }
                 if (fpsBtnRect.contains(x, y)) {
                     if (action == MotionEvent.ACTION_DOWN) {
-                        showHud = !showHud;
+                        showHud = !showHud;if(showHud)updateHudCache(true);
                         updateFpsLoop();
                         saveLayout();
                         invalidate();
@@ -1026,7 +1054,7 @@ public class TouchControlsView extends View {
                 if (action == MotionEvent.ACTION_DOWN) {
                     for (int i = buttons.size() - 1; i >= 0; i--) {
                         Btn b = buttons.get(i);
-                        if (dist(x, y, b.cx(viewW), b.cy(viewH)) <= Math.max(b.r(unit) * 1.15f, unit * 0.45f)) {
+                        if (dist(x, y, b.cx(viewW), b.cy(viewH)) <= Math.max(b.r(unit)*btnGlobalScale*1.15f, unit * 0.45f)) {
                             editPid = pid;
                             editDraggingBtn = b;
                             editDraggingStick = false;
@@ -1066,8 +1094,8 @@ public class TouchControlsView extends View {
             }
 
             for (Btn b : buttons) {
-                if (b.pid == -1 && dist(x, y, b.cx(viewW), b.cy(viewH)) <= b.r(unit) * 1.18f) {
-                    b.pid = pid;
+                if (b.pid == -1 && dist(x, y, b.cx(viewW), b.cy(viewH)) <= b.r(unit)*btnGlobalScale*1.18f) {
+                    b.pid = pid;vibrateBtn(vibeStrength);
                     pressBtn(b, true);
                     invalidate();
                     return true;
@@ -1829,7 +1857,46 @@ public class TouchControlsView extends View {
             .show();
     }
 
-    private void showCamSensDialog() {
+private void showBtnOptionsDialog(){
+final float oS=btnGlobalScale;final int oA=uiAlphaPct,oV=vibeStrength;
+btnOptPreview=true;invalidate();
+LinearLayout l=new LinearLayout(activity);l.setOrientation(LinearLayout.VERTICAL);
+int p=(int)(unit*0.28f);l.setPadding(p,p,p,p);
+final TextView tS=new TextView(activity),tA=new TextView(activity),tV=new TextView(activity);
+final SeekBar sS=new SeekBar(activity),sA=new SeekBar(activity),sV=new SeekBar(activity);
+sS.setMax(130);sS.setProgress(clampInt(Math.round(oS*100f)-50,0,130));
+sA.setMax(85);sA.setProgress(clampInt(oA-15,0,85));
+sV.setMax(100);sV.setProgress(oV);
+for(View v:new View[]{tS,sS,tA,sA,tV,sV}){if(v instanceof TextView)((TextView)v).setTextColor(-1);l.addView(v);}
+final Runnable txt=new Runnable(){@Override public void run(){
+tS.setText(tr("Размер кнопок: ","Button Size: ")+(50+sS.getProgress())+"%");
+tA.setText(tr("Прозрачность: ","Opacity: ")+(15+sA.getProgress())+"%");
+int vp=sV.getProgress();
+tV.setText(tr("Вибрация: ","Vibration: ")+(vp==0?tr("Выкл","Off"):vp+"%"));
+}};txt.run();
+SeekBar.OnSeekBarChangeListener ls=new SeekBar.OnSeekBarChangeListener(){
+@Override public void onProgressChanged(SeekBar sb,int pr,boolean u){
+if(sb==sS)btnGlobalScale=(50+pr)/100f;else if(sb==sA)uiAlphaPct=15+pr;
+applyBtnStyle();txt.run();invalidate();
+}
+@Override public void onStartTrackingTouch(SeekBar sb){}
+@Override public void onStopTrackingTouch(SeekBar sb){if(sb==sV)vibrateBtn(sb.getProgress());}
+};
+sS.setOnSeekBarChangeListener(ls);sA.setOnSeekBarChangeListener(ls);sV.setOnSeekBarChangeListener(ls);
+ScrollView sv=new ScrollView(activity);sv.addView(l);
+final Runnable rst=new Runnable(){@Override public void run(){btnGlobalScale=oS;uiAlphaPct=oA;vibeStrength=oV;btnOptPreview=false;applyBtnStyle();invalidate();}};
+new AlertDialog.Builder(activity,android.R.style.Theme_DeviceDefault_Dialog_Alert)
+.setTitle(tr("Кнопки и вибрация","Buttons & Haptics")).setView(sv)
+.setPositiveButton(tr("Сохранить","Save"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){
+btnGlobalScale=(50+sS.getProgress())/100f;uiAlphaPct=15+sA.getProgress();vibeStrength=sV.getProgress();btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
+}})
+.setNeutralButton(tr("Сброс","Reset"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){
+btnGlobalScale=1f;uiAlphaPct=100;vibeStrength=45;btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
+}})
+.setNegativeButton(tr("Отмена","Cancel"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){rst.run();}})
+.setOnCancelListener(new DialogInterface.OnCancelListener(){@Override public void onCancel(DialogInterface d){rst.run();}}).show();
+}
+private void showCamSensDialog() {
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (unit * 0.28f);
