@@ -2401,7 +2401,28 @@ static void move_prop_children(void* orig_tf, void* dst_tf) {
     }
 }
 
+#define MAX_PROP_HOOKS 16
+typedef struct { void* src; void* dst; int32_t last_cnt; } PropHook;
+static PropHook g_prop_hooks[MAX_PROP_HOOKS];
+static int g_prop_hook_count = 0;
+static int32_t get_tf_child_count_safe(void* tf) {
+    if (!is_unity_obj_alive(tf) || !g_m_tf_child_cnt) return 0;
+    void* exc = NULL;
+    void* cbox = s_runtime_invoke(g_m_tf_child_cnt, tf, NULL, &exc);
+    return (!exc && cbox) ? *(const int32_t*)((const uint8_t*)cbox + 0x10) : 0;
+}
+static void record_prop_hook(void* src, void* dst) {
+    if (!is_unity_obj_alive(src) || !is_unity_obj_alive(dst) || src == dst) return;
+    int32_t cnt = get_tf_child_count_safe(src);
+    for (int i = 0; i < g_prop_hook_count; i++) {
+        if (g_prop_hooks[i].src == src) { g_prop_hooks[i].dst = dst; g_prop_hooks[i].last_cnt = cnt; return; }
+    }
+    if (g_prop_hook_count < MAX_PROP_HOOKS) {
+        g_prop_hooks[g_prop_hook_count++] = (PropHook){ src, dst, cnt };
+    }
+}
 static void restore_moved_props(void) {
+    g_prop_hook_count = 0;
     if (!g_m_tf_set_parent) { g_moved_prop_count = 0; return; }
     for (int i = 0; i < g_moved_prop_count; i++) {
         void* ch = g_moved_props[i].child;
@@ -2450,6 +2471,7 @@ static void attach_props_to_inst(void* cv, void* cv_tf, void* inst_tf, void* ins
         }
         if (is_unity_obj_alive(dst)) {
             move_prop_children(src, dst);
+            record_prop_hook(src, dst);
         }
     }
 
@@ -2467,7 +2489,7 @@ static void attach_props_to_inst(void* cv, void* cv_tf, void* inst_tf, void* ins
             if (!is_unity_obj_alive(cv_bones[i])) continue;
             void* dst = find_tf_by_name_ci(inst_tf, NULL, dst_names[i], 0);
             if (!dst) dst = get_anim_human_bone(inst_anim, hb[i]);
-            if (is_unity_obj_alive(dst)) move_prop_children(cv_bones[i], dst);
+            if (is_unity_obj_alive(dst)) { move_prop_children(cv_bones[i], dst); record_prop_hook(cv_bones[i], dst); }
         }
     }
 }
@@ -2632,6 +2654,18 @@ static void sync_custom_animator(void* pl, void* cv) {
     }
 }
 
+static void sync_dynamic_props(void) {
+    if (!is_unity_obj_alive(g_custom_prefab_go) || g_prop_hook_count <= 0) return;
+    for (int i = 0; i < g_prop_hook_count; i++) {
+        void* s = g_prop_hooks[i].src; void* d = g_prop_hooks[i].dst;
+        if (!is_unity_obj_alive(s) || !is_unity_obj_alive(d)) continue;
+        int32_t cnt = get_tf_child_count_safe(s);
+        if (cnt != g_prop_hooks[i].last_cnt) {
+            if (cnt > 0) move_prop_children(s, d);
+            g_prop_hooks[i].last_cnt = get_tf_child_count_safe(s);
+        }
+    }
+}
 static void keep_orig_renderers_hidden(void) {
     if (!g_m_rend_set_en || g_orig_rend_count <= 0) return;
     if (!is_unity_obj_alive(g_custom_prefab_go)) return;
@@ -3449,6 +3483,7 @@ static void tick_character_and_skin_on_main_thread(void) {
 
     if (is_unity_obj_alive(g_custom_prefab_go)) {
         keep_orig_renderers_hidden();
+        sync_dynamic_props();
         sync_custom_animator(pl, cv);
     }
 

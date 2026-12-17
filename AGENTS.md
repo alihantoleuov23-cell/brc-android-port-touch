@@ -43,14 +43,15 @@
 - **Converter (`tools/brc-overlay/jni/cbb_convert.c`)**:
   - Converts PC `.cbb` (UnityFS + `.cbb` STREAM footer / `CharacterDefinition` MonoBehaviour) into an Android-loadable `.bundle` + `skin_manifest.json`.
   - Decompresses PC-only BC1/BC3/BC4/BC5/BC7 textures to RGBA32 (because Android GLES/Vulkan lacks BPTC/DXT) and injects material container keys into the bundle's `AssetBundle` `m_Container` so `AssetBundle.LoadAsset` can load outfit materials individually without `LoadAllAssets` crashes.
-  - Parses all 4 `CharacterOutfit`s (`outfits[0..3]`), `enabledRenderers`, per-material `useShader` & `cutout` flags, `defaultMovestyle`, `freestyleAnim`, `bounceAnim`, `canBlink`, `id`.
+  - Parses LD-CrewBoom (Layout A), Standard CrewBoom (Layout B), and minimal CrewBoom (Layout C) `CharacterDefinition`s, plus both `bool[] UseShader` and single-`bool UseShader` in `CharacterOutfitRenderer`.
+  - Extracts all 4 `CharacterOutfit`s (`outfits[0..3]`), `enabledRenderers`, per-material `useShader` & `cutout` flags, `defaultMovestyle`, `freestyleAnim`, `bounceAnim`, `canBlink`, `id`.
 - **Runtime Bridge (`tools/brc-overlay/jni/brc_overlay.c`)**:
   - Reads `skin_manifest.json` beside the `.bundle`.
   - Instantiates `primaryPrefab` under `CharacterVisual.tf`, sets layer recursively without forcing inactive outfit children active, and applies `outfits[outfit_idx]` (`GameObject.SetActive` + `Renderer.enabled` + shader cloning).
   - Replaces PC shaders with verified `brc-android-v1.1.0.apk` shaders: `Reptile/celShaderAlphaCutoff` (`_MainTex`, `_Color`, `_AlphaCutoff`) for cutouts and `Reptile/Ambient Character` (`_MainTex`, `_Emission` + `_BRC_EMISSION` keyword, `Light = 1.0f`) for opaque materials. Since `Ambient Character` has no `_Color` property, solid colors are baked into a cached 2x2 `Texture2D`.
   - Hides ONLY `CharacterVisual.characterObject` renderers (preserving `moveStyleProps` and VFX) and restores them before `DestroyImmediate`.
   - Humanoid prefabs (`Animator.get_isHuman()`) use live `Animator` state/layer/speed/float-param sync (`il2cpp_object_unbox` on `AnimatorStateInfo`, `Play(shortNameHash, layer, normalizedTime)`); non-humanoid prefabs fall back to `SkinnedMeshRenderer` bone remapping.
-  - Reparents props (`skateOffsetL/R`, `propl/r`, `jetpackPos`, `handL/R`, `footL/R`, `boostpackBone`) to the custom rig and restores them to original parents/local transforms BEFORE `DestroyImmediate`.
+  - Reparents props (`skateOffsetL/R`, `propl/r`, `jetpackPos`, `handL/R`, `footL/R`, `boostpackBone`) to the custom rig, watches `childCount` via `sync_dynamic_props()` so props attached later (movestyle switches, spraycan, phone) auto-reparent cleanly, and restores all props to original parents/local transforms BEFORE `DestroyImmediate`.
   - `nativeGetSkinDiag()` bitmask: `1`=request, `2`=bundle loaded, `4`=prefab spawned, `8`=mesh fallback, `16`=tex fallback, `32`=outfit/mats, `64`=humanoid anim, `128`=props moved.
 - **Android UI & Persistence (`BrcTouchActivity.java`, `TouchControlsView.java`)**:
   - `mapCrewBoomCharName` maps both `Reptile.Characters` and CrewBoom `BrcCharacter` names (note: `DotExeMember`->11 `boarder`, `Solace`->19 `wideKid`, `Mesh`->7 `eightBall`).

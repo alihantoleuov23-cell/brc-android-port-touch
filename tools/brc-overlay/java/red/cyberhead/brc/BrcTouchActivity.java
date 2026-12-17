@@ -816,6 +816,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         setActiveSkinPath(si.file.getAbsolutePath());
         if (!isBridgeReady()) return;
         try {
+            int ms = (applyDefaultStyle && si.defaultMovestyle >= 0 && si.defaultMovestyle <= 4) ? si.defaultMovestyle : -1;
             if (si.targetChar >= 0 && si.targetChar < 26) {
                 nativeSetBoundSkinEx(
                     si.targetChar,
@@ -826,8 +827,9 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     si.activeRends == null ? "" : si.activeRends,
                     oi
                 );
-                int ms = (applyDefaultStyle && si.defaultMovestyle >= 0 && si.defaultMovestyle <= 4) ? si.defaultMovestyle : -1;
                 nativeSetPlayerLook(si.targetChar, oi, ms);
+            } else if (ms >= 0) {
+                nativeSetPlayerLook(-1, oi, ms);
             }
             nativeApplySkinFileEx(
                 si.file.getAbsolutePath(),
