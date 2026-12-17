@@ -1,8 +1,8 @@
 # Bomb Rush Cyberfunk — Android Touch & Modded Fork
 
-An unofficial, **non-commercial**, **bring-your-own-game** Android ARM64 port of *Bomb Rush Cyberfunk*, forked from [`cyberhead-dev/brc-android-port`](https://github.com).
+An unofficial, **non-commercial**, **bring-your-own-game** Android ARM64 port of *Bomb Rush Cyberfunk*, forked from [`cyberhead-dev/brc-android-port`](https://github.com/cyberhead-dev/brc-android-port) (rebased on **v1.1.0**).
 
-This fork transforms the controller-only port into a full touchscreen experience with an on-screen HUD editor, display and resolution scaling, a built-in save manager, live gameplay tweaks, custom audio playback, and experimental modding tools — **no Unity Editor, no `adb`, no root, and no storage permissions required.**
+This fork replaces the controller-only / basic touch experience with a full custom touchscreen overlay, live HUD & button customizer, display/resolution scaler, built-in save manager, live gameplay tweaks, custom audio playback, and on-device CrewBoom 3D skin modding — **no Unity Editor, no `adb`, no root, and no storage permissions required.**
 
 > **Unofficial fan project.** Not affiliated with or endorsed by **Team Reptile B.V.** All game assets, characters, audio, and levels belong to Team Reptile and its licensors. This repository contains **zero game data** — you must convert your own legally owned DRM-free GOG Windows copy. See [`NOTICE`](NOTICE).
 
@@ -15,7 +15,6 @@ This fork transforms the controller-only port into a full touchscreen experience
 | ![Gameplay Jump](docs/Screenshot_2026-12-17-00-23-29-901_red.cyberhead.brc.jpg) | ![Gameplay Walk](docs/Screenshot_2026-12-17-00-23-46-013_red.cyberhead.brc.jpg) |
 
 ## Table of Contents
-
 - [Fork Features](#fork-features)
 - [Requirements](#requirements)
 - [Quick Start & Asset Setup](#quick-start--asset-setup)
@@ -25,30 +24,34 @@ This fork transforms the controller-only port into a full touchscreen experience
 
 ## Fork Features
 
-### Touch Controls & Layout Editor (`PAD` / `EDIT` / `CAM`)
-- **Three Control Modes:** Switch between **Hybrid** (360° virtual stick + direct touch swipe camera, recommended), **Gamepad** (360° stick + smooth virtual right-stick), and **PC** (on-screen WASD + mouse emulation).
-- **Full HUD Customization:** Drag buttons anywhere on screen, resize individual elements, customize button labels, remap keys/actions, add new custom buttons (`+ ADD`), or restore defaults (`RESET`).
-- **Camera Tuning (`CAM`):** Adjust camera sensitivity, fast-swipe acceleration, Y-axis inversion, and an experimental right-stick camera mode (`x35`).
+### Touch Controls, Cutout Fixes & HUD Editor (`PAD` / `EDIT` / `BTN` / `CAM` / `RU·EN`)
+- **Three Control Modes (`M:HYB` / `M:PAD` / `M:PC`):** Switch between **Hybrid** (360° analog stick + direct touch swipe camera, default), **Gamepad** (360° stick + smooth virtual right-stick camera), and **PC** (WASD + mouse swipe emulation). Upstream v1.1.0's built-in touch buttons are automatically suppressed to avoid conflicts.
+- **Smart Context Auto-Hide & Cutscene Controls:** Touch buttons and the virtual stick automatically hide on the title screen, in menus, and during cutscenes/dialogues. In menus, a compact semi-transparent **`PAD`** toggle stays in the top-left corner while **`EDIT`** remains accessible for saves and settings. Cutscenes include **`SKIP`**, an **`A`** button, and bottom-area tap-to-advance; the title screen supports tap-anywhere to start.
+- **Tuned Default Layout & Key Hint Badges:** Ergonomic default button positions (`118%` default global scale, `1.10x` stick scale, `2.20` camera sensitivity with `1.90` fast-swipe boost) plus mini key-binding badges (`A`, `B`, `X`, `Y`, `RT`, `LT`, etc.) rendered cleanly along each button edge.
+- **Full HUD & Haptics Customization (`EDIT` / `BTN`):** Drag and individually resize buttons, relabel or remap actions, add custom buttons (`+ ADD`), or restore defaults (`RESET`). Open **`BTN`** to adjust global button scale (`50%–180%`), HUD opacity (`15%–100%`) with live preview, vibration feedback (`0%–100%`), and key-hint badge visibility.
+- **Camera Tuning (`CAM`):** Adjust swipe sensitivity, fast-swipe acceleration boost, Y-axis inversion, and optional right-stick hybrid camera mode.
+- **Bilingual Overlay (`RU` / `EN`):** Instant one-tap switching between Russian and English across all overlay menus, dialogs, and prompts.
+- **Punch-Hole / Notch Menu Fix:** Disables upstream `AndroidSafeArea` menu insetting so loading screens and menus fill edge-to-edge without leaving transparent 3D strips on cutout displays.
 
 ### Display, Aspect Ratio & Performance (`RES` / `FPS`)
-- **Aspect Ratio Switcher:** Switch between Native fullscreen, `16:9`, `5:3`, `4:3`, and other ratios, with an optional **Stretch to Fullscreen** toggle.
-- **Render Resolution Scaler:** Lower or raise internal render scale percentage to balance visual clarity and frame rate.
-- **Real-Time Telemetry (`FPS`):** Toggle a live overlay showing current FPS, frame time (`ms`), and active/total RAM usage.
+- **Aspect Ratio Switcher:** Switch between **Native Fullscreen**, **`16:9`**, **`16:10`**, **`4:3`**, **`5:4`**, and **`21:9`**, with an optional **Stretch to Fullscreen** toggle.
+- **Render Resolution Scaler:** Scale internal rendering resolution (`100%`, `85%`, `75%`, `60%`, `50%`) for higher frame rates or sharper visuals.
+- **Low-Overhead Telemetry (`FPS`):** Real-time FPS, frame time (`ms`), and app/system RAM overlay using cached string/text metrics and an idle-stopping `Choreographer` loop (zero per-frame text re-measurement overhead; stops polling when hidden).
 
 ### Built-in Save Manager (`SAV`)
 - **In-Game File Inspection:** View active save files (`GameSettings.brs`, `GamePlayerStats.brps`, `GameAchievements.bra`, `SaveSlots.brss`, `GameProgress0.brp`).
-- **Backup & Cross-Platform Import:** Export saves to `.zip` or import external backups — including **PC saves** (`.brp` / `.zip`, including 100% saves), `brc-saves-*.zip`, and `rushfuture_save_*.zip` (Dallas port).
+- **Backup & Cross-Platform Import:** Export saves to `.zip` or import external backups — including **PC saves** (`.brp` / `.zip`, including 100% saves), `brc-saves-*.zip`, and `rushfuture_save_*.zip`.
 
-### In-Game Mod Menu & Live Cheats (`MOD`)
+### In-Game Mod Menu, CrewBoom 3D Skins & Custom Music (`MOD`)
 - **Live Gameplay Tweaks (No Restart Needed):** Adjust Camera FOV, Movement Speed multiplier, and Jump Height multiplier via sliders, or toggle **Infinite Boost** and **No Police**.
-- **On-the-Fly Character & Style Switcher:** Swap your active character, outfit, and movement style (Skateboard, Inline Skates, BMX) mid-stage at any time.
-- **Custom Music Player:** Import and play your own `.mp3`, `.ogg`, or `.wav` tracks directly inside the game.
-- **Asset & Plugin Loader *(WIP)*:** Import Android `AssetBundles`, `.zip` packs, ARM64 `.so` plugins, and experimental **CrewBoom** (`.cbb`) character/skin mods *(in active development; standard PC `.dll` mods without Android IL2CPP porting are not supported)*.
+- **On-the-Fly Character & Style Switcher:** Swap between all 26 characters, outfits, and movement styles (On Foot, BMX, Skateboard, Inline Skates, Special Skateboard) at any time.
+- **On-Device CrewBoom 3D Skin Loader (`.cbb` / `.zip`):** Import, reset, or bind custom CrewBoom `.cbb`/`.zip` 3D character mods directly on Android with built-in mesh/skeleton/texture conversion and proper 3D bone skinning.
+- **Custom Music Player:** Import and play your own `.mp3`, `.ogg`, or `.wav` tracks directly in-game.
+- **Native Asset & Plugin Loader *(Experimental)*:** Load Android `AssetBundles`, `.zip` packs, and `arm64-v8a` `.so` plugins *(standard Windows PC `.dll` BepInEx mods are not compatible without Android IL2CPP porting)*.
 
 ---
 
 ## Requirements
-
 - A legally owned **DRM-free GOG Windows** copy of *Bomb Rush Cyberfunk* (builds `1.0.20385` or `1.0.19975`).
 - An Android device running **Android 7.0 (API 24)** or newer (`arm64-v8a`) with **Vulkan** or **OpenGL ES 3.0**.
 - A Windows, macOS, or Linux PC to convert your GOG files using the standalone converter tool.
@@ -60,8 +63,8 @@ This fork transforms the controller-only port into a full touchscreen experience
 > **Important:** This APK contains **no game files**. You must convert your own legally owned **DRM-free GOG Windows copy** of *Bomb Rush Cyberfunk* on a PC first.
 
 ### Step 1: Download the APK & Converter
-Go to the **[Releases](https://github.com/alihantoleuov23-cell/brc-android-port-touch/releases)** page and download:
-1. **The Android APK** (`brc-android-touch-*.apk`) — install this on your phone.
+Go to the **[Releases](https://github.com/alihantoleuov23-cell/brc-android-port-touch/releases)** page (or grab the converter from the [upstream v1.1.0 release](https://github.com/cyberhead-dev/brc-android-port/releases/tag/v1.1.0)) and download:
+1. **The Android APK** (`brc-android-v1.1.0-touch.apk`) — install this on your phone.
 2. **The Converter for your PC** (no Python required for the standalone builds):
    * **Windows:** `brc-android-convert-1.2.0-win64.zip`
    * **Linux:** `brc-android-convert-1.2.0-linux-x86_64.zip`
@@ -73,14 +76,14 @@ Go to the **[Releases](https://github.com/alihantoleuov23-cell/brc-android-port-
 3. Run the command below, replacing the path with your actual GOG game folder:
 
 **Windows:**
-```cmd
+~~~cmd
 brc-android-convert.exe --gog "C:\GOG Games\Bomb Rush Cyberfunk" --out .\converted --verify --zip brc-android-assets.zip
-```
+~~~
 
 **Linux / macOS:**
-```bash
+~~~bash
 ./brc-android-convert --gog "/path/to/Bomb Rush Cyberfunk" --out ./converted --verify --zip brc-android-assets.zip
-```
+~~~
 
 4. Wait ~2–3 minutes. When it finishes, you will get a **`brc-android-assets.zip`** file inside the `converted` folder.
 
@@ -91,34 +94,31 @@ brc-android-convert.exe --gog "C:\GOG Games\Bomb Rush Cyberfunk" --out .\convert
 4. Wait for the progress bar to finish, tap **Continue**, and enjoy!
 
 ## Core Port Capabilities
-
 - **Native ARM64 IL2CPP Runtime:** Built for `arm64-v8a` with **Vulkan** primary rendering and **OpenGL ES 3** fallback.
-- **Custom Mobile Shaders:** 48 re-authored GLES3/Vulkan shaders plus an original `Hidden/BRC-ScreenSpaceShadows` implementation.
-- **120 Hz Smoothness:** Zero-allocation `DynamicBone` render interpolation eliminates animation stutter on high-refresh-rate screens while keeping 60 Hz physics intact.
-- **Physical Controller Support:** Full Rewired + Android gamepad support alongside the new touch controls.
+- **Custom Mobile Shaders & Shadow V2:** Re-authored GLES3/Vulkan shaders plus `Hidden/BRC-ScreenSpaceShadows` and `AndroidShadowIlluminationV2`.
+- **High-Refresh-Rate Smoothness & Frame Pacing:** Split FPS options and zero-allocation `DynamicBone` render interpolation keep animations smooth on 90/120 Hz screens with 60 Hz physics intact.
+- **Physical Controller Support:** Full Rewired + Android gamepad support alongside the custom touch overlay.
 - **Atomic Saves & SAF Import:** Crash-safe save writes with `.bak` recovery and rootless Storage Access Framework asset importing.
 
 ---
 
 ## Building From Source
+The touch overlay APK is automatically built on GitHub Actions from `.github/workflows/build-brc-overlay-apk.yml` (patching the upstream `v1.1.0` APK with `tools/brc-overlay/`).
 
-Requires **Unity Editor `2021.3.27f1`** (with Android Build Support) and **AssetRipper 2.0.0**. Run the single-command pipeline against your GOG directory:
-
-```bash
+Building the base Unity port from scratch requires **Unity Editor `2021.3.27f1`** (with Android Build Support) and **AssetRipper 2.0.0**:
+~~~bash
 ./build-from-gog.sh "/path/to/Bomb Rush Cyberfunk"
-```
-
+~~~
 Artifacts are output to `./builds/`. See [`docs/BUILDING.md`](docs/BUILDING.md) for manual steps.
 
 ---
 
 ## License & Links
-
 Original code, shaders, scripts, and tooling are licensed under the **PolyForm Noncommercial License 1.0.0** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Commercial use is prohibited.
 
 - **Releases:** [`../../releases`](../../releases)
 - **Install Guide:** [`docs/INSTALL.md`](docs/INSTALL.md)
 - **Build Guide:** [`docs/BUILDING.md`](docs/BUILDING.md)
-- **Upstream Project:** [`cyberhead-dev/brc-android-port`](https://github.com)
+- **Upstream Project:** [`cyberhead-dev/brc-android-port`](https://github.com/cyberhead-dev/brc-android-port)
 
 *This is a fan project. Support Team Reptile by purchasing Bomb Rush Cyberfunk and its official soundtrack.*
