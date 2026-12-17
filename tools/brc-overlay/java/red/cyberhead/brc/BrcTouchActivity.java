@@ -3,6 +3,8 @@ package red.cyberhead.brc;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.ClipData;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -105,6 +107,11 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native int nativeGetMouseHookDiag();
     private static native long nativeGetUnityFpsPacked();
     private static native void nativeSetModConfig(float fov, int infBoost, float speedMult, float jumpMult, int noPolice);
+    private static native void nativeSetGraphicsConfig(
+            int targetFps, int vsync, int msaa, int shadows, int shadowRes, int shadowCascades,
+            float shadowDist, float lodBias, int aniso, int maxQueued, int postProcess,
+            int dynBones, float farClip);
+    private static native String nativeGetGraphicsInfo();
     private static native void nativeQueueCustomMusic(String uri, String title, int audioType, boolean playNow);
     private static native void nativeNextMusicTrack();
     private static native void nativePrevMusicTrack();
@@ -136,6 +143,22 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private boolean virtualMouseInit = false;
     private float virtualMouseX = 0f;
     private float virtualMouseY = 0f;
+
+    @Override
+    protected String updateUnityCommandLineArguments(String cmdLine) {
+        String base = super.updateUnityCommandLineArguments(cmdLine);
+        if (base == null) base = "";
+        try {
+            SharedPreferences sp = getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE);
+            int r = sp.getInt("gfx_renderer", 0);
+            if (r == 1 && !base.contains("-force-vulkan")) {
+                base = (base + " -force-vulkan").trim();
+            } else if (r == 2 && !base.contains("-force-gles")) {
+                base = (base + " -force-gles").trim();
+            }
+        } catch (Throwable ignored) { }
+        return base;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -686,6 +709,26 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             nativeSetModConfig(fov, infBoost ? 1 : 0, speedMult, jumpMult, noPolice ? 1 : 0);
         } catch (Throwable ignored) { }
+    }
+
+    void applyGraphicsConfig(int targetFps, int vsync, int msaa, int shadows, int shadowRes,
+            int shadowCascades, float shadowDist, float lodBias, int aniso, int maxQueued,
+            int postProcess, int dynBones, float farClip) {
+        if (!nativeLoaded) return;
+        try {
+            nativeSetGraphicsConfig(targetFps, vsync, msaa, shadows, shadowRes, shadowCascades,
+                shadowDist, lodBias, aniso, maxQueued, postProcess, dynBones, farClip);
+        } catch (Throwable ignored) { }
+    }
+
+    String getGraphicsInfo() {
+        if (!nativeLoaded) return "";
+        try {
+            String s = nativeGetGraphicsInfo();
+            return s != null ? s : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     void queueCustomMusicFile(File f, boolean playNow) {

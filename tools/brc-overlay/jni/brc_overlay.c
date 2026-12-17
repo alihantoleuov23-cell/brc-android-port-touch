@@ -120,6 +120,38 @@ static void* g_f_unity_cached_ptr = NULL;
 static void* g_m_cam_get_main = NULL;
 static void* g_m_cam_get_fov = NULL;
 static void* g_m_cam_set_fov = NULL;
+static void* g_m_cam_get_far = NULL;
+static void* g_m_cam_set_far = NULL;
+
+/* Graphics & optimization overrides */
+static void* g_k_qs = NULL;
+static void* g_m_qs_get_vsync = NULL;
+static void* g_m_qs_set_vsync = NULL;
+static void* g_m_qs_get_aa = NULL;
+static void* g_m_qs_set_aa = NULL;
+static void* g_m_qs_get_sh = NULL;
+static void* g_m_qs_set_sh = NULL;
+static void* g_m_qs_get_shres = NULL;
+static void* g_m_qs_set_shres = NULL;
+static void* g_m_qs_get_shcas = NULL;
+static void* g_m_qs_set_shcas = NULL;
+static void* g_m_qs_get_shdist = NULL;
+static void* g_m_qs_set_shdist = NULL;
+static void* g_m_qs_get_lod = NULL;
+static void* g_m_qs_set_lod = NULL;
+static void* g_m_qs_get_aniso = NULL;
+static void* g_m_qs_set_aniso = NULL;
+static void* g_m_qs_set_queued = NULL;
+static void* g_m_app_get_tfps = NULL;
+static void* g_m_app_set_tfps = NULL;
+static void* g_m_si_gfx_ver = NULL;
+static void* g_m_si_gfx_name = NULL;
+static void* g_m_beh_get_en = NULL;
+static void* g_m_beh_set_en = NULL;
+static void* g_t_ppl = NULL;
+static void* g_f_ppl_aa_mode = NULL;
+static void* g_f_dbm_instance = NULL;
+static void* g_m_asi_notify = NULL;
 static void* g_m_app_get_pdp = NULL;
 
 static void* g_k_base_module = NULL;
@@ -286,6 +318,41 @@ static int g_mod_inf_boost = 0;
 static float g_mod_speed_mult = 1.0f;
 static float g_mod_jump_mult = 1.0f;
 static int g_mod_no_police = 0;
+typedef struct {
+    int target_fps;
+    int vsync;
+    int msaa;
+    int shadows;
+    int shadow_res;
+    int shadow_cascades;
+    float shadow_dist;
+    float lod_bias;
+    int aniso;
+    int max_queued;
+    int post_process;
+    int dyn_bones;
+    float far_clip;
+} GfxCfg;
+static GfxCfg g_gfx_cfg = { 0, -1, -1, -1, -1, -1, 0.0f, 0.0f, -1, -1, 0, 0, 0.0f };
+static int g_gfx_dirty = 0;
+static int g_gfx_tick_ctr = 0;
+static void* g_gfx_last_cam = NULL;
+static char g_gfx_info_buf[160] = "";
+static int g_gfx_info_ready = 0;
+static int g_has_orig_vsync = 0; static int32_t g_orig_vsync = 1;
+static int g_has_orig_msaa = 0; static int32_t g_orig_msaa = 2;
+static int g_has_orig_sh = 0; static int32_t g_orig_sh = 2;
+static int g_has_orig_shres = 0; static int32_t g_orig_shres = 2;
+static int g_has_orig_shcas = 0; static int32_t g_orig_shcas = 2;
+static int g_has_orig_shdist = 0; static float g_orig_shdist = 25.0f;
+static int g_has_orig_lod = 0; static float g_orig_lod = 2.0f;
+static int g_has_orig_aniso = 0; static int32_t g_orig_aniso = 1;
+static int g_has_orig_tfps = 0; static int32_t g_orig_tfps = 60;
+static int g_has_orig_queued = 0;
+static int g_has_orig_far = 0; static float g_orig_far = 500.0f;
+static void* g_ppl_cached = NULL;
+static int g_has_orig_ppl = 0; static uint8_t g_orig_ppl_en = 1; static int32_t g_orig_ppl_aa = 0;
+static int g_dbm_overridden = 0;
 static int g_mod_skip_track_req = 0;
 static int g_mod_prev_track_req = 0;
 static int g_mod_clear_music_req = 0;
@@ -503,11 +570,59 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_cam_get_main = s_class_get_method(k_cam, "get_main", 0);
         g_m_cam_get_fov = s_class_get_method(k_cam, "get_fieldOfView", 0);
         g_m_cam_set_fov = s_class_get_method(k_cam, "set_fieldOfView", 1);
+        g_m_cam_get_far = s_class_get_method(k_cam, "get_farClipPlane", 0);
+        g_m_cam_set_far = s_class_get_method(k_cam, "set_farClipPlane", 1);
+    }
+
+    g_k_qs = find_class_any(asms, count, "UnityEngine", "QualitySettings");
+    if (g_k_qs) {
+        g_m_qs_get_vsync = s_class_get_method(g_k_qs, "get_vSyncCount", 0);
+        g_m_qs_set_vsync = s_class_get_method(g_k_qs, "set_vSyncCount", 1);
+        g_m_qs_get_aa = s_class_get_method(g_k_qs, "get_antiAliasing", 0);
+        g_m_qs_set_aa = s_class_get_method(g_k_qs, "set_antiAliasing", 1);
+        g_m_qs_get_sh = s_class_get_method(g_k_qs, "get_shadows", 0);
+        g_m_qs_set_sh = s_class_get_method(g_k_qs, "set_shadows", 1);
+        g_m_qs_get_shres = s_class_get_method(g_k_qs, "get_shadowResolution", 0);
+        g_m_qs_set_shres = s_class_get_method(g_k_qs, "set_shadowResolution", 1);
+        g_m_qs_get_shcas = s_class_get_method(g_k_qs, "get_shadowCascades", 0);
+        g_m_qs_set_shcas = s_class_get_method(g_k_qs, "set_shadowCascades", 1);
+        g_m_qs_get_shdist = s_class_get_method(g_k_qs, "get_shadowDistance", 0);
+        g_m_qs_set_shdist = s_class_get_method(g_k_qs, "set_shadowDistance", 1);
+        g_m_qs_get_lod = s_class_get_method(g_k_qs, "get_lodBias", 0);
+        g_m_qs_set_lod = s_class_get_method(g_k_qs, "set_lodBias", 1);
+        g_m_qs_get_aniso = s_class_get_method(g_k_qs, "get_anisotropicFiltering", 0);
+        g_m_qs_set_aniso = s_class_get_method(g_k_qs, "set_anisotropicFiltering", 1);
+        g_m_qs_set_queued = s_class_get_method(g_k_qs, "set_maxQueuedFrames", 1);
+    }
+    void* k_si = find_class_any(asms, count, "UnityEngine", "SystemInfo");
+    if (k_si) {
+        g_m_si_gfx_ver = s_class_get_method(k_si, "get_graphicsDeviceVersion", 0);
+        g_m_si_gfx_name = s_class_get_method(k_si, "get_graphicsDeviceName", 0);
+    }
+    void* k_beh = find_class_any(asms, count, "UnityEngine", "Behaviour");
+    if (k_beh) {
+        g_m_beh_get_en = s_class_get_method(k_beh, "get_enabled", 0);
+        g_m_beh_set_en = s_class_get_method(k_beh, "set_enabled", 1);
+    }
+    void* k_ppl = find_class_any(asms, count, "UnityEngine.Rendering.PostProcessing", "PostProcessLayer");
+    if (k_ppl) {
+        g_t_ppl = get_refl_type(k_ppl);
+        g_f_ppl_aa_mode = s_class_get_field(k_ppl, "antialiasingMode");
+    }
+    void* k_dbm = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "DynamicBoneManager");
+    if (k_dbm) {
+        g_f_dbm_instance = s_class_get_field(k_dbm, "s_Instance");
+    }
+    void* k_asi = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidShadowIlluminationV2");
+    if (k_asi) {
+        g_m_asi_notify = s_class_get_method(k_asi, "NotifyQualitySettingsChanged", 0);
     }
 
     void* k_app = find_class_any(asms, count, "UnityEngine", "Application");
     if (k_app) {
         g_m_app_get_pdp = s_class_get_method(k_app, "get_persistentDataPath", 0);
+        g_m_app_get_tfps = s_class_get_method(k_app, "get_targetFrameRate", 0);
+        g_m_app_set_tfps = s_class_get_method(k_app, "set_targetFrameRate", 1);
     }
 
     g_k_base_module = s_class_from_name(g_asm_csharp_img, "Reptile", "BaseModule");
@@ -2185,6 +2300,261 @@ static int compute_ui_state_on_main_thread(void) {
     return UI_STATE_GAMEPLAY;
 }
 
+static void il2cpp_str_to_ascii(void* str_obj, char* out, int cap) {
+    if (!out || cap <= 0) return;
+    out[0] = '\0';
+    if (!str_obj) return;
+    const uint8_t* p = (const uint8_t*)str_obj;
+    int32_t len = *(const int32_t*)(p + 0x10);
+    if (len <= 0 || len > 512) return;
+    const uint16_t* ch = (const uint16_t*)(p + 0x14);
+    int j = 0;
+    for (int32_t i = 0; i < len && j < cap - 1; i++) {
+        uint16_t u = ch[i];
+        if (u >= 0x20 && u <= 0x7E) out[j++] = (char)u;
+    }
+    out[j] = '\0';
+}
+
+static int invoke_get_i32(void* m, void* obj, int32_t* out) {
+    if (!m || !s_runtime_invoke) return 0;
+    void* exc = NULL;
+    void* box = s_runtime_invoke(m, obj, NULL, &exc);
+    if (exc || !box) return 0;
+    *out = *(const int32_t*)((const uint8_t*)box + 0x10);
+    return 1;
+}
+
+static int invoke_get_f32(void* m, void* obj, float* out) {
+    if (!m || !s_runtime_invoke) return 0;
+    void* exc = NULL;
+    void* box = s_runtime_invoke(m, obj, NULL, &exc);
+    if (exc || !box) return 0;
+    *out = *(const float*)((const uint8_t*)box + 0x10);
+    return 1;
+}
+
+static void invoke_set_i32(void* m, void* obj, int32_t val) {
+    if (!m || !s_runtime_invoke) return;
+    void* args[1] = { &val };
+    void* exc = NULL;
+    s_runtime_invoke(m, obj, args, &exc);
+}
+
+static void invoke_set_f32(void* m, void* obj, float val) {
+    if (!m || !s_runtime_invoke) return;
+    void* args[1] = { &val };
+    void* exc = NULL;
+    s_runtime_invoke(m, obj, args, &exc);
+}
+
+static void apply_i32_override(void* get_m, void* set_m, int active, int32_t desired, int* has_orig, int32_t* orig) {
+    if (!set_m) return;
+    if (active) {
+        int32_t cur = 0;
+        int got = invoke_get_i32(get_m, NULL, &cur);
+        if (!*has_orig) {
+            *orig = got ? cur : desired;
+            *has_orig = 1;
+        }
+        if (!got || cur != desired) invoke_set_i32(set_m, NULL, desired);
+    } else if (*has_orig) {
+        invoke_set_i32(set_m, NULL, *orig);
+        *has_orig = 0;
+    }
+}
+
+static void apply_f32_override(void* get_m, void* set_m, int active, float desired, int* has_orig, float* orig) {
+    if (!set_m) return;
+    if (active) {
+        float cur = 0.0f;
+        int got = invoke_get_f32(get_m, NULL, &cur);
+        if (!*has_orig) {
+            *orig = got ? cur : desired;
+            *has_orig = 1;
+        }
+        if (!got || cur < desired - 0.01f || cur > desired + 0.01f) invoke_set_f32(set_m, NULL, desired);
+    } else if (*has_orig) {
+        invoke_set_f32(set_m, NULL, *orig);
+        *has_orig = 0;
+    }
+}
+
+static void tick_gfx_on_main_thread(void) {
+    if (!g_gfx_info_ready && g_m_si_gfx_ver && s_runtime_invoke) {
+        char ver[64] = "", gpu[80] = "";
+        void* e1 = NULL; void* s1 = s_runtime_invoke(g_m_si_gfx_ver, NULL, NULL, &e1);
+        if (!e1 && s1) il2cpp_str_to_ascii(s1, ver, sizeof(ver));
+        if (g_m_si_gfx_name) {
+            void* e2 = NULL; void* s2 = s_runtime_invoke(g_m_si_gfx_name, NULL, NULL, &e2);
+            if (!e2 && s2) il2cpp_str_to_ascii(s2, gpu, sizeof(gpu));
+        }
+        const char* api = ver;
+        if (strstr(ver, "Vulkan")) api = "Vulkan";
+        else if (strstr(ver, "OpenGL ES 3.2")) api = "OpenGL ES 3.2";
+        else if (strstr(ver, "OpenGL ES 3")) api = "OpenGL ES 3";
+        else if (strstr(ver, "OpenGL")) api = "OpenGL ES";
+        pthread_mutex_lock(&g_mod_lock);
+        if (gpu[0] && api[0]) snprintf(g_gfx_info_buf, sizeof(g_gfx_info_buf), "%s | %s", api, gpu);
+        else if (api[0]) snprintf(g_gfx_info_buf, sizeof(g_gfx_info_buf), "%s", api);
+        g_gfx_info_ready = 1;
+        pthread_mutex_unlock(&g_mod_lock);
+    }
+
+    GfxCfg cfg;
+    int dirty = 0;
+    pthread_mutex_lock(&g_mod_lock);
+    cfg = g_gfx_cfg;
+    dirty = g_gfx_dirty;
+    g_gfx_dirty = 0;
+    pthread_mutex_unlock(&g_mod_lock);
+
+    int any_active = (cfg.target_fps != 0 || cfg.vsync >= 0 || cfg.msaa >= 0 ||
+                      cfg.shadows >= 0 || cfg.shadow_res >= 0 || cfg.shadow_cascades > 0 ||
+                      cfg.shadow_dist > 0.5f || cfg.lod_bias > 0.05f || cfg.aniso >= 0 ||
+                      cfg.max_queued > 0 || cfg.post_process != 0 || cfg.dyn_bones != 0 ||
+                      cfg.far_clip > 1.0f);
+    int any_orig = (g_has_orig_vsync || g_has_orig_msaa || g_has_orig_sh || g_has_orig_shres ||
+                    g_has_orig_shcas || g_has_orig_shdist || g_has_orig_lod || g_has_orig_aniso ||
+                    g_has_orig_tfps || g_has_orig_queued || g_has_orig_far || g_has_orig_ppl ||
+                    g_dbm_overridden);
+
+    if (!any_active && !any_orig && !dirty) return;
+
+    void* cam = NULL;
+    if (g_m_cam_get_main && s_runtime_invoke) {
+        void* exc = NULL;
+        void* c_obj = s_runtime_invoke(g_m_cam_get_main, NULL, NULL, &exc);
+        if (!exc && is_unity_obj_alive(c_obj)) cam = c_obj;
+    }
+
+    int cam_changed = (cam != NULL && cam != g_gfx_last_cam);
+    if (cam_changed) {
+        g_gfx_last_cam = cam;
+        g_has_orig_far = 0;
+        g_ppl_cached = NULL;
+        g_has_orig_ppl = 0;
+    }
+
+    g_gfx_tick_ctr++;
+    int periodic = (any_active && (g_gfx_tick_ctr % 60 == 0));
+    if (!dirty && !cam_changed && !periodic) return;
+
+    apply_i32_override(g_m_app_get_tfps, g_m_app_set_tfps, cfg.target_fps != 0, cfg.target_fps, &g_has_orig_tfps, &g_orig_tfps);
+    apply_i32_override(g_m_qs_get_vsync, g_m_qs_set_vsync, cfg.vsync >= 0, cfg.vsync, &g_has_orig_vsync, &g_orig_vsync);
+    apply_i32_override(g_m_qs_get_aa, g_m_qs_set_aa, cfg.msaa >= 0, cfg.msaa, &g_has_orig_msaa, &g_orig_msaa);
+    apply_i32_override(g_m_qs_get_sh, g_m_qs_set_sh, cfg.shadows >= 0, cfg.shadows, &g_has_orig_sh, &g_orig_sh);
+    apply_i32_override(g_m_qs_get_shres, g_m_qs_set_shres, cfg.shadow_res >= 0, cfg.shadow_res, &g_has_orig_shres, &g_orig_shres);
+    apply_i32_override(g_m_qs_get_shcas, g_m_qs_set_shcas, cfg.shadow_cascades > 0, cfg.shadow_cascades, &g_has_orig_shcas, &g_orig_shcas);
+    apply_f32_override(g_m_qs_get_shdist, g_m_qs_set_shdist, cfg.shadow_dist > 0.5f, cfg.shadow_dist, &g_has_orig_shdist, &g_orig_shdist);
+    apply_f32_override(g_m_qs_get_lod, g_m_qs_set_lod, cfg.lod_bias > 0.05f, cfg.lod_bias, &g_has_orig_lod, &g_orig_lod);
+    apply_i32_override(g_m_qs_get_aniso, g_m_qs_set_aniso, cfg.aniso >= 0, cfg.aniso, &g_has_orig_aniso, &g_orig_aniso);
+
+    if (g_m_qs_set_queued && (cfg.max_queued > 0 || g_has_orig_queued)) {
+        if (cfg.max_queued > 0) {
+            if (dirty || cam_changed || !g_has_orig_queued) {
+                invoke_set_i32(g_m_qs_set_queued, NULL, cfg.max_queued);
+                g_has_orig_queued = 1;
+            }
+        } else if (g_has_orig_queued) {
+            invoke_set_i32(g_m_qs_set_queued, NULL, 2);
+            g_has_orig_queued = 0;
+        }
+    }
+
+    if ((dirty || cam_changed) && g_m_asi_notify && s_runtime_invoke &&
+        (cfg.shadows >= 0 || cfg.shadow_res >= 0 || cfg.shadow_cascades > 0 || cfg.shadow_dist > 0.5f)) {
+        void* exc = NULL;
+        s_runtime_invoke(g_m_asi_notify, NULL, NULL, &exc);
+    }
+
+    if (g_f_dbm_instance && s_field_static_get && g_m_beh_set_en && (cfg.dyn_bones != 0 || g_dbm_overridden)) {
+        void* dbm = NULL;
+        s_field_static_get(g_f_dbm_instance, &dbm);
+        if (is_unity_obj_alive(dbm)) {
+            uint8_t en = (cfg.dyn_bones == 0) ? 1 : 0;
+            void* args[1] = { &en };
+            void* exc = NULL;
+            s_runtime_invoke(g_m_beh_set_en, dbm, args, &exc);
+            g_dbm_overridden = (cfg.dyn_bones != 0) ? 1 : 0;
+        }
+    }
+
+    if (cam) {
+        if (g_m_cam_set_far && (cfg.far_clip > 1.0f || g_has_orig_far)) {
+            if (cfg.far_clip > 1.0f) {
+                float cur_far = 500.0f;
+                int got = invoke_get_f32(g_m_cam_get_far, cam, &cur_far);
+                if (!g_has_orig_far) {
+                    g_orig_far = (got && cur_far >= 50.0f) ? cur_far : 500.0f;
+                    g_has_orig_far = 1;
+                }
+                if (!got || cur_far < cfg.far_clip - 0.5f || cur_far > cfg.far_clip + 0.5f) {
+                    invoke_set_f32(g_m_cam_set_far, cam, cfg.far_clip);
+                }
+            } else if (g_has_orig_far) {
+                invoke_set_f32(g_m_cam_set_far, cam, g_orig_far);
+                g_has_orig_far = 0;
+            }
+        }
+
+        if (g_t_ppl && g_m_comp_get_go && g_m_go_get_comps_children && g_m_beh_set_en &&
+            (cfg.post_process != 0 || g_has_orig_ppl)) {
+            if (!is_unity_obj_alive(g_ppl_cached)) {
+                g_ppl_cached = NULL;
+                void* exc = NULL;
+                void* go = s_runtime_invoke(g_m_comp_get_go, cam, NULL, &exc);
+                if (!exc && is_unity_obj_alive(go)) {
+                    uint8_t inc = 0;
+                    void* args[2] = { g_t_ppl, &inc };
+                    exc = NULL;
+                    void* arr = s_runtime_invoke(g_m_go_get_comps_children, go, args, &exc);
+                    if (!exc && arr) {
+                        int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+                        if (len > 0) {
+                            void* cand = ((void**)((uint8_t*)arr + 0x20))[0];
+                            if (is_unity_obj_alive(cand)) g_ppl_cached = cand;
+                        }
+                    }
+                }
+            }
+            if (is_unity_obj_alive(g_ppl_cached)) {
+                if (!g_has_orig_ppl) {
+                    uint8_t cur_en = 1;
+                    if (g_m_beh_get_en) {
+                        void* exc = NULL;
+                        void* box = s_runtime_invoke(g_m_beh_get_en, g_ppl_cached, NULL, &exc);
+                        if (!exc && box) cur_en = *(const uint8_t*)((const uint8_t*)box + 0x10);
+                    }
+                    g_orig_ppl_en = cur_en;
+                    if (g_f_ppl_aa_mode && s_field_get) {
+                        s_field_get(g_ppl_cached, g_f_ppl_aa_mode, &g_orig_ppl_aa);
+                    }
+                    g_has_orig_ppl = 1;
+                }
+                if (cfg.post_process == 0) {
+                    void* a1[1] = { &g_orig_ppl_en }; void* e1 = NULL;
+                    s_runtime_invoke(g_m_beh_set_en, g_ppl_cached, a1, &e1);
+                    if (g_f_ppl_aa_mode && s_field_set) s_field_set(g_ppl_cached, g_f_ppl_aa_mode, &g_orig_ppl_aa);
+                    g_has_orig_ppl = 0;
+                } else if (cfg.post_process == 1) {
+                    uint8_t en = 1;
+                    void* a1[1] = { &en }; void* e1 = NULL;
+                    s_runtime_invoke(g_m_beh_set_en, g_ppl_cached, a1, &e1);
+                    if (g_f_ppl_aa_mode && s_field_set) {
+                        int32_t zero_aa = 0;
+                        s_field_set(g_ppl_cached, g_f_ppl_aa_mode, &zero_aa);
+                    }
+                } else {
+                    uint8_t dis = 0;
+                    void* a1[1] = { &dis }; void* e1 = NULL;
+                    s_runtime_invoke(g_m_beh_set_en, g_ppl_cached, a1, &e1);
+                }
+            }
+        }
+    }
+}
+
 static void mod_tick_on_main_thread(void) {
     if (g_m_time_frame_count && s_runtime_invoke) {
         void* exc = NULL;
@@ -2378,6 +2748,9 @@ static void mod_tick_on_main_thread(void) {
 
     /* Character / Skin live swap */
     tick_character_and_skin_on_main_thread();
+
+    /* Graphics & optimization overrides */
+    tick_gfx_on_main_thread();
 
     /* Custom music async loader */
     tick_custom_music_on_main_thread();
@@ -2917,6 +3290,41 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeSetModConfig(
     g_mod_jump_mult = (float)jumpMult;
     g_mod_no_police = (int)noPolice;
     pthread_mutex_unlock(&g_mod_lock);
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeSetGraphicsConfig(
+        JNIEnv* env, jclass cls, jint targetFps, jint vsync, jint msaa, jint shadows,
+        jint shadowRes, jint shadowCascades, jfloat shadowDist, jfloat lodBias,
+        jint aniso, jint maxQueued, jint postProcess, jint dynBones, jfloat farClip) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_mod_lock);
+    g_gfx_cfg.target_fps = (int)targetFps;
+    g_gfx_cfg.vsync = (int)vsync;
+    g_gfx_cfg.msaa = (int)msaa;
+    g_gfx_cfg.shadows = (int)shadows;
+    g_gfx_cfg.shadow_res = (int)shadowRes;
+    g_gfx_cfg.shadow_cascades = (int)shadowCascades;
+    g_gfx_cfg.shadow_dist = (float)shadowDist;
+    g_gfx_cfg.lod_bias = (float)lodBias;
+    g_gfx_cfg.aniso = (int)aniso;
+    g_gfx_cfg.max_queued = (int)maxQueued;
+    g_gfx_cfg.post_process = (int)postProcess;
+    g_gfx_cfg.dyn_bones = (int)dynBones;
+    g_gfx_cfg.far_clip = (float)farClip;
+    g_gfx_dirty = 1;
+    pthread_mutex_unlock(&g_mod_lock);
+}
+
+JNIEXPORT jstring JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetGraphicsInfo(JNIEnv* env, jclass cls) {
+    (void)cls;
+    char buf[160];
+    pthread_mutex_lock(&g_mod_lock);
+    memcpy(buf, g_gfx_info_buf, sizeof(buf));
+    pthread_mutex_unlock(&g_mod_lock);
+    buf[sizeof(buf) - 1] = '\0';
+    return (*env)->NewStringUTF(env, buf);
 }
 
 JNIEXPORT void JNICALL

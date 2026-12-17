@@ -290,6 +290,21 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
     private int renderScalePct = 100;
     private boolean stretchDisplay = false;
 
+    private int gfxRenderer = 0;      // 0=Auto, 1=Vulkan, 2=GLES3 (restart)
+    private int gfxTargetFps = 0;     // 0=game default, -1=uncapped, 30/45/60/90/120
+    private int gfxVsync = -1;        // -1=default, 0=off, 1=on, 2=half
+    private int gfxMaxQueued = -1;    // -1=default, 1/2/3
+    private int gfxPostProcess = 0;   // 0=default, 1=no PP-AA, 2=off
+    private int gfxMsaa = -1;         // -1=default, 0/2/4
+    private int gfxShadows = -1;      // -1=default, 0=off, 1=hard, 2=soft
+    private int gfxShadowRes = -1;    // -1=default, 0=low, 1=med, 2=high, 3=veryhigh
+    private int gfxShadowCasc = -1;   // -1=default, 1/2/4
+    private float gfxShadowDist = 0f; // 0=default, 12/20/30/50
+    private float gfxLodBias = 0f;    // 0=default, 0.5/0.75/1.0/1.5/2.0
+    private float gfxFarClip = 0f;    // 0=default, 120/200/350/600
+    private int gfxAniso = -1;        // -1=default, 0=off, 1=enable, 2=force
+    private int gfxDynBones = 0;      // 0=on(default), 1=off
+
     private float modFov = 0f;
     private float modSpeedMult = 1.0f;
     private float modJumpMult = 1.0f;
@@ -683,6 +698,20 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             root.put("hybridUseStick", hybridUseStick);
             root.put("aspectIdx", aspectIdx);
             root.put("renderScalePct", renderScalePct);
+            root.put("gfxRenderer", gfxRenderer);
+            root.put("gfxTargetFps", gfxTargetFps);
+            root.put("gfxVsync", gfxVsync);
+            root.put("gfxMaxQueued", gfxMaxQueued);
+            root.put("gfxPostProcess", gfxPostProcess);
+            root.put("gfxMsaa", gfxMsaa);
+            root.put("gfxShadows", gfxShadows);
+            root.put("gfxShadowRes", gfxShadowRes);
+            root.put("gfxShadowCasc", gfxShadowCasc);
+            root.put("gfxShadowDist", gfxShadowDist);
+            root.put("gfxLodBias", gfxLodBias);
+            root.put("gfxFarClip", gfxFarClip);
+            root.put("gfxAniso", gfxAniso);
+            root.put("gfxDynBones", gfxDynBones);
             root.put("stretchDisplay", stretchDisplay);root.put("btnGlobalScale",btnGlobalScale);root.put("uiAlphaPct",uiAlphaPct);root.put("vibeStrength",vibeStrength);root.put("showKeyHints",showKeyHints);root.put("autoHideGamepad",autoHideGamepad);
             JSONArray arr = new JSONArray();
             for (Btn b : buttons) {
@@ -698,7 +727,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             }
             root.put("buttons", arr);
             SharedPreferences sp = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            sp.edit().putString(KEY_LAYOUT, root.toString()).apply();
+            sp.edit().putString(KEY_LAYOUT, root.toString()).putInt("gfx_renderer", gfxRenderer).apply();
         } catch (Exception ignored) { }
     }
 
@@ -729,6 +758,20 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             hybridUseStick = root.optBoolean("hybridUseStick", false);
             aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_COUNT - 1);
             renderScalePct = clampInt(root.optInt("renderScalePct", 100), 25, 100);
+            gfxRenderer = clampInt(root.optInt("gfxRenderer", 0), 0, 2);
+            gfxTargetFps = root.optInt("gfxTargetFps", 0);
+            gfxVsync = clampInt(root.optInt("gfxVsync", -1), -1, 2);
+            gfxMaxQueued = clampInt(root.optInt("gfxMaxQueued", -1), -1, 3);
+            gfxPostProcess = clampInt(root.optInt("gfxPostProcess", 0), 0, 2);
+            gfxMsaa = root.optInt("gfxMsaa", -1);
+            gfxShadows = clampInt(root.optInt("gfxShadows", -1), -1, 2);
+            gfxShadowRes = clampInt(root.optInt("gfxShadowRes", -1), -1, 3);
+            gfxShadowCasc = root.optInt("gfxShadowCasc", -1);
+            gfxShadowDist = (float) root.optDouble("gfxShadowDist", 0.0);
+            gfxLodBias = (float) root.optDouble("gfxLodBias", 0.0);
+            gfxFarClip = (float) root.optDouble("gfxFarClip", 0.0);
+            gfxAniso = clampInt(root.optInt("gfxAniso", -1), -1, 2);
+            gfxDynBones = clampInt(root.optInt("gfxDynBones", 0), 0, 1);
             stretchDisplay = root.optBoolean("stretchDisplay", false);btnGlobalScale=clamp((float)root.optDouble("btnGlobalScale",1.18),0.5f,1.8f);uiAlphaPct=clampInt(root.optInt("uiAlphaPct",100),15,100);vibeStrength=clampInt(root.optInt("vibeStrength",45),0,100);showKeyHints=root.optBoolean("showKeyHints",true);autoHideGamepad=root.optBoolean("autoHideGamepad",true);applyBtnStyle();
             modFov = (float) root.optDouble("modFov", 0.0);
             modSpeedMult = clamp((float) root.optDouble("modSpeedMult", 1.0), 1.0f, 2.5f);
@@ -781,6 +824,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
         boolean ready = activity.isBridgeReady();
         if (ready && !modConfigPushed) {
             activity.applyModConfig(modFov, modInfBoost, modSpeedMult, modJumpMult, modNoPolice);
+            pushGraphicsConfig();
             activity.autoLoadStartupPlugins();
             activity.syncBoundSkinsToNative();
             modConfigPushed = true;
@@ -940,7 +984,11 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             canvas.drawRoundRect(modeBtnRect, 18f, 18f, editStrokePaint);
             drawCenteredText(canvas, shortModeLabel(), modeBtnRect.centerX(), modeBtnRect.centerY());
 
-            boolean customRes = (aspectIdx != 0 || renderScalePct < 100 || stretchDisplay);
+            boolean customRes = (aspectIdx != 0 || renderScalePct < 100 || stretchDisplay
+                || gfxRenderer != 0 || gfxTargetFps != 0 || gfxVsync >= 0 || gfxMaxQueued > 0
+                || gfxPostProcess != 0 || gfxMsaa >= 0 || gfxShadows >= 0 || gfxShadowRes >= 0
+                || gfxShadowCasc > 0 || gfxShadowDist > 0.5f || gfxLodBias > 0.05f
+                || gfxFarClip > 1f || gfxAniso >= 0 || gfxDynBones != 0);
             canvas.drawRoundRect(resBtnRect, 18f, 18f, customRes ? activePaint : bgPaint);
             canvas.drawRoundRect(resBtnRect, 18f, 18f, editStrokePaint);
             drawCenteredText(canvas, "RES", resBtnRect.centerX(), resBtnRect.centerY());
@@ -1888,36 +1936,82 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
             .show();
     }
 
+    private void pushGraphicsConfig() {
+        activity.applyGraphicsConfig(
+            gfxTargetFps, gfxVsync, gfxMsaa, gfxShadows, gfxShadowRes, gfxShadowCasc,
+            gfxShadowDist, gfxLodBias, gfxAniso, gfxMaxQueued, gfxPostProcess, gfxDynBones, gfxFarClip
+        );
+    }
+
+    private int indexOfInt(int[] arr, int val) {
+        for (int i = 0; i < arr.length; i++) if (arr[i] == val) return i;
+        return 0;
+    }
+
+    private int indexOfFloat(float[] arr, float val) {
+        for (int i = 0; i < arr.length; i++) if (Math.abs(arr[i] - val) < 0.02f) return i;
+        return 0;
+    }
+
+    private TextView addDlgHeader(LinearLayout parent, String text, int pad) {
+        TextView tv = new TextView(activity);
+        tv.setText(text);
+        tv.setTextColor(0xFF9CDCFE);
+        tv.setPadding(0, pad / 2, 0, pad / 6);
+        parent.addView(tv);
+        return tv;
+    }
+
+    private Spinner addDlgSpinner(LinearLayout parent, String label, String[] items, int selIdx, int pad) {
+        TextView tv = new TextView(activity);
+        tv.setText(label);
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setPadding(0, pad / 3, 0, 0);
+        parent.addView(tv);
+        Spinner sp = new Spinner(activity);
+        sp.setAdapter(new ArrayAdapter<String>(activity, android.R.layout.simple_spinner_dropdown_item, items));
+        sp.setSelection(clampInt(selIdx, 0, items.length - 1));
+        parent.addView(sp);
+        return sp;
+    }
+
     private void showDisplayDialog() {
+        final int pad = Math.round(unit * 0.24f);
+        ScrollView sv = new ScrollView(activity);
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (unit * 0.28f);
         layout.setPadding(pad, pad, pad, pad);
+        sv.addView(layout);
 
-        TextView t1 = new TextView(activity);
-        t1.setText(tr("Формат экрана (соотношение сторон):", "Aspect Ratio:"));
-        t1.setTextColor(0xFFFFFFFF);
-        layout.addView(t1);
+        String activeGfx = activity.getGraphicsInfo();
+        TextView infoTv = new TextView(activity);
+        infoTv.setText(tr("Активный рендер: ", "Active Renderer: ") + (activeGfx.isEmpty() ? tr("загрузка...", "loading...") : activeGfx));
+        infoTv.setTextColor(0xFF55FF88);
+        layout.addView(infoTv);
 
-        final Spinner aspectSpinner = new Spinner(activity);
-        String[] aspLabels = aspectLabels();
-        aspectSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, aspLabels));
-        aspectSpinner.setSelection(clampInt(aspectIdx, 0, aspLabels.length - 1));
-        layout.addView(aspectSpinner);
+        addDlgHeader(layout, tr("Быстрый пресет оптимизации", "Quick Optimization Preset"), pad);
+        LinearLayout presetRow = new LinearLayout(activity);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button pFastBtn = new Button(activity);
+        pFastBtn.setText(tr("Макс. FPS", "Max FPS"));
+        pFastBtn.setAllCaps(false);
+        Button pBalBtn = new Button(activity);
+        pBalBtn.setText(tr("Баланс", "Balanced"));
+        pBalBtn.setAllCaps(false);
+        Button pMaxBtn = new Button(activity);
+        pMaxBtn.setText(tr("Макс. граф.", "Ultra"));
+        pMaxBtn.setAllCaps(false);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        presetRow.addView(pFastBtn, blp);
+        presetRow.addView(pBalBtn, blp);
+        presetRow.addView(pMaxBtn, blp);
+        layout.addView(presetRow);
 
-        TextView t2 = new TextView(activity);
-        t2.setText(tr("Разрешение рендера (для FPS):", "Render Resolution (for FPS):"));
-        t2.setTextColor(0xFFFFFFFF);
-        layout.addView(t2);
-
-        final Spinner scaleSpinner = new Spinner(activity);
-        scaleSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, scaleLabels()));
-        int scaleSel = 0;
-        for (int i = 0; i < SCALE_VALUES.length; i++) {
-            if (SCALE_VALUES[i] == renderScalePct) { scaleSel = i; break; }
-        }
-        scaleSpinner.setSelection(scaleSel);
-        layout.addView(scaleSpinner);
+        addDlgHeader(layout, tr("1. Экран и разрешение", "1. Display & Resolution"), pad);
+        final Spinner aspectSpinner = addDlgSpinner(layout, tr("Соотношение сторон (Aspect Ratio)", "Aspect Ratio"),
+            aspectLabels(), clampInt(aspectIdx, 0, ASPECT_COUNT - 1), pad);
+        final Spinner scaleSpinner = addDlgSpinner(layout, tr("Разрешение рендера (буст FPS)", "Render Scale (FPS Boost)"),
+            scaleLabels(), indexOfInt(SCALE_VALUES, renderScalePct), pad);
 
         final CheckBox stretchBox = new CheckBox(activity);
         stretchBox.setText(tr("Растянуть на весь экран (Stretch)", "Stretch to Fullscreen"));
@@ -1928,6 +2022,104 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
         final TextView previewTv = new TextView(activity);
         previewTv.setTextColor(0xFF9CDCFE);
         layout.addView(previewTv);
+
+        addDlgHeader(layout, tr("2. Движок и кадровый ритм", "2. Renderer & Frame Pacing"), pad);
+        final String[] rendLabels = langEn
+            ? new String[] { "Auto (Vulkan default)", "Force Vulkan", "Force OpenGL ES 3" }
+            : new String[] { "Авто (Vulkan по умолч.)", "Принудительно Vulkan", "Принудительно OpenGL ES 3" };
+        final Spinner rendSpinner = addDlgSpinner(layout, tr("Графический API (нужен перезапуск)", "Graphics API (Requires Restart)"),
+            rendLabels, clampInt(gfxRenderer, 0, 2), pad);
+
+        final int[] fpsVals = { 0, 30, 45, 60, 90, 120, -1 };
+        final String[] fpsLabels = langEn
+            ? new String[] { "Game Default", "30 FPS (Battery)", "45 FPS", "60 FPS", "90 FPS", "120 FPS", "Uncapped (144+)" }
+            : new String[] { "Как в игре", "30 FPS (Экономия)", "45 FPS", "60 FPS", "90 FPS", "120 FPS", "Без лимита (144+)" };
+        final Spinner fpsSpinner = addDlgSpinner(layout, tr("Лимит FPS (Target FPS)", "Target FPS Limit"),
+            fpsLabels, indexOfInt(fpsVals, gfxTargetFps), pad);
+
+        final int[] vsyncVals = { -1, 0, 1, 2 };
+        final String[] vsyncLabels = langEn
+            ? new String[] { "Game Default", "Off (Low latency / Peak FPS)", "Every VBlank (1:1)", "Half Refresh (1:2)" }
+            : new String[] { "Как в игре", "Выкл (Меньше лаг / Выше FPS)", "Вкл (1:1 без разрывов)", "Половина (1:2)" };
+        final Spinner vsyncSpinner = addDlgSpinner(layout, tr("Вертикальная синхронизация (VSync)", "VSync"),
+            vsyncLabels, indexOfInt(vsyncVals, gfxVsync), pad);
+
+        final int[] queuedVals = { -1, 1, 2, 3 };
+        final String[] queuedLabels = langEn
+            ? new String[] { "Game Default (2)", "1 Frame (Min Input Lag)", "2 Frames (Balanced)", "3 Frames (Smoother)" }
+            : new String[] { "Как в игре (2)", "1 кадр (Мин. инпут-лаг)", "2 кадра (Баланс)", "3 кадра (Плавнее)" };
+        final Spinner queuedSpinner = addDlgSpinner(layout, tr("Очередь кадров GPU (maxQueuedFrames)", "GPU Frame Queue"),
+            queuedLabels, indexOfInt(queuedVals, gfxMaxQueued), pad);
+
+        addDlgHeader(layout, tr("3. Графика и оптимизация GPU/CPU", "3. Graphics & Optimization"), pad);
+        final int[] ppVals = { 0, 1, 2 };
+        final String[] ppLabels = langEn
+            ? new String[] { "Full (Game Default)", "No PP Antialiasing (+FPS)", "Off (Max FPS — No Bloom/AO)" }
+            : new String[] { "Полная (Как в игре)", "Без PP-сглаживания (+FPS)", "Выкл. полностью (Макс. FPS)" };
+        final Spinner ppSpinner = addDlgSpinner(layout, tr("Пост-обработка (Post-Processing)", "Post-Processing"),
+            ppLabels, indexOfInt(ppVals, gfxPostProcess), pad);
+
+        final int[] msaaVals = { -1, 0, 2, 4 };
+        final String[] msaaLabels = langEn
+            ? new String[] { "Game Default", "Off (0x — +FPS & Cooler)", "2x MSAA", "4x MSAA" }
+            : new String[] { "Как в игре", "Выкл (0x — +FPS и холоднее)", "2x MSAA", "4x MSAA" };
+        final Spinner msaaSpinner = addDlgSpinner(layout, tr("Сглаживание MSAA", "MSAA Anti-Aliasing"),
+            msaaLabels, indexOfInt(msaaVals, gfxMsaa), pad);
+
+        final int[] shVals = { -1, 0, 1, 2 };
+        final String[] shLabels = langEn
+            ? new String[] { "Game Default", "Off (+Max FPS)", "Hard Shadows (Faster)", "Soft Shadows (All)" }
+            : new String[] { "Как в игре", "Выкл (Макс. FPS)", "Жёсткие (Hard — быстрее)", "Мягкие (All)" };
+        final Spinner shSpinner = addDlgSpinner(layout, tr("Тени", "Shadows"),
+            shLabels, indexOfInt(shVals, gfxShadows), pad);
+
+        final int[] shResVals = { -1, 0, 1, 2, 3 };
+        final String[] shResLabels = langEn
+            ? new String[] { "Game Default", "Low", "Medium", "High", "Very High (4K)" }
+            : new String[] { "Как в игре", "Низкое", "Среднее", "Высокое", "Очень высокое (4K)" };
+        final Spinner shResSpinner = addDlgSpinner(layout, tr("Разрешение теней", "Shadow Resolution"),
+            shResLabels, indexOfInt(shResVals, gfxShadowRes), pad);
+
+        final int[] casVals = { -1, 1, 2, 4 };
+        final String[] casLabels = langEn
+            ? new String[] { "Game Default", "1 Cascade (Fastest)", "2 Cascades", "4 Cascades" }
+            : new String[] { "Как в игре", "1 каскад (Быстрее)", "2 каскада", "4 каскада" };
+        final Spinner casSpinner = addDlgSpinner(layout, tr("Каскады теней", "Shadow Cascades"),
+            casLabels, indexOfInt(casVals, gfxShadowCasc), pad);
+
+        final float[] shDistVals = { 0f, 12f, 20f, 30f, 50f };
+        final String[] shDistLabels = langEn
+            ? new String[] { "Game Default", "12 m (Fast)", "20 m", "30 m", "50 m (Far)" }
+            : new String[] { "Как в игре", "12 м (Быстро)", "20 м", "30 м", "50 м (Далеко)" };
+        final Spinner shDistSpinner = addDlgSpinner(layout, tr("Дальность теней", "Shadow Distance"),
+            shDistLabels, indexOfFloat(shDistVals, gfxShadowDist), pad);
+
+        final float[] lodVals = { 0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
+        final String[] lodLabels = langEn
+            ? new String[] { "Game Default", "0.5x (Ultra FPS)", "0.75x (Optimized)", "1.0x (Standard)", "1.5x", "2.0x (Max Detail)" }
+            : new String[] { "Как в игре", "0.5x (Ультра FPS)", "0.75x (Оптим.)", "1.0x (Стандарт)", "1.5x", "2.0x (Макс. детали)" };
+        final Spinner lodSpinner = addDlgSpinner(layout, tr("Дальность детализации (LOD Bias)", "LOD Detail Distance"),
+            lodLabels, indexOfFloat(lodVals, gfxLodBias), pad);
+
+        final float[] farVals = { 0f, 120f, 200f, 350f, 600f };
+        final String[] farLabels = langEn
+            ? new String[] { "Game Default", "120 m (City FPS)", "200 m (Balanced)", "350 m", "600 m" }
+            : new String[] { "Как в игре", "120 м (+FPS в городе)", "200 м (Баланс)", "350 м", "600 м" };
+        final Spinner farSpinner = addDlgSpinner(layout, tr("Дальность камеры (Far Clip)", "Camera View Distance"),
+            farLabels, indexOfFloat(farVals, gfxFarClip), pad);
+
+        final int[] anisoVals = { -1, 0, 1, 2 };
+        final String[] anisoLabels = langEn
+            ? new String[] { "Game Default", "Off (Faster)", "Per Texture", "Force Enable" }
+            : new String[] { "Как в игре", "Выкл (Быстрее)", "По текстурам", "Принудительно" };
+        final Spinner anisoSpinner = addDlgSpinner(layout, tr("Анизотропная фильтрация", "Anisotropic Filtering"),
+            anisoLabels, indexOfInt(anisoVals, gfxAniso), pad);
+
+        final CheckBox dynBoneBox = new CheckBox(activity);
+        dynBoneBox.setText(tr("Откл. физику одежды/волос (+CPU FPS)", "Disable Cloth/Hair Physics (+CPU FPS)"));
+        dynBoneBox.setTextColor(0xFFFFFFFF);
+        dynBoneBox.setChecked(gfxDynBones != 0);
+        layout.addView(dynBoneBox);
 
         final Runnable updatePreview = new Runnable() {
             @Override public void run() {
@@ -1941,6 +2133,61 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
         };
         updatePreview.run();
 
+        pFastBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View vw) {
+                scaleSpinner.setSelection(indexOfInt(SCALE_VALUES, 75));
+                vsyncSpinner.setSelection(1);
+                queuedSpinner.setSelection(1);
+                ppSpinner.setSelection(2);
+                msaaSpinner.setSelection(1);
+                shSpinner.setSelection(2);
+                shResSpinner.setSelection(1);
+                casSpinner.setSelection(1);
+                shDistSpinner.setSelection(1);
+                lodSpinner.setSelection(2);
+                farSpinner.setSelection(2);
+                anisoSpinner.setSelection(1);
+                dynBoneBox.setChecked(true);
+                updatePreview.run();
+            }
+        });
+        pBalBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View vw) {
+                scaleSpinner.setSelection(indexOfInt(SCALE_VALUES, 85));
+                vsyncSpinner.setSelection(1);
+                queuedSpinner.setSelection(2);
+                ppSpinner.setSelection(1);
+                msaaSpinner.setSelection(1);
+                shSpinner.setSelection(3);
+                shResSpinner.setSelection(2);
+                casSpinner.setSelection(1);
+                shDistSpinner.setSelection(2);
+                lodSpinner.setSelection(3);
+                farSpinner.setSelection(3);
+                anisoSpinner.setSelection(2);
+                dynBoneBox.setChecked(false);
+                updatePreview.run();
+            }
+        });
+        pMaxBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View vw) {
+                scaleSpinner.setSelection(0);
+                vsyncSpinner.setSelection(2);
+                queuedSpinner.setSelection(2);
+                ppSpinner.setSelection(0);
+                msaaSpinner.setSelection(3);
+                shSpinner.setSelection(3);
+                shResSpinner.setSelection(4);
+                casSpinner.setSelection(3);
+                shDistSpinner.setSelection(4);
+                lodSpinner.setSelection(5);
+                farSpinner.setSelection(4);
+                anisoSpinner.setSelection(3);
+                dynBoneBox.setChecked(false);
+                updatePreview.run();
+            }
+        });
+
         AdapterView.OnItemSelectedListener itemListener = new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { updatePreview.run(); }
             @Override public void onNothingSelected(AdapterView<?> p) { }
@@ -1951,27 +2198,68 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
             @Override public void onCheckedChanged(CompoundButton b, boolean checked) { updatePreview.run(); }
         });
 
+        final int prevRenderer = gfxRenderer;
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Экран и разрешение", "Display & Resolution"))
-            .setView(layout)
+            .setTitle(tr("Экран и графика", "Display & Graphics"))
+            .setView(sv)
             .setPositiveButton(tr("Применить", "Apply"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     aspectIdx = aspectSpinner.getSelectedItemPosition();
                     renderScalePct = SCALE_VALUES[scaleSpinner.getSelectedItemPosition()];
                     stretchDisplay = stretchBox.isChecked();
+                    gfxRenderer = rendSpinner.getSelectedItemPosition();
+                    gfxTargetFps = fpsVals[fpsSpinner.getSelectedItemPosition()];
+                    gfxVsync = vsyncVals[vsyncSpinner.getSelectedItemPosition()];
+                    gfxMaxQueued = queuedVals[queuedSpinner.getSelectedItemPosition()];
+                    gfxPostProcess = ppVals[ppSpinner.getSelectedItemPosition()];
+                    gfxMsaa = msaaVals[msaaSpinner.getSelectedItemPosition()];
+                    gfxShadows = shVals[shSpinner.getSelectedItemPosition()];
+                    gfxShadowRes = shResVals[shResSpinner.getSelectedItemPosition()];
+                    gfxShadowCasc = casVals[casSpinner.getSelectedItemPosition()];
+                    gfxShadowDist = shDistVals[shDistSpinner.getSelectedItemPosition()];
+                    gfxLodBias = lodVals[lodSpinner.getSelectedItemPosition()];
+                    gfxFarClip = farVals[farSpinner.getSelectedItemPosition()];
+                    gfxAniso = anisoVals[anisoSpinner.getSelectedItemPosition()];
+                    gfxDynBones = dynBoneBox.isChecked() ? 1 : 0;
                     activity.applyDisplayMode(viewW, viewH, aspectIdx, renderScalePct, stretchDisplay);
+                    pushGraphicsConfig();
                     saveLayout();
                     invalidate();
+                    if (gfxRenderer != prevRenderer) {
+                        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                            .setTitle(tr("Смена рендера", "Renderer Changed"))
+                            .setMessage(tr("Перезапустить игру, чтобы применить выбранный графический API?",
+                                "Restart the game to apply the selected Graphics API?"))
+                            .setPositiveButton(tr("Перезапустить", "Restart"), new DialogInterface.OnClickListener() {
+                                @Override public void onClick(DialogInterface d2, int w2) { activity.restartGame(); }
+                            })
+                            .setNegativeButton(tr("Позже", "Later"), null)
+                            .show();
+                    }
                 }
             })
-            .setNeutralButton(tr("Сброс (Натив)", "Reset (Native)"), new DialogInterface.OnClickListener() {
+            .setNeutralButton(tr("Сброс (Игра)", "Reset (Default)"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
-                    aspectIdx = 0;
-                    renderScalePct = 100;
-                    stretchDisplay = false;
+                    aspectIdx = 0; renderScalePct = 100; stretchDisplay = false;
+                    gfxRenderer = 0; gfxTargetFps = 0; gfxVsync = -1; gfxMaxQueued = -1;
+                    gfxPostProcess = 0; gfxMsaa = -1; gfxShadows = -1; gfxShadowRes = -1;
+                    gfxShadowCasc = -1; gfxShadowDist = 0f; gfxLodBias = 0f; gfxFarClip = 0f;
+                    gfxAniso = -1; gfxDynBones = 0;
                     activity.applyDisplayMode(viewW, viewH, 0, 100, false);
+                    pushGraphicsConfig();
                     saveLayout();
                     invalidate();
+                    if (prevRenderer != 0) {
+                        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                            .setTitle(tr("Смена рендера", "Renderer Changed"))
+                            .setMessage(tr("Перезапустить игру, чтобы вернуть рендер по умолчанию?",
+                                "Restart the game to restore the default Graphics API?"))
+                            .setPositiveButton(tr("Перезапустить", "Restart"), new DialogInterface.OnClickListener() {
+                                @Override public void onClick(DialogInterface d2, int w2) { activity.restartGame(); }
+                            })
+                            .setNegativeButton(tr("Позже", "Later"), null)
+                            .show();
+                    }
                 }
             })
             .setNegativeButton(tr("Отмена", "Cancel"), null)
