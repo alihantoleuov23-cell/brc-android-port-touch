@@ -112,6 +112,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             float shadowDist, float lodBias, int aniso, int maxQueued, int postProcess,
             int dynBones, float farClip);
     private static native String nativeGetGraphicsInfo();
+    private static native void nativeSetRenderResolution(int width, int height);
     private static native void nativeQueueCustomMusic(String uri, String title, int audioType, boolean playNow);
     private static native void nativeNextMusicTrack();
     private static native void nativePrevMusicTrack();
@@ -557,6 +558,13 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     }
                 }
                 sv.requestLayout();
+            }
+            if (nativeLoaded) {
+                if (aspectIdx == 0 && scalePct >= 100) {
+                    nativeSetRenderResolution(0, 0);
+                } else {
+                    nativeSetRenderResolution(renderW, renderH);
+                }
             }
         } catch (Throwable ignored) { }
     }

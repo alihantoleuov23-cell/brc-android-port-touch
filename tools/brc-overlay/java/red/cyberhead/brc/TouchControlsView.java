@@ -55,7 +55,7 @@ public class TouchControlsView extends View {
     private static final int MODE_PC = 2;       // WASD + mouse swipe camera
 
     private static final int ASPECT_COUNT = 6;
-    private static final int[] SCALE_VALUES = new int[] { 100, 85, 75, 60, 50 };
+    private static final int[] SCALE_VALUES = new int[] { 100, 85, 75, 60, 50, 35, 25 };
 
     private static class KeyOption {
         final String name;
@@ -273,13 +273,17 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
             "85% — Slight FPS boost",
             "75% — Recommended (FPS balance)",
             "60% — High FPS",
-            "50% — Max FPS (Low)"
+            "50% — Very Low",
+            "35% — Ultra Low",
+            "25% — Extreme Low (Test CPU limit)"
         } : new String[] {
             "100% — Нативное качество",
             "85% — Лёгкий буст FPS",
             "75% — Рекомендуется (Баланс FPS)",
             "60% — Высокий FPS",
-            "50% — Максимум FPS (Низкое)"
+            "50% — Очень низкое",
+            "35% — Ультра низкое",
+            "25% — Минимум (тест упора в CPU)"
         };
     }
     private boolean showHud = true;

@@ -152,6 +152,11 @@ static void* g_t_ppl = NULL;
 static void* g_f_ppl_aa_mode = NULL;
 static void* g_f_dbm_instance = NULL;
 static void* g_m_asi_notify = NULL;
+static void* g_m_scr_get_w = NULL;
+static void* g_m_scr_get_h = NULL;
+static void* g_m_scr_set_res = NULL;
+static int g_scr_set_res_argc = 0;
+static int g_scr_set_res_bool = 1;
 static void* g_m_app_get_pdp = NULL;
 
 static void* g_k_base_module = NULL;
@@ -353,6 +358,13 @@ static int g_has_orig_far = 0; static float g_orig_far = 500.0f;
 static void* g_ppl_cached = NULL;
 static int g_has_orig_ppl = 0; static uint8_t g_orig_ppl_en = 1; static int32_t g_orig_ppl_aa = 0;
 static int g_dbm_overridden = 0;
+static int g_req_res_w = 0;
+static int g_req_res_h = 0;
+static int g_has_orig_scr = 0;
+static int32_t g_orig_scr_w = 0;
+static int32_t g_orig_scr_h = 0;
+static int32_t g_live_scr_w = 0;
+static int32_t g_live_scr_h = 0;
 static int g_mod_skip_track_req = 0;
 static int g_mod_prev_track_req = 0;
 static int g_mod_clear_music_req = 0;
@@ -593,6 +605,36 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_qs_get_aniso = s_class_get_method(g_k_qs, "get_anisotropicFiltering", 0);
         g_m_qs_set_aniso = s_class_get_method(g_k_qs, "set_anisotropicFiltering", 1);
         g_m_qs_set_queued = s_class_get_method(g_k_qs, "set_maxQueuedFrames", 1);
+    }
+    void* k_scr = find_class_any(asms, count, "UnityEngine", "Screen");
+    if (k_scr) {
+        g_m_scr_get_w = s_class_get_method(k_scr, "get_width", 0);
+        g_m_scr_get_h = s_class_get_method(k_scr, "get_height", 0);
+        if (s_class_get_methods && s_method_get_name && s_method_get_param_count && s_method_get_param && s_type_get_name) {
+            void* iter = NULL;
+            void* m = NULL;
+            while ((m = s_class_get_methods(k_scr, &iter)) != NULL) {
+                const char* mn = s_method_get_name(m);
+                if (!mn || strcmp(mn, "SetResolution") != 0) continue;
+                int argc = (int)s_method_get_param_count(m);
+                if (argc != 3 && argc != 4) continue;
+                void* p2 = s_method_get_param(m, 2);
+                char* tn = p2 ? s_type_get_name(p2) : NULL;
+                int is_bool = (tn && strstr(tn, "Boolean")) ? 1 : 0;
+                int is_fsm = (tn && strstr(tn, "FullScreenMode")) ? 1 : 0;
+                if (tn && s_il2cpp_free) s_il2cpp_free(tn);
+                if (!is_bool && !is_fsm) continue;
+                if (g_m_scr_set_res == NULL || (argc == 3 && g_scr_set_res_argc == 4) || (is_bool && !g_scr_set_res_bool)) {
+                    g_m_scr_set_res = m;
+                    g_scr_set_res_argc = argc;
+                    g_scr_set_res_bool = is_bool;
+                }
+            }
+        }
+        if (!g_m_scr_set_res) {
+            void* m3 = s_class_get_method(k_scr, "SetResolution", 3);
+            if (m3) { g_m_scr_set_res = m3; g_scr_set_res_argc = 3; g_scr_set_res_bool = 1; }
+        }
     }
     void* k_si = find_class_any(asms, count, "UnityEngine", "SystemInfo");
     if (k_si) {
@@ -2380,6 +2422,17 @@ static void apply_f32_override(void* get_m, void* set_m, int active, float desir
     }
 }
 
+static void invoke_set_screen_res(int32_t w, int32_t h) {
+    if (!g_m_scr_set_res || !s_runtime_invoke || w <= 0 || h <= 0) return;
+    uint8_t fs_b = 1;
+    int32_t fs_m = 1;
+    int32_t rr = 0;
+    void* p2 = g_scr_set_res_bool ? (void*)&fs_b : (void*)&fs_m;
+    void* args4[4] = { &w, &h, p2, &rr };
+    void* exc = NULL;
+    s_runtime_invoke(g_m_scr_set_res, NULL, args4, &exc);
+}
+
 static void tick_gfx_on_main_thread(void) {
     if (!g_gfx_info_ready && g_m_si_gfx_ver && s_runtime_invoke) {
         char ver[64] = "", gpu[80] = "";
@@ -2403,21 +2456,35 @@ static void tick_gfx_on_main_thread(void) {
 
     GfxCfg cfg;
     int dirty = 0;
+    int req_w = 0, req_h = 0;
     pthread_mutex_lock(&g_mod_lock);
     cfg = g_gfx_cfg;
     dirty = g_gfx_dirty;
     g_gfx_dirty = 0;
+    req_w = g_req_res_w;
+    req_h = g_req_res_h;
     pthread_mutex_unlock(&g_mod_lock);
+
+    g_gfx_tick_ctr++;
+    if (g_m_scr_get_w && g_m_scr_get_h && (dirty || g_live_scr_w <= 0 || (g_gfx_tick_ctr % 60 == 0))) {
+        int32_t sw = 0, sh = 0;
+        if (invoke_get_i32(g_m_scr_get_w, NULL, &sw) && invoke_get_i32(g_m_scr_get_h, NULL, &sh) && sw > 0 && sh > 0) {
+            pthread_mutex_lock(&g_mod_lock);
+            g_live_scr_w = sw;
+            g_live_scr_h = sh;
+            pthread_mutex_unlock(&g_mod_lock);
+        }
+    }
 
     int any_active = (cfg.target_fps != 0 || cfg.vsync >= 0 || cfg.msaa >= 0 ||
                       cfg.shadows >= 0 || cfg.shadow_res >= 0 || cfg.shadow_cascades > 0 ||
                       cfg.shadow_dist > 0.5f || cfg.lod_bias > 0.05f || cfg.aniso >= 0 ||
                       cfg.max_queued > 0 || cfg.post_process != 0 || cfg.dyn_bones != 0 ||
-                      cfg.far_clip > 1.0f);
+                      cfg.far_clip > 1.0f || (req_w > 0 && req_h > 0));
     int any_orig = (g_has_orig_vsync || g_has_orig_msaa || g_has_orig_sh || g_has_orig_shres ||
                     g_has_orig_shcas || g_has_orig_shdist || g_has_orig_lod || g_has_orig_aniso ||
                     g_has_orig_tfps || g_has_orig_queued || g_has_orig_far || g_has_orig_ppl ||
-                    g_dbm_overridden);
+                    g_dbm_overridden || g_has_orig_scr);
 
     if (!any_active && !any_orig && !dirty) return;
 
@@ -2436,9 +2503,34 @@ static void tick_gfx_on_main_thread(void) {
         g_has_orig_ppl = 0;
     }
 
-    g_gfx_tick_ctr++;
     int periodic = (any_active && (g_gfx_tick_ctr % 60 == 0));
     if (!dirty && !cam_changed && !periodic) return;
+
+    if (g_m_scr_set_res && g_m_scr_get_w && g_m_scr_get_h && ((req_w > 0 && req_h > 0) || g_has_orig_scr)) {
+        int32_t cw = 0, ch = 0;
+        int got_sz = invoke_get_i32(g_m_scr_get_w, NULL, &cw) && invoke_get_i32(g_m_scr_get_h, NULL, &ch);
+        if (req_w > 0 && req_h > 0) {
+            if (!g_has_orig_scr && got_sz && cw > 0 && ch > 0) {
+                g_orig_scr_w = cw;
+                g_orig_scr_h = ch;
+                g_has_orig_scr = 1;
+            }
+            if (!got_sz || cw != req_w || ch != req_h) {
+                invoke_set_screen_res((int32_t)req_w, (int32_t)req_h);
+                if (invoke_get_i32(g_m_scr_get_w, NULL, &cw) && invoke_get_i32(g_m_scr_get_h, NULL, &ch)) {
+                    pthread_mutex_lock(&g_mod_lock);
+                    g_live_scr_w = cw;
+                    g_live_scr_h = ch;
+                    pthread_mutex_unlock(&g_mod_lock);
+                }
+            }
+        } else if (g_has_orig_scr) {
+            if (!got_sz || cw != g_orig_scr_w || ch != g_orig_scr_h) {
+                invoke_set_screen_res(g_orig_scr_w, g_orig_scr_h);
+            }
+            g_has_orig_scr = 0;
+        }
+    }
 
     apply_i32_override(g_m_app_get_tfps, g_m_app_set_tfps, cfg.target_fps != 0, cfg.target_fps, &g_has_orig_tfps, &g_orig_tfps);
     apply_i32_override(g_m_qs_get_vsync, g_m_qs_set_vsync, cfg.vsync >= 0, cfg.vsync, &g_has_orig_vsync, &g_orig_vsync);
@@ -3316,15 +3408,36 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeSetGraphicsConfig(
     pthread_mutex_unlock(&g_mod_lock);
 }
 
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeSetRenderResolution(JNIEnv* env, jclass cls, jint width, jint height) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_mod_lock);
+    g_req_res_w = (int)width;
+    g_req_res_h = (int)height;
+    g_gfx_dirty = 1;
+    pthread_mutex_unlock(&g_mod_lock);
+}
+
 JNIEXPORT jstring JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeGetGraphicsInfo(JNIEnv* env, jclass cls) {
     (void)cls;
     char buf[160];
+    char out[224];
+    int32_t sw = 0, sh = 0;
     pthread_mutex_lock(&g_mod_lock);
     memcpy(buf, g_gfx_info_buf, sizeof(buf));
+    sw = g_live_scr_w;
+    sh = g_live_scr_h;
     pthread_mutex_unlock(&g_mod_lock);
     buf[sizeof(buf) - 1] = '\0';
-    return (*env)->NewStringUTF(env, buf);
+    if (buf[0] && sw > 0 && sh > 0) {
+        snprintf(out, sizeof(out), "%s | %dx%d", buf, (int)sw, (int)sh);
+    } else if (sw > 0 && sh > 0) {
+        snprintf(out, sizeof(out), "%dx%d", (int)sw, (int)sh);
+    } else {
+        snprintf(out, sizeof(out), "%s", buf);
+    }
+    return (*env)->NewStringUTF(env, out);
 }
 
 JNIEXPORT void JNICALL
