@@ -798,7 +798,7 @@ public class TouchControlsView extends View {
         canvas.drawRoundRect(padToggleRect, 18f, 18f, editMode ? editStrokePaint : padStrokePaint);
         drawCenteredText(canvas, controlsVisible ? "PAD" : "PAD OFF", padToggleRect.centerX(), padToggleRect.centerY(), padTextPaint);
 
-        if (editMode || (controlsVisible && !isInMenuState())) {
+        if (editMode || (controlsVisible || uiState == BrcTouchActivity.UI_STATE_MENU)) {
             canvas.drawRoundRect(editToggleRect, 18f, 18f, editMode ? activePaint : bgPaint);
             canvas.drawRoundRect(editToggleRect, 18f, 18f, topStroke);
             drawCenteredText(canvas, editMode ? "DONE" : "EDIT", editToggleRect.centerX(), editToggleRect.centerY());
@@ -960,7 +960,7 @@ public class TouchControlsView extends View {
                 return true;
             }
 
-            if ((editMode || (controlsVisible && !isInMenuState())) && editToggleRect.contains(x, y)) {
+            if ((editMode || (controlsVisible || uiState == BrcTouchActivity.UI_STATE_MENU)) && editToggleRect.contains(x, y)) {
                 if (action == MotionEvent.ACTION_DOWN) {
                     editMode = !editMode;
                     if (editMode) {
