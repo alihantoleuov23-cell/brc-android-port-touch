@@ -1623,7 +1623,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
 
         if (skins.isEmpty()) {
             LinearLayout emptyCard = M3Ui.card(activity);
-            emptyCard.addView(M3Ui.captionText(activity, tr("Нет импортированных CrewBoom-скинов. Нажмите «+ Импорт (.cbb/.zip)».", "No CrewBoom skins imported. Tap "+ Import (.cbb/.zip)".")));
+            emptyCard.addView(M3Ui.captionText(activity, tr("Нет импортированных CrewBoom-скинов. Нажмите «+ Импорт (.cbb/.zip)».", "No CrewBoom skins imported. Tap \"+ Import (.cbb/.zip)\".")));
             layout.addView(emptyCard);
         } else {
             for (int i = 0; i < skins.size(); i++) {

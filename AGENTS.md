@@ -9,6 +9,19 @@
   - When modifying files inside the Termux block, use `python3 - << 'EOF'` with `assert` checks on target strings so patches never silently corrupt files.
   - Before giving any code, inspect the actual repository files (and if needed, check `brc-android-v1.1.0.apk` symbols/classes) so there are zero build or runtime surprises.
 
+## Handoff Protocol for Every Future AI Session
+- **Always read this file (`AGENTS.md`) first** before proposing any changes.
+- **How to work with the owner**:
+  - The owner runs everything from Android **Termux** and compiles APKs via **GitHub Actions** (`.github/workflows/build-brc-overlay-apk.yml`), not on a PC.
+  - Always give ready-to-paste **Termux bash code** (`cd ~/brc-android-port-touch && git pull --rebase && ... && git add ... && git commit -m "..." && git push`) that applies your edits cleanly (using `git apply` or `python3 - << 'EOF'` with `assert`s) and pushes to trigger the workflow.
+  - Explain changes concisely in **Russian** unless asked otherwise.
+  - Verify Java 8 syntax (`javac -source 1.8 -target 1.8`, escaping quotes carefully!) and C `-Wall -Wextra` cleanliness before handing code to the user.
+- **Always update `AGENTS.md` for the next AI**:
+  - Whenever you finish a feature, fix a bug, or approach session/daily limits, append or update a short handoff note in `AGENTS.md` describing:
+    1. What was changed and which files were touched.
+    2. What was verified vs. what still needs testing/fixing on device or in CI.
+    3. Exact next steps and any tricky IL2CPP/Android/shader details discovered so the next AI can pick up immediately without redoing research.
+
 ## Architecture & Build Pipeline (`.github/workflows/build-brc-overlay-apk.yml`)
 1. Downloads base `brc-android-v1.1.0.apk` (`orig.apk`) and decodes it with `apktool`.
 2. `tools/brc-overlay/patch_apk.py prepare` patches `AndroidManifest.xml`, `libil2cpp.so`, and app icons.
