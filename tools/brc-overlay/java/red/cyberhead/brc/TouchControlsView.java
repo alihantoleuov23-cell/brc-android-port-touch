@@ -203,7 +203,7 @@ private final RectF btnOptRect = new RectF();
     private int titlePid = -1;
 private int uiAlphaPct=100,vibeStrength=45,lastHudFps=-2,lastHudRam=-1;
 private final Vibrator vibrator;
-private float btnGlobalScale=1f,cachedFpsW=0f,cachedRamW=0f,cachedHudOff=0f,lastHudFree=-1f,lastHudTot=-1f;
+private float btnGlobalScale=1.52f,cachedFpsW=0f,cachedRamW=0f,cachedHudOff=0f,lastHudFree=-1f,lastHudTot=-1f;
 private boolean btnOptPreview=false;
 private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
 
@@ -270,15 +270,15 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
     private boolean modConfigPushed = false;
 
     private boolean stickEnabled = true;
-    private float stickNx = 0.12f, stickNy = 0.77f, stickScale = 1.0f;
+    private float stickNx = 0.151f, stickNy = 0.748f, stickScale = 1.10f;
     private float knobX, knobY;
     private int stickPid = -1;
     private boolean wHeld, aHeld, sHeld, dHeld;
 
     private int camPid = -1;
     private float camLastX, camLastY;
-    private float camSens = 1.15f;
-    private float camBoost = 1.00f;
+    private float camSens = 2.20f;
+    private float camBoost = 1.90f;
     private float pendingCamDx = 0f, pendingCamDy = 0f;
     private float smoothCamX = 0f, smoothCamY = 0f;
     private long lastCamMoveMs = 0L;
@@ -574,28 +574,35 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
     private void loadDefaultLayout() {
         buttons.clear();
         stickEnabled = true;
-        stickNx = 0.12f;
-        stickNy = 0.77f;
-        stickScale = 1.0f;
-        camSens = 1.15f;btnGlobalScale=1f;uiAlphaPct=100;vibeStrength=45;applyBtnStyle();
+        stickNx = 0.151f;
+        stickNy = 0.748f;
+        stickScale = 1.10f;
+        camSens = 2.20f;
+        camBoost = 1.90f;
+        camInvertY = false;
+        hybridUseStick = false;
+        btnGlobalScale = 1.52f;
+        uiAlphaPct = 100;
+        vibeStrength = 45;
+        applyBtnStyle();
 
-        buttons.add(new Btn("\u25B2", 0.12f, 0.36f, 0.85f, KeyEvent.KEYCODE_DPAD_UP, 0, BrcTouchActivity.BTN_PHONE_UP));
-        buttons.add(new Btn("\u25BC", 0.12f, 0.54f, 0.85f, KeyEvent.KEYCODE_DPAD_DOWN, 0, BrcTouchActivity.BTN_PHONE_DOWN));
-        buttons.add(new Btn("\u25C0", 0.065f, 0.45f, 0.85f, KeyEvent.KEYCODE_DPAD_LEFT, 0, BrcTouchActivity.BTN_PHONE_LEFT));
-        buttons.add(new Btn("\u25B6", 0.175f, 0.45f, 0.85f, KeyEvent.KEYCODE_DPAD_RIGHT, 0, BrcTouchActivity.BTN_PHONE_RIGHT));
+        buttons.add(new Btn("\u25B2", 0.114f, 0.275f, 0.85f, KeyEvent.KEYCODE_DPAD_UP, 0, BrcTouchActivity.BTN_PHONE_UP));
+        buttons.add(new Btn("\u25BC", 0.115f, 0.489f, 0.85f, KeyEvent.KEYCODE_DPAD_DOWN, 0, BrcTouchActivity.BTN_PHONE_DOWN));
+        buttons.add(new Btn("\u25C0", 0.064f, 0.377f, 0.85f, KeyEvent.KEYCODE_DPAD_LEFT, 0, BrcTouchActivity.BTN_PHONE_LEFT));
+        buttons.add(new Btn("\u25B6", 0.161f, 0.378f, 0.85f, KeyEvent.KEYCODE_DPAD_RIGHT, 0, BrcTouchActivity.BTN_PHONE_RIGHT));
 
-        buttons.add(new Btn("ESC", 0.065f, 0.11f, 0.90f, KeyEvent.KEYCODE_ESCAPE, 0, BrcTouchActivity.BTN_PAUSE));
-        buttons.add(new Btn("OK", 0.135f, 0.11f, 0.90f, KeyEvent.KEYCODE_ENTER, 0, BrcTouchActivity.BTN_MENU_CONFIRM));
+        buttons.add(new Btn("ESC", 0.065f, 0.111f, 0.90f, KeyEvent.KEYCODE_ESCAPE, 0, BrcTouchActivity.BTN_PAUSE));
+        buttons.add(new Btn("OK", 0.135f, 0.111f, 0.90f, KeyEvent.KEYCODE_ENTER, 0, BrcTouchActivity.BTN_MENU_CONFIRM));
+        buttons.add(new Btn("DNC", 0.212f, 0.111f, 0.95f, KeyEvent.KEYCODE_F, 0, BrcTouchActivity.BTN_DANCE));
 
-        buttons.add(new Btn("JMP", 0.90f, 0.80f, 1.35f, KeyEvent.KEYCODE_SPACE, 0, BrcTouchActivity.BTN_JUMP));
-        buttons.add(new Btn("BST", 0.80f, 0.83f, 1.05f, KeyEvent.KEYCODE_SHIFT_LEFT, 0, BrcTouchActivity.BTN_BOOST));
-        buttons.add(new Btn("SLD", 0.81f, 0.65f, 1.05f, KeyEvent.KEYCODE_CTRL_LEFT, 0, BrcTouchActivity.BTN_SLIDE));
-        buttons.add(new Btn("SPR", 0.91f, 0.60f, 1.05f, KeyEvent.KEYCODE_E, 0, BrcTouchActivity.BTN_SPRAY));
-        buttons.add(new Btn("BRD", 0.72f, 0.74f, 0.95f, KeyEvent.KEYCODE_Q, 0, BrcTouchActivity.BTN_STYLE));
-        buttons.add(new Btn("DNC", 0.72f, 0.56f, 0.95f, KeyEvent.KEYCODE_F, 0, BrcTouchActivity.BTN_DANCE));
-        buttons.add(new Btn("T1", 0.82f, 0.47f, 0.95f, KeyEvent.KEYCODE_J, 0, BrcTouchActivity.BTN_TRICK1));
-        buttons.add(new Btn("T2", 0.91f, 0.42f, 0.95f, KeyEvent.KEYCODE_K, 0, BrcTouchActivity.BTN_TRICK2));
-        buttons.add(new Btn("T3", 0.73f, 0.38f, 0.95f, KeyEvent.KEYCODE_L, 0, BrcTouchActivity.BTN_TRICK3));
+        buttons.add(new Btn("JMP", 0.869f, 0.771f, 1.46f, KeyEvent.KEYCODE_SPACE, 0, BrcTouchActivity.BTN_JUMP));
+        buttons.add(new Btn("BST", 0.768f, 0.884f, 1.11f, KeyEvent.KEYCODE_SHIFT_LEFT, 0, BrcTouchActivity.BTN_BOOST));
+        buttons.add(new Btn("SLD", 0.887f, 0.495f, 1.06f, KeyEvent.KEYCODE_CTRL_LEFT, 0, BrcTouchActivity.BTN_SLIDE));
+        buttons.add(new Btn("SPR", 0.963f, 0.554f, 1.06f, KeyEvent.KEYCODE_E, 0, BrcTouchActivity.BTN_SPRAY));
+        buttons.add(new Btn("BRD", 0.727f, 0.446f, 0.95f, KeyEvent.KEYCODE_Q, 0, BrcTouchActivity.BTN_STYLE));
+        buttons.add(new Btn("T1", 0.864f, 0.288f, 0.95f, KeyEvent.KEYCODE_J, 0, BrcTouchActivity.BTN_TRICK1));
+        buttons.add(new Btn("T2", 0.953f, 0.327f, 0.95f, KeyEvent.KEYCODE_K, 0, BrcTouchActivity.BTN_TRICK2));
+        buttons.add(new Btn("T3", 0.802f, 0.431f, 0.95f, KeyEvent.KEYCODE_L, 0, BrcTouchActivity.BTN_TRICK3));
     }
 
     private void saveLayout() {
@@ -646,12 +653,12 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             if (json == null || json.isEmpty()) return false;
             JSONObject root = new JSONObject(json);
             stickEnabled = root.optBoolean("stickEnabled", true);
-            stickNx = (float) root.optDouble("stickNx", 0.12);
-            stickNy = (float) root.optDouble("stickNy", 0.77);
-            stickScale = (float) root.optDouble("stickScale", 1.0);
+            stickNx = (float) root.optDouble("stickNx", 0.151);
+            stickNy = (float) root.optDouble("stickNy", 0.748);
+            stickScale = (float) root.optDouble("stickScale", 1.10);
             int layoutVer = root.optInt("layoutVer", 1);
-            camSens = (float) root.optDouble("camSens", 1.15);
-            camBoost = (float) root.optDouble("camBoost", 1.00);
+            camSens = (float) root.optDouble("camSens", 2.20);
+            camBoost = (float) root.optDouble("camBoost", 1.90);
             if (layoutVer < 2) {
                 camSens = clamp(camSens * (9.5f / 34.0f), 0.70f, 1.80f);
                 camBoost = 1.00f;
@@ -666,7 +673,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             hybridUseStick = root.optBoolean("hybridUseStick", false);
             aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_COUNT - 1);
             renderScalePct = clampInt(root.optInt("renderScalePct", 100), 25, 100);
-            stretchDisplay = root.optBoolean("stretchDisplay", false);btnGlobalScale=clamp((float)root.optDouble("btnGlobalScale",1.0),0.5f,1.8f);uiAlphaPct=clampInt(root.optInt("uiAlphaPct",100),15,100);vibeStrength=clampInt(root.optInt("vibeStrength",45),0,100);applyBtnStyle();
+            stretchDisplay = root.optBoolean("stretchDisplay", false);btnGlobalScale=clamp((float)root.optDouble("btnGlobalScale",1.52),0.5f,1.8f);uiAlphaPct=clampInt(root.optInt("uiAlphaPct",100),15,100);vibeStrength=clampInt(root.optInt("vibeStrength",45),0,100);applyBtnStyle();
             modFov = (float) root.optDouble("modFov", 0.0);
             modSpeedMult = clamp((float) root.optDouble("modSpeedMult", 1.0), 1.0f, 2.5f);
             modJumpMult = clamp((float) root.optDouble("modJumpMult", 1.0), 1.0f, 2.0f);
@@ -1891,7 +1898,7 @@ new AlertDialog.Builder(activity,android.R.style.Theme_DeviceDefault_Dialog_Aler
 btnGlobalScale=(50+sS.getProgress())/100f;uiAlphaPct=15+sA.getProgress();vibeStrength=sV.getProgress();btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
 }})
 .setNeutralButton(tr("Сброс","Reset"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){
-btnGlobalScale=1f;uiAlphaPct=100;vibeStrength=45;btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
+btnGlobalScale=1.52f;uiAlphaPct=100;vibeStrength=45;btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
 }})
 .setNegativeButton(tr("Отмена","Cancel"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){rst.run();}})
 .setOnCancelListener(new DialogInterface.OnCancelListener(){@Override public void onCancel(DialogInterface d){rst.run();}}).show();
