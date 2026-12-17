@@ -544,7 +544,7 @@ public final class M3Ui {
             onThumb = onPrimaryColor(ctx);
             checkPaint.setStyle(Paint.Style.STROKE);
             checkPaint.setStrokeCap(Paint.Cap.ROUND);
-            checkPaint.setStrokeJoin(Paint.Cap.ROUND);
+            checkPaint.setStrokeJoin(Paint.Join.ROUND);
             checkPaint.setStrokeWidth(dpF(ctx, 2.2f));
             checkPaint.setColor(onTrack);
         }
