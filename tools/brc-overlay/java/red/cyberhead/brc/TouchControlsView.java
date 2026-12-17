@@ -232,7 +232,7 @@ private final RectF btnOptRect = new RectF();
 private int uiAlphaPct=100,vibeStrength=45,lastHudFps=-2,lastHudRam=-1;
 private final Vibrator vibrator;
 private float btnGlobalScale=1.18f,cachedFpsW=0f,cachedRamW=0f,cachedHudOff=0f,lastHudFree=-1f,lastHudTot=-1f;
-private boolean btnOptPreview=false,showKeyHints=true;
+private boolean btnOptPreview=false,showKeyHints=true,autoHideGamepad=true,gamepadAutoHidden=false;
 private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
 
     private int viewW = 1, viewH = 1;
@@ -481,7 +481,22 @@ cachedRamW=hudTextPaint.measureText(cachedRamStr);
     }
 
     private boolean isControlsActive() {
-        return controlsVisible && (editMode || (!isInMenuState() && !isInSequenceState()));
+        return controlsVisible && !gamepadAutoHidden && (editMode || (!isInMenuState() && !isInSequenceState()));
+    }
+
+    void onPhysicalGamepadInput() {
+        if (!autoHideGamepad || editMode || !controlsVisible || gamepadAutoHidden) return;
+        gamepadAutoHidden = true;
+        releaseAll();
+    }
+
+    void onScreenTouchInput(float x, float y) {
+        if (!gamepadAutoHidden) return;
+        if (padToggleRect.contains(x, y)) return;
+        gamepadAutoHidden = false;
+        syncVirtualMode();
+        updateFpsLoop();
+        invalidate();
     }
 
     private final Runnable uiPollRunnable = new Runnable() {
@@ -619,6 +634,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
         uiAlphaPct = 100;
         vibeStrength = 45;
         showKeyHints = true;
+        autoHideGamepad = true;
         applyBtnStyle();
 
         buttons.add(new Btn("\u25B2", 0.114f, 0.275f, 0.85f, KeyEvent.KEYCODE_DPAD_UP, 0, BrcTouchActivity.BTN_PHONE_UP));
@@ -662,7 +678,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             root.put("hybridUseStick", hybridUseStick);
             root.put("aspectIdx", aspectIdx);
             root.put("renderScalePct", renderScalePct);
-            root.put("stretchDisplay", stretchDisplay);root.put("btnGlobalScale",btnGlobalScale);root.put("uiAlphaPct",uiAlphaPct);root.put("vibeStrength",vibeStrength);root.put("showKeyHints",showKeyHints);
+            root.put("stretchDisplay", stretchDisplay);root.put("btnGlobalScale",btnGlobalScale);root.put("uiAlphaPct",uiAlphaPct);root.put("vibeStrength",vibeStrength);root.put("showKeyHints",showKeyHints);root.put("autoHideGamepad",autoHideGamepad);
             JSONArray arr = new JSONArray();
             for (Btn b : buttons) {
                 JSONObject o = new JSONObject();
@@ -708,7 +724,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             hybridUseStick = root.optBoolean("hybridUseStick", false);
             aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_COUNT - 1);
             renderScalePct = clampInt(root.optInt("renderScalePct", 100), 25, 100);
-            stretchDisplay = root.optBoolean("stretchDisplay", false);btnGlobalScale=clamp((float)root.optDouble("btnGlobalScale",1.18),0.5f,1.8f);uiAlphaPct=clampInt(root.optInt("uiAlphaPct",100),15,100);vibeStrength=clampInt(root.optInt("vibeStrength",45),0,100);showKeyHints=root.optBoolean("showKeyHints",true);applyBtnStyle();
+            stretchDisplay = root.optBoolean("stretchDisplay", false);btnGlobalScale=clamp((float)root.optDouble("btnGlobalScale",1.18),0.5f,1.8f);uiAlphaPct=clampInt(root.optInt("uiAlphaPct",100),15,100);vibeStrength=clampInt(root.optInt("vibeStrength",45),0,100);showKeyHints=root.optBoolean("showKeyHints",true);autoHideGamepad=root.optBoolean("autoHideGamepad",true);applyBtnStyle();
             modFov = (float) root.optDouble("modFov", 0.0);
             modSpeedMult = clamp((float) root.optDouble("modSpeedMult", 1.0), 1.0f, 2.5f);
             modJumpMult = clamp((float) root.optDouble("modJumpMult", 1.0), 1.0f, 2.0f);
@@ -895,9 +911,10 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
         }
 
         Paint topStroke = editMode ? editStrokePaint : strokePaint;
-        canvas.drawRoundRect(padToggleRect, 18f, 18f, controlsVisible ? padBgPaint : padActivePaint);
+        canvas.drawRoundRect(padToggleRect, 18f, 18f, (controlsVisible && !gamepadAutoHidden) ? padBgPaint : padActivePaint);
         canvas.drawRoundRect(padToggleRect, 18f, 18f, editMode ? editStrokePaint : padStrokePaint);
-        drawCenteredText(canvas, controlsVisible ? "PAD" : "PAD OFF", padToggleRect.centerX(), padToggleRect.centerY(), padTextPaint);
+        String padLabel = !controlsVisible ? "PAD OFF" : (gamepadAutoHidden ? "PAD GP" : "PAD");
+        drawCenteredText(canvas, padLabel, padToggleRect.centerX(), padToggleRect.centerY(), padTextPaint);
 
         if (editMode || (controlsVisible || uiState == BrcTouchActivity.UI_STATE_MENU)) {
             canvas.drawRoundRect(editToggleRect, 18f, 18f, editMode ? activePaint : bgPaint);
@@ -1057,8 +1074,12 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
 
             if (padToggleRect.contains(x, y)) {
                 if (action == MotionEvent.ACTION_DOWN) {
-                    controlsVisible = !controlsVisible;
-                    if (!controlsVisible) { editMode = false; releaseAll(); }
+                    if (gamepadAutoHidden && controlsVisible) {
+                        gamepadAutoHidden = false;
+                    } else {
+                        controlsVisible = !controlsVisible;
+                        if (!controlsVisible) { editMode = false; releaseAll(); }
+                    }
                     syncVirtualMode();
                     updateFpsLoop();
                     invalidate();
@@ -1412,6 +1433,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
         topBtns.addView(rstSkinBtn);
         layout.addView(topBtns);
 
+        final AlertDialog[] skinDlgRef = new AlertDialog[1];
         final List<BrcTouchActivity.SkinItem> skins = activity.listSkinItems();
         if (skins.isEmpty()) {
             TextView emptyTv = new TextView(activity);
@@ -1474,6 +1496,8 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
                     @Override public void onClick(View v) {
                         activity.deleteSkinItem(si);
                         Toast.makeText(activity, tr("Удалён: ", "Deleted: ") + si.label, Toast.LENGTH_SHORT).show();
+                        if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                        showCharacterSkinDialog();
                     }
                 });
                 rowBtns.addView(delBtn);
@@ -1518,11 +1542,12 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
         });
         layout.addView(applyCharBtn);
 
-        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        skinDlgRef[0] = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(tr("Персонажи и CrewBoom Скины", "Characters & CrewBoom Skins"))
             .setView(sv)
             .setNegativeButton(tr("Закрыть", "Close"), null)
-            .show();
+            .create();
+        skinDlgRef[0].show();
     }
     private void showModDialog() {
         ScrollView sv = new ScrollView(activity);
@@ -1670,17 +1695,48 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
         layout.setPadding(pad, pad, pad, pad);
         sv.addView(layout);
 
-        TextView info = new TextView(activity);
-        info.setText(tr("Нажмите на трек, чтобы включить его в игре (.mp3 / .ogg / .wav).\n", "Tap a track to play it in-game (.mp3 / .ogg / .wav).\n"));
+        String curTitle = activity.getCurrentMusicTitle();
+        final TextView info = new TextView(activity);
+        info.setText(
+            (curTitle != null && !curTitle.isEmpty()
+                ? tr("Сейчас играет: ", "Now playing: ") + curTitle + "\n"
+                : "")
+            + tr("Нажмите на трек для запуска (.mp3 / .ogg / .wav). Музыка игры сама уступит место.",
+                 "Tap a track to play (.mp3 / .ogg / .wav). Game music pauses automatically.")
+        );
         info.setTextColor(0xFFD0D7DE);
         layout.addView(info);
 
+        LinearLayout navRow = new LinearLayout(activity);
+        navRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button prevBtn = new Button(activity);
+        prevBtn.setText(tr("\u23EE Пред. трек", "\u23EE Prev Track"));
+        prevBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        prevBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activity.prevMusicTrack(); }
+        });
+        navRow.addView(prevBtn);
+
         Button nextBtn = new Button(activity);
-        nextBtn.setText(tr("Следующий трек в плеере", "Next Track in Player"));
+        nextBtn.setText(tr("След. трек \u23ED", "Next Track \u23ED"));
+        nextBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         nextBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { activity.skipMusicTrack(); }
         });
-        layout.addView(nextBtn);
+        navRow.addView(nextBtn);
+        layout.addView(navRow);
+
+        if (!tracks.isEmpty()) {
+            Button playAllBtn = new Button(activity);
+            playAllBtn.setText(tr("\u25B6 Играть все свои (без музыки игры)", "\u25B6 Play All Custom (Custom Only)"));
+            playAllBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    activity.playAllCustomMusic(tracks, true);
+                    Toast.makeText(activity, tr("Загружен свой плейлист: ", "Custom playlist queued: ") + tracks.size(), Toast.LENGTH_SHORT).show();
+                }
+            });
+            layout.addView(playAllBtn);
+        }
 
         final AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(tr("Своя музыка (", "Custom Music (") + tracks.size() + ")")
@@ -1948,7 +2004,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
     }
 
 private void showBtnOptionsDialog(){
-final float oS=btnGlobalScale;final int oA=uiAlphaPct,oV=vibeStrength; final boolean oH=showKeyHints;
+final float oS=btnGlobalScale;final int oA=uiAlphaPct,oV=vibeStrength; final boolean oH=showKeyHints,oG=autoHideGamepad;
 btnOptPreview=true;invalidate();
 LinearLayout l=new LinearLayout(activity);l.setOrientation(LinearLayout.VERTICAL);
 int p=(int)(unit*0.28f);l.setPadding(p,p,p,p);
@@ -1961,6 +2017,8 @@ for(View v:new View[]{tS,sS,tA,sA,tV,sV}){if(v instanceof TextView)((TextView)v)
 final CheckBox cbH=new CheckBox(activity);cbH.setText(tr("Подсказки клавиш (кружок)","Key Badges (mini circle)"));cbH.setTextColor(-1);cbH.setChecked(oH);
 cbH.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener(){@Override public void onCheckedChanged(CompoundButton b,boolean c){showKeyHints=c;invalidate();}});
 l.addView(cbH);
+final CheckBox cbG=new CheckBox(activity);cbG.setText(tr("Авто-скрытие при геймпаде","Auto-hide on Gamepad"));cbG.setTextColor(-1);cbG.setChecked(oG);
+l.addView(cbG);
 final Runnable txt=new Runnable(){@Override public void run(){
 tS.setText(tr("Размер кнопок: ","Button Size: ")+(50+sS.getProgress())+"%");
 tA.setText(tr("Прозрачность: ","Opacity: ")+(15+sA.getProgress())+"%");
@@ -1977,14 +2035,14 @@ applyBtnStyle();txt.run();invalidate();
 };
 sS.setOnSeekBarChangeListener(ls);sA.setOnSeekBarChangeListener(ls);sV.setOnSeekBarChangeListener(ls);
 ScrollView sv=new ScrollView(activity);sv.addView(l);
-final Runnable rst=new Runnable(){@Override public void run(){btnGlobalScale=oS;uiAlphaPct=oA;vibeStrength=oV;showKeyHints=oH;btnOptPreview=false;applyBtnStyle();invalidate();}};
+final Runnable rst=new Runnable(){@Override public void run(){btnGlobalScale=oS;uiAlphaPct=oA;vibeStrength=oV;showKeyHints=oH;autoHideGamepad=oG;btnOptPreview=false;applyBtnStyle();invalidate();}};
 new AlertDialog.Builder(activity,android.R.style.Theme_DeviceDefault_Dialog_Alert)
 .setTitle(tr("Кнопки и вибрация","Buttons & Haptics")).setView(sv)
 .setPositiveButton(tr("Сохранить","Save"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){
-btnGlobalScale=(50+sS.getProgress())/100f;uiAlphaPct=15+sA.getProgress();vibeStrength=sV.getProgress();showKeyHints=cbH.isChecked();btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
+btnGlobalScale=(50+sS.getProgress())/100f;uiAlphaPct=15+sA.getProgress();vibeStrength=sV.getProgress();showKeyHints=cbH.isChecked();autoHideGamepad=cbG.isChecked();if(!autoHideGamepad)gamepadAutoHidden=false;btnOptPreview=false;applyBtnStyle();syncVirtualMode();saveLayout();invalidate();
 }})
 .setNeutralButton(tr("Сброс","Reset"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){
-btnGlobalScale=1.18f;uiAlphaPct=100;vibeStrength=45;btnOptPreview=false;showKeyHints=true;applyBtnStyle();saveLayout();invalidate();
+btnGlobalScale=1.18f;uiAlphaPct=100;vibeStrength=45;btnOptPreview=false;showKeyHints=true;autoHideGamepad=true;applyBtnStyle();saveLayout();invalidate();
 }})
 .setNegativeButton(tr("Отмена","Cancel"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){rst.run();}})
 .setOnCancelListener(new DialogInterface.OnCancelListener(){@Override public void onCancel(DialogInterface d){rst.run();}}).show();

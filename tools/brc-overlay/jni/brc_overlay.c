@@ -250,7 +250,13 @@ static void* g_f_mt_title = NULL;
 static void* g_f_mt_artist = NULL;
 static void* g_f_mt_repeatable = NULL;
 static void* g_m_mp_add_track = NULL;
+static void* g_m_mp_add_buf = NULL;
+static void* g_m_mp_clear = NULL;
+static void* g_m_mp_play = NULL;
 static void* g_m_mp_play_next = NULL;
+static void* g_m_mp_play_prev = NULL;
+static void* g_m_mp_cur_idx = NULL;
+static void* g_m_mp_get_track = NULL;
 static void* g_m_mlp_add_track = NULL;
 static void* g_m_mlp_start_track = NULL;
 
@@ -273,6 +279,11 @@ static float g_mod_speed_mult = 1.0f;
 static float g_mod_jump_mult = 1.0f;
 static int g_mod_no_police = 0;
 static int g_mod_skip_track_req = 0;
+static int g_mod_prev_track_req = 0;
+static int g_mod_clear_music_req = 0;
+static char g_cur_track_title[256] = "";
+static int g_cur_track_poll_tick = 0;
+static int g_last_track_idx = -999;
 
 static void* g_orig_player_ptr = NULL;
 static float g_orig_jump_speed = 0.0f;
@@ -710,13 +721,19 @@ static void resolve_music_syms(const void** asms, size_t count) {
     void* k_mp = s_class_from_name(g_asm_csharp_img, "Reptile", "MusicPlayer");
     if (k_mp) {
         g_m_mp_add_track = s_class_get_method(k_mp, "AddMusicTrack", 1);
+        g_m_mp_add_buf = s_class_get_method(k_mp, "AddAndBufferAsCurrentTrack", 1);
+        g_m_mp_clear = s_class_get_method(k_mp, "Clear", 0);
+        g_m_mp_play = s_class_get_method(k_mp, "Play", 0);
         g_m_mp_play_next = s_class_get_method(k_mp, "PlayNext", 0);
+        g_m_mp_play_prev = s_class_get_method(k_mp, "PlayPrevious", 0);
+        g_m_mp_cur_idx = s_class_get_method(k_mp, "get_CurrentTrackIndex", 0);
+        g_m_mp_get_track = s_class_get_method(k_mp, "GetMusicTrack", 1);
     }
 
     void* k_mlp = s_class_from_name(g_asm_csharp_img, "Reptile", "MusicLibraryPlayer");
     if (k_mlp) {
         g_m_mlp_add_track = s_class_get_method(k_mlp, "AddTrack", 1);
-        g_m_mlp_start_track = s_class_get_method(k_mlp, "StartTrack", 1);
+        g_m_mlp_start_track = s_class_get_method(k_mlp, "StartTrack", 2);
     }
 }
 
@@ -735,17 +752,84 @@ static void tick_custom_music_on_main_thread(void) {
     void* mlp = NULL;
     if (g_f_bm_music_lib_player) s_field_get(bm, g_f_bm_music_lib_player, &mlp);
 
-    /* Handle skip next request */
-    int do_skip = 0;
+    /* Handle clear / skip next / prev requests */
+    int do_clear = 0, do_skip = 0, do_prev = 0;
     pthread_mutex_lock(&g_music_lock);
+    if (g_mod_clear_music_req) {
+        do_clear = 1;
+        g_mod_clear_music_req = 0;
+    }
     if (g_mod_skip_track_req) {
         do_skip = 1;
         g_mod_skip_track_req = 0;
     }
+    if (g_mod_prev_track_req) {
+        do_prev = 1;
+        g_mod_prev_track_req = 0;
+    }
     pthread_mutex_unlock(&g_music_lock);
+    if (do_clear && g_m_mp_clear) {
+        void* exc = NULL;
+        s_runtime_invoke(g_m_mp_clear, mp, NULL, &exc);
+        g_last_track_idx = -999;
+    }
     if (do_skip && g_m_mp_play_next) {
         void* exc = NULL;
         s_runtime_invoke(g_m_mp_play_next, mp, NULL, &exc);
+        g_last_track_idx = -999;
+    }
+    if (do_prev && g_m_mp_play_prev) {
+        void* exc = NULL;
+        s_runtime_invoke(g_m_mp_play_prev, mp, NULL, &exc);
+        g_last_track_idx = -999;
+    }
+
+    /* Periodically cache currently playing track title safely on main thread */
+    if (++g_cur_track_poll_tick >= 20 && g_m_mp_cur_idx && g_m_mp_get_track && g_f_mt_title) {
+        g_cur_track_poll_tick = 0;
+        void* exc_i = NULL;
+        void* idx_box = s_runtime_invoke(g_m_mp_cur_idx, mp, NULL, &exc_i);
+        if (!exc_i && idx_box) {
+            int32_t cur_idx = *(const int32_t*)((const uint8_t*)idx_box + 0x10);
+            if (cur_idx != g_last_track_idx) {
+                g_last_track_idx = cur_idx;
+                char tmp_title[256] = "";
+                if (cur_idx >= 0) {
+                    void* g_args[1] = { &cur_idx };
+                    void* exc_t = NULL;
+                    void* cur_tr = s_runtime_invoke(g_m_mp_get_track, mp, g_args, &exc_t);
+                    if (!exc_t && cur_tr) {
+                        void* tstr = NULL;
+                        s_field_get(cur_tr, g_f_mt_title, &tstr);
+                        if (tstr) {
+                            const uint8_t* sp = (const uint8_t*)tstr;
+                            int32_t slen = *(const int32_t*)(sp + 0x10);
+                            if (slen > 0 && slen < 1024) {
+                                const uint16_t* u16 = (const uint16_t*)(sp + 0x14);
+                                int out_p = 0;
+                                for (int i = 0; i < slen && out_p < 250; i++) {
+                                    uint16_t ch = u16[i];
+                                    if (ch < 0x80) {
+                                        tmp_title[out_p++] = (char)ch;
+                                    } else if (ch < 0x800 && out_p < 249) {
+                                        tmp_title[out_p++] = (char)(0xC0 | (ch >> 6));
+                                        tmp_title[out_p++] = (char)(0x80 | (ch & 0x3F));
+                                    } else if (out_p < 248) {
+                                        tmp_title[out_p++] = (char)(0xE0 | (ch >> 12));
+                                        tmp_title[out_p++] = (char)(0x80 | ((ch >> 6) & 0x3F));
+                                        tmp_title[out_p++] = (char)(0x80 | (ch & 0x3F));
+                                    }
+                                }
+                                tmp_title[out_p] = ' ';
+                            }
+                        }
+                    }
+                }
+                pthread_mutex_lock(&g_music_lock);
+                memcpy(g_cur_track_title, tmp_title, sizeof(g_cur_track_title));
+                pthread_mutex_unlock(&g_music_lock);
+            }
+        }
     }
 
     /* Poll active async UnityWebRequest */
@@ -781,15 +865,31 @@ static void tick_custom_music_on_main_thread(void) {
                         g_track_gchandles[g_track_gc_count++] = s_gchandle_new(track, 0);
                     }
                     void* add_args[1] = { track };
-                    void* exc4 = NULL;
-                    s_runtime_invoke(g_m_mp_add_track, mp, add_args, &exc4);
-                    if (mlp && g_m_mlp_add_track) {
-                        void* exc5 = NULL;
-                        s_runtime_invoke(g_m_mlp_add_track, mlp, add_args, &exc5);
-                    }
-                    if (g_active_play_now && mlp && g_m_mlp_start_track) {
-                        void* exc6 = NULL;
-                        s_runtime_invoke(g_m_mlp_start_track, mlp, add_args, &exc6);
+                    if (g_active_play_now && g_m_mp_add_buf) {
+                        void* exc4 = NULL;
+                        s_runtime_invoke(g_m_mp_add_buf, mp, add_args, &exc4);
+                        if (g_m_mp_play) {
+                            void* exc_p = NULL;
+                            s_runtime_invoke(g_m_mp_play, mp, NULL, &exc_p);
+                        }
+                        if (mlp && g_m_mlp_add_track) {
+                            void* exc5 = NULL;
+                            s_runtime_invoke(g_m_mlp_add_track, mlp, add_args, &exc5);
+                        }
+                        g_last_track_idx = -999;
+                    } else {
+                        void* exc4 = NULL;
+                        s_runtime_invoke(g_m_mp_add_track, mp, add_args, &exc4);
+                        if (mlp && g_m_mlp_add_track) {
+                            void* exc5 = NULL;
+                            s_runtime_invoke(g_m_mlp_add_track, mlp, add_args, &exc5);
+                        }
+                        if (g_active_play_now && mlp && g_m_mlp_start_track) {
+                            int32_t st_idx = 0;
+                            void* st_args[2] = { track, &st_idx };
+                            void* exc6 = NULL;
+                            s_runtime_invoke(g_m_mlp_start_track, mlp, st_args, &exc6);
+                        }
                     }
                 }
             }
@@ -2797,6 +2897,40 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeNextMusicTrack(JNIEnv* env, jclass
     pthread_mutex_lock(&g_music_lock);
     g_mod_skip_track_req = 1;
     pthread_mutex_unlock(&g_music_lock);
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativePrevMusicTrack(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_music_lock);
+    g_mod_prev_track_req = 1;
+    pthread_mutex_unlock(&g_music_lock);
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeClearMusicTracks(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_music_lock);
+    while (g_music_q_head != g_music_q_tail) {
+        if (g_music_queue[g_music_q_head].uri) free(g_music_queue[g_music_q_head].uri);
+        if (g_music_queue[g_music_q_head].title) free(g_music_queue[g_music_q_head].title);
+        g_music_queue[g_music_q_head].uri = NULL;
+        g_music_queue[g_music_q_head].title = NULL;
+        g_music_q_head = (g_music_q_head + 1) % MAX_PENDING_MUSIC;
+    }
+    g_mod_clear_music_req = 1;
+    pthread_mutex_unlock(&g_music_lock);
+}
+
+JNIEXPORT jstring JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetCurrentMusicTitle(JNIEnv* env, jclass cls) {
+    (void)cls;
+    char buf[256];
+    pthread_mutex_lock(&g_music_lock);
+    memcpy(buf, g_cur_track_title, sizeof(buf));
+    pthread_mutex_unlock(&g_music_lock);
+    buf[sizeof(buf) - 1] = ' ';
+    return (*env)->NewStringUTF(env, buf);
 }
 
 JNIEXPORT jstring JNICALL

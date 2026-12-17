@@ -106,6 +106,9 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native void nativeSetModConfig(float fov, int infBoost, float speedMult, float jumpMult, int noPolice);
     private static native void nativeQueueCustomMusic(String uri, String title, int audioType, boolean playNow);
     private static native void nativeNextMusicTrack();
+    private static native void nativePrevMusicTrack();
+    private static native void nativeClearMusicTracks();
+    private static native String nativeGetCurrentMusicTitle();
     private static native String nativeGetPersistentDataPath();
     private static native String nativeLoadModLibrary(String soPath);
     private static native void nativeClearVirtualButtons();
@@ -157,6 +160,51 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         if (!hasFocus && touchOverlay != null) touchOverlay.releaseAll();
         super.onWindowFocusChanged(hasFocus);
+    }
+
+    private static boolean isPhysicalGamepadSource(int src) {
+        return (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+            || (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && touchOverlay != null && event.getDeviceId() > 0 && isPhysicalGamepadSource(event.getSource())) {
+            int kc = event.getKeyCode();
+            if (kc != KeyEvent.KEYCODE_VOLUME_UP && kc != KeyEvent.KEYCODE_VOLUME_DOWN
+                    && kc != KeyEvent.KEYCODE_VOLUME_MUTE && kc != KeyEvent.KEYCODE_POWER) {
+                touchOverlay.onPhysicalGamepadInput();
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event != null && touchOverlay != null && event.getDeviceId() > 0 && isPhysicalGamepadSource(event.getSource())) {
+            float m = Math.max(
+                Math.max(Math.abs(event.getAxisValue(MotionEvent.AXIS_X)), Math.abs(event.getAxisValue(MotionEvent.AXIS_Y))),
+                Math.max(Math.abs(event.getAxisValue(MotionEvent.AXIS_Z)), Math.abs(event.getAxisValue(MotionEvent.AXIS_RZ)))
+            );
+            m = Math.max(m, Math.max(
+                Math.max(Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_X)), Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y))),
+                Math.max(Math.abs(event.getAxisValue(MotionEvent.AXIS_LTRIGGER)), Math.abs(event.getAxisValue(MotionEvent.AXIS_RTRIGGER)))
+            ));
+            if (m > 0.25f) {
+                touchOverlay.onPhysicalGamepadInput();
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event != null && touchOverlay != null
+                && event.getActionMasked() == MotionEvent.ACTION_DOWN
+                && (event.getSource() & InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN) {
+            touchOverlay.onScreenTouchInput(event.getX(), event.getY());
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     private static boolean hasBrFiles(File dir) {
@@ -658,6 +706,33 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             nativeNextMusicTrack();
         } catch (Throwable ignored) { }
+    }
+
+    void prevMusicTrack() {
+        if (!nativeLoaded) return;
+        try {
+            nativePrevMusicTrack();
+        } catch (Throwable ignored) { }
+    }
+
+    void playAllCustomMusic(List<File> files, boolean clearStock) {
+        if (!isBridgeReady() || files == null || files.isEmpty()) return;
+        try {
+            if (clearStock) nativeClearMusicTracks();
+            for (int i = 0; i < files.size(); i++) {
+                queueCustomMusicFile(files.get(i), i == 0);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    String getCurrentMusicTitle() {
+        if (!nativeLoaded) return "";
+        try {
+            String t = nativeGetCurrentMusicTitle();
+            return t != null ? t : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     static class ModEntry {
