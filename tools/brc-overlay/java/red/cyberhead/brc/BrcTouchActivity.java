@@ -25,6 +25,7 @@ import android.widget.Toast;
 
 import com.unity3d.player.UnityPlayerActivity;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -102,7 +103,11 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native String nativeLoadModLibrary(String soPath);
     private static native void nativeClearVirtualButtons();
     private static native void nativeSetPlayerLook(int characterId, int outfitId, int moveStyleId);
-    private static native void nativeApplySkinFile(String path, String prefabName, String meshName, String texName);
+    private static native void nativeApplySkinFile(String path, String prefabName, String meshName, String texName, String activeRends);
+    private static native void nativeSetBoundSkin(int charId, String path, String prefabName, String meshName, String texName, String activeRends);
+    private static native void nativeClearBoundSkins();
+    private static native int nativeGetSkinDiag();
+    private static native void nativeSetUseBuiltInTouch(boolean useBuiltIn);
     private static native String nativeConvertCbb(String inPath, String outDir);
     private static native void nativeClearSkin();
 
@@ -516,16 +521,96 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         } catch (Throwable ignored) { }
     }
 
-    void applySkinFile(File f, String prefabName, String meshName, String texName) {
+    static int mapCrewBoomCharName(String name) {
+        if (name == null) return -1;
+        String k = name.trim().toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
+        if (k.isEmpty() || k.equals("none") || k.equals("null")) return -1;
+        if (k.equals("girl1") || k.equals("vinyl")) return 0;
+        if (k.equals("frank")) return 1;
+        if (k.equals("ringdude") || k.equals("coil")) return 2;
+        if (k.equals("metalhead") || k.equals("red")) return 3;
+        if (k.equals("blockguy") || k.equals("tryce")) return 4;
+        if (k.equals("spacegirl") || k.equals("bel")) return 5;
+        if (k.equals("angel") || k.equals("rave") || k.equals("rietveld")) return 6;
+        if (k.equals("eightball") || k.equals("mesh")) return 7;
+        if (k.equals("dummy")) return 8;
+        if (k.equals("dj") || k.equals("djcyber")) return 9;
+        if (k.equals("medusa") || k.equals("eclipse")) return 10;
+        if (k.equals("boarder") || k.equals("dotexe")) return 11;
+        if (k.equals("headman") || k.equals("faux")) return 12;
+        if (k.equals("prince") || k.equals("fleshprince")) return 13;
+        if (k.equals("jetpackbossplayer") || k.equals("jetpackboss")) return 14;
+        if (k.equals("legendface") || k.equals("felix")) return 15;
+        if (k.equals("oldheadplayer") || k.equals("oldhead")) return 16;
+        if (k.equals("robot") || k.equals("base")) return 17;
+        if (k.equals("skate") || k.equals("jay")) return 18;
+        if (k.equals("widekid") || k.equals("solace")) return 19;
+        if (k.equals("futuregirl") || k.equals("futurism")) return 20;
+        if (k.equals("puffergirl") || k.equals("rise")) return 21;
+        if (k.equals("bungirl") || k.equals("shine")) return 22;
+        if (k.equals("headmannojetpack")) return 23;
+        if (k.equals("eightballboss")) return 24;
+        if (k.equals("legendmetalhead") || k.equals("legendred") || k.equals("redfelix")) return 25;
+        return -1;
+    }
+    void setUseBuiltInTouch(boolean useBuiltIn) {
+        if (!isBridgeReady()) return;
+        try {
+            nativeSetUseBuiltInTouch(useBuiltIn);
+        } catch (Throwable ignored) { }
+    }
+    int getSkinDiag() {
+        if (!nativeLoaded) return 0;
+        try { return nativeGetSkinDiag(); } catch (Throwable ignored) { return 0; }
+    }
+    void applySkinFile(File f, String prefabName, String meshName, String texName, String activeRends) {
         if (f == null || !f.isFile() || !isBridgeReady()) return;
         try {
             nativeApplySkinFile(
                 f.getAbsolutePath(),
                 prefabName == null ? "" : prefabName,
                 meshName == null ? "" : meshName,
-                texName == null ? "" : texName
+                texName == null ? "" : texName,
+                activeRends == null ? "" : activeRends
             );
         } catch (Throwable ignored) { }
+    }
+    void syncBoundSkinsToNative() {
+        if (!isBridgeReady()) return;
+        try {
+            nativeClearBoundSkins();
+            List<SkinItem> items = listSkinItems();
+            for (SkinItem si : items) {
+                if (si.targetChar >= 0 && si.targetChar < 26 && si.file != null && si.file.isFile()) {
+                    nativeSetBoundSkin(
+                        si.targetChar,
+                        si.file.getAbsolutePath(),
+                        si.prefabName == null ? "" : si.prefabName,
+                        si.meshName == null ? "" : si.meshName,
+                        si.texName == null ? "" : si.texName,
+                        si.activeRends == null ? "" : si.activeRends
+                    );
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+    void activateSkinItem(SkinItem si) {
+        if (si == null || si.file == null || !si.file.isFile() || !isBridgeReady()) return;
+        if (si.targetChar >= 0 && si.targetChar < 26) {
+            try {
+                nativeSetBoundSkin(
+                    si.targetChar,
+                    si.file.getAbsolutePath(),
+                    si.prefabName == null ? "" : si.prefabName,
+                    si.meshName == null ? "" : si.meshName,
+                    si.texName == null ? "" : si.texName,
+                    si.activeRends == null ? "" : si.activeRends
+                );
+                nativeSetPlayerLook(si.targetChar, 0, -1);
+            } catch (Throwable ignored) { }
+        } else {
+            applySkinFile(si.file, si.prefabName, si.meshName, si.texName, si.activeRends);
+        }
     }
 
     void clearCustomSkin() {
@@ -621,55 +706,117 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     static class SkinItem {
         String label;
+        String characterName = "";
         File file;
+        File manifestFile;
+        File packDir;
         String prefabName = "";
         String meshName = "";
         String texName = "";
+        String activeRends = "";
+        int targetChar = 3; // Red by default if CharacterToReplace == None
         @Override public String toString() { return label; }
     }
-
     List<SkinItem> listSkinItems() {
         List<SkinItem> out = new ArrayList<>();
         File root = getSkinsDir();
         scanSkinsDir(root, out);
         return out;
     }
-
+    void setSkinTargetChar(SkinItem si, int charId) {
+        if (si == null) return;
+        si.targetChar = charId;
+        if (si.manifestFile != null && si.manifestFile.isFile()) {
+            try {
+                JSONObject o = readJsonObj(si.manifestFile);
+                if (o == null) o = new JSONObject();
+                o.put("targetChar", charId);
+                writeJsonObj(si.manifestFile, o);
+            } catch (Throwable ignored) { }
+        }
+        syncBoundSkinsToNative();
+    }
+    void deleteSkinItem(SkinItem si) {
+        if (si == null) return;
+        if (si.packDir != null && !si.packDir.equals(getSkinsDir())) {
+            deleteRecursive(si.packDir);
+        } else if (si.file != null && si.file.isFile()) {
+            si.file.delete();
+        }
+        syncBoundSkinsToNative();
+    }
+    private static JSONObject readJsonObj(File f) {
+        if (f == null || !f.isFile()) return null;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            byte[] b = new byte[(int) Math.min(f.length(), 131072)];
+            int n = fis.read(b);
+            if (n > 0) return new JSONObject(new String(b, 0, n, "UTF-8"));
+        } catch (Throwable ignored) { }
+        return null;
+    }
+    private static void writeJsonObj(File f, JSONObject o) {
+        if (f == null || o == null) return;
+        try (FileOutputStream fos = new FileOutputStream(f)) {
+            fos.write(o.toString(2).getBytes("UTF-8"));
+        } catch (Throwable ignored) { }
+    }
     private static boolean isSkinFile(String n) {
         if (n == null) return false;
         String l = n.toLowerCase(Locale.US);
         if (l.startsWith(".")) return false;
         return l.endsWith(".png") || l.endsWith(".jpg") || l.endsWith(".jpeg") || l.endsWith(".bundle");
     }
-
     private void scanSkinsDir(File dir, List<SkinItem> out) {
         File[] list = dir.listFiles();
         if (list == null) return;
         File mf = new File(dir, "skin_manifest.json");
-        String manifestPrefab = "";
-        String manifestMesh = "";
-        String manifestTex = "";
-        if (mf.isFile()) {
-            try (FileInputStream fis = new FileInputStream(mf)) {
-                byte[] b = new byte[(int) Math.min(mf.length(), 65536)];
-                int n = fis.read(b);
-                if (n > 0) {
-                    JSONObject o = new JSONObject(new String(b, 0, n, "UTF-8"));
-                    manifestPrefab = o.optString("primaryPrefab", "");
-                    manifestMesh = o.optString("primaryMesh", "");
-                    manifestTex = o.optString("primaryTexture", "");
+        JSONObject mo = readJsonObj(mf);
+        String manifestPrefab = mo != null ? mo.optString("primaryPrefab", "") : "";
+        String manifestMesh = mo != null ? mo.optString("primaryMesh", "") : "";
+        String manifestTex = mo != null ? mo.optString("primaryTexture", "") : "";
+        String charName = mo != null ? mo.optString("characterName", mo.optString("name", "")) : "";
+        int targetChar = mo != null ? mo.optInt("targetChar", 3) : 3;
+        StringBuilder activeRends = new StringBuilder();
+        if (mo != null) {
+            JSONArray ar = mo.optJSONArray("activeRenderers");
+            if (ar != null) {
+                for (int i = 0; i < ar.length(); i++) {
+                    String rn = ar.optString(i, "");
+                    if (!rn.isEmpty()) {
+                        if (activeRends.length() > 0) activeRends.append('|');
+                        activeRends.append(rn);
+                    }
                 }
-            } catch (Throwable ignored) { }
+            }
+        }
+        boolean hasBundle = false;
+        for (File f : list) {
+            if (f.isFile() && f.getName().toLowerCase(Locale.US).endsWith(".bundle")) {
+                hasBundle = true;
+                break;
+            }
         }
         for (File f : list) {
             if (f.isDirectory()) {
                 scanSkinsDir(f, out);
             } else if (f.isFile() && isSkinFile(f.getName())) {
+                boolean isB = f.getName().toLowerCase(Locale.US).endsWith(".bundle");
+                if (hasBundle && !isB) {
+                    // Clean up legacy loose .png dumps inside a CrewBoom .bundle folder
+                    f.delete();
+                    continue;
+                }
                 SkinItem it = new SkinItem();
                 it.file = f;
+                it.packDir = dir;
+                it.manifestFile = mf.isFile() ? mf : null;
+                it.characterName = charName;
+                it.targetChar = targetChar;
+                it.activeRends = activeRends.toString();
                 String rel = dir.equals(getSkinsDir()) ? f.getName() : (dir.getName() + "/" + f.getName());
-                if (f.getName().toLowerCase(Locale.US).endsWith(".bundle")) {
-                    it.label = (manifestPrefab.isEmpty() ? "[3D Bundle] " : "[3D Model] ") + rel;
+                if (isB) {
+                    String title = charName.isEmpty() ? rel : charName;
+                    it.label = title;
                     it.prefabName = manifestPrefab;
                     it.meshName = manifestMesh;
                     it.texName = manifestTex;
@@ -937,34 +1084,34 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         }
     }
 
-    private String[] readSkinManifestMeta(File dir) {
-        String[] res = new String[] { "", "", "" };
-        File mf = new File(dir, "skin_manifest.json");
-        if (!mf.isFile()) return res;
-        try (FileInputStream fis = new FileInputStream(mf)) {
-            byte[] b = new byte[(int) Math.min(mf.length(), 65536)];
-            int n = fis.read(b);
-            if (n > 0) {
-                JSONObject o = new JSONObject(new String(b, 0, n, "UTF-8"));
-                res[0] = o.optString("primaryPrefab", "");
-                res[1] = o.optString("primaryMesh", "");
-                res[2] = o.optString("primaryTexture", "");
-            }
+    private void saveTargetCharToManifest(File packDir, String charToReplace) {
+        if (packDir == null || charToReplace == null) return;
+        File mf = new File(packDir, "skin_manifest.json");
+        JSONObject o = readJsonObj(mf);
+        if (o == null) return;
+        int mapped = mapCrewBoomCharName(charToReplace);
+        try {
+            o.put("targetChar", mapped >= 0 ? mapped : 3);
+            o.put("characterToReplace", charToReplace);
+            writeJsonObj(mf, o);
         } catch (Throwable ignored) { }
-        return res;
     }
-
+    private SkinItem buildSkinItemFromPackDir(File packDir) {
+        List<SkinItem> tmp = new ArrayList<>();
+        scanSkinsDir(packDir, tmp);
+        for (SkinItem si : tmp) {
+            if (si.file != null && si.file.getName().toLowerCase(Locale.US).endsWith(".bundle")) return si;
+        }
+        return tmp.isEmpty() ? null : tmp.get(0);
+    }
     private void handleSkinImportIntent(Intent data) {
         final List<Uri> uris = extractUris(data);
         final File skinsDir = getSkinsDir();
-        Toast.makeText(this, "Импорт и конвертация скина...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Импорт и конвертация CrewBoom...", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override public void run() {
                 int count = 0;
-                File firstSkin = null;
-                String firstPrefab = "";
-                String firstMesh = "";
-                String firstTex = "";
+                SkinItem firstItem = null;
                 final StringBuilder errLog = new StringBuilder();
                 for (Uri uri : uris) {
                     String name = queryDisplayName(uri);
@@ -972,7 +1119,63 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     String base = new File(name).getName();
                     String lower = base.toLowerCase(Locale.US);
                     try {
-                        if (lower.endsWith(".cbb")) {
+                        if (lower.endsWith(".zip")) {
+                            String stem = base.substring(0, base.length() - 4).replaceAll("[^a-zA-Z0-9._-]", "_");
+                            File zipStage = new File(skinsDir, "_tmp_" + System.currentTimeMillis());
+                            zipStage.mkdirs();
+                            List<File> cbbs = new ArrayList<>();
+                            List<String> jsonTexts = new ArrayList<>();
+                            try (InputStream is = getContentResolver().openInputStream(uri);
+                                 ZipInputStream zis = new ZipInputStream(is)) {
+                                ZipEntry ze;
+                                while ((ze = zis.getNextEntry()) != null) {
+                                    if (ze.isDirectory()) { zis.closeEntry(); continue; }
+                                    String bn = new File(ze.getName().replace('\\', '/')).getName();
+                                    String bnl = bn.toLowerCase(Locale.US);
+                                    if (bnl.endsWith(".cbb")) {
+                                        File cf = new File(zipStage, bn);
+                                        writeStreamAtomic(zis, cf);
+                                        cbbs.add(cf);
+                                    } else if (bnl.endsWith(".json")) {
+                                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                        byte[] buf = new byte[4096];
+                                        int n;
+                                        while ((n = zis.read(buf)) > 0) baos.write(buf, 0, n);
+                                        jsonTexts.add(new String(baos.toByteArray(), "UTF-8"));
+                                    }
+                                    zis.closeEntry();
+                                }
+                            }
+                            String charToReplace = "None";
+                            for (String jt : jsonTexts) {
+                                try {
+                                    JSONObject jo = new JSONObject(jt);
+                                    if (jo.has("CharacterToReplace")) {
+                                        charToReplace = jo.optString("CharacterToReplace", "None");
+                                        break;
+                                    }
+                                } catch (Throwable ignored) { }
+                            }
+                            for (File cf : cbbs) {
+                                String cName = cf.getName();
+                                String cStem = cName.substring(0, cName.length() - 4).replaceAll("[^a-zA-Z0-9._-]", "_");
+                                if (cStem.isEmpty()) cStem = stem;
+                                File packDir = new File(skinsDir, cStem);
+                                packDir.mkdirs();
+                                String err = nativeLoaded ? nativeConvertCbb(cf.getAbsolutePath(), packDir.getAbsolutePath()) : "native library not loaded";
+                                if (err == null) {
+                                    saveTargetCharToManifest(packDir, charToReplace);
+                                    SkinItem si = buildSkinItemFromPackDir(packDir);
+                                    if (si != null) {
+                                        if (firstItem == null) firstItem = si;
+                                        count++;
+                                    }
+                                } else {
+                                    errLog.append(cName).append(": ").append(err).append("\n");
+                                }
+                            }
+                            deleteRecursive(zipStage);
+                        } else if (lower.endsWith(".cbb")) {
                             String stem = base.substring(0, base.length() - 4).replaceAll("[^a-zA-Z0-9._-]", "_");
                             File packDir = new File(skinsDir, stem);
                             packDir.mkdirs();
@@ -983,71 +1186,24 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                             String err = nativeLoaded ? nativeConvertCbb(tmpCbb.getAbsolutePath(), packDir.getAbsolutePath()) : "native library not loaded";
                             tmpCbb.delete();
                             if (err == null) {
-                                String[] meta = readSkinManifestMeta(packDir);
-                                File[] fs = packDir.listFiles();
-                                if (fs != null) {
-                                    for (File cf : fs) {
-                                        if (cf.isFile() && isSkinFile(cf.getName())) {
-                                            boolean isB = cf.getName().toLowerCase(Locale.US).endsWith(".bundle");
-                                            if (firstSkin == null || (isB && !firstSkin.getName().toLowerCase(Locale.US).endsWith(".bundle"))) {
-                                                firstSkin = cf;
-                                                firstPrefab = isB ? meta[0] : "";
-                                                firstMesh = isB ? meta[1] : "";
-                                                firstTex = isB ? meta[2] : "";
-                                            }
-                                            count++;
-                                        }
-                                    }
+                                saveTargetCharToManifest(packDir, "None");
+                                SkinItem si = buildSkinItemFromPackDir(packDir);
+                                if (si != null) {
+                                    if (firstItem == null) firstItem = si;
+                                    count++;
                                 }
                             } else {
                                 errLog.append(base).append(": ").append(err).append("\n");
-                            }
-                        } else if (lower.endsWith(".zip")) {
-                            String folderName = base.substring(0, base.length() - 4).replaceAll("[^a-zA-Z0-9._-]", "_");
-                            File packDir = new File(skinsDir, folderName);
-                            packDir.mkdirs();
-                            try (InputStream is = getContentResolver().openInputStream(uri);
-                                 ZipInputStream zis = new ZipInputStream(is)) {
-                                ZipEntry ze;
-                                while ((ze = zis.getNextEntry()) != null) {
-                                    if (ze.isDirectory()) { zis.closeEntry(); continue; }
-                                    String ep = ze.getName().replace('\\', '/');
-                                    if (ep.contains("__MACOSX")) { zis.closeEntry(); continue; }
-                                    String bn = new File(ep).getName();
-                                    String bnl = bn.toLowerCase(Locale.US);
-                                    if (bnl.endsWith(".cbb")) {
-                                        File tmpCbb = new File(packDir, bn + ".in");
-                                        writeStreamAtomic(zis, tmpCbb);
-                                        String err = nativeLoaded ? nativeConvertCbb(tmpCbb.getAbsolutePath(), packDir.getAbsolutePath()) : "native library not loaded";
-                                        tmpCbb.delete();
-                                        if (err != null) errLog.append(bn).append(": ").append(err).append("\n");
-                                    } else if (isSkinFile(bn) || bnl.equals("skin_manifest.json")) {
-                                        writeStreamAtomic(zis, new File(packDir, bn));
-                                    }
-                                    zis.closeEntry();
-                                }
-                            }
-                            String[] meta = readSkinManifestMeta(packDir);
-                            File[] fs = packDir.listFiles();
-                            if (fs != null) {
-                                for (File cf : fs) {
-                                    if (cf.isFile() && isSkinFile(cf.getName())) {
-                                        boolean isB = cf.getName().toLowerCase(Locale.US).endsWith(".bundle");
-                                        if (firstSkin == null || (isB && !firstSkin.getName().toLowerCase(Locale.US).endsWith(".bundle"))) {
-                                            firstSkin = cf;
-                                            firstPrefab = isB ? meta[0] : "";
-                                            firstMesh = isB ? meta[1] : "";
-                                            firstTex = isB ? meta[2] : "";
-                                        }
-                                        count++;
-                                    }
-                                }
                             }
                         } else if (isSkinFile(base)) {
                             File dst = new File(skinsDir, base);
                             try (InputStream is = getContentResolver().openInputStream(uri)) {
                                 writeStreamAtomic(is, dst);
-                                if (firstSkin == null) firstSkin = dst;
+                                SkinItem si = new SkinItem();
+                                si.file = dst;
+                                si.label = "[PNG] " + base;
+                                si.targetChar = -1;
+                                if (firstItem == null) firstItem = si;
                                 count++;
                             }
                         }
@@ -1056,13 +1212,13 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     }
                 }
                 final int fCount = count;
-                final File fSkin = firstSkin;
-                final String fPr = firstPrefab, fMe = firstMesh, fTx = firstTex;
+                final SkinItem fItem = firstItem;
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
+                        syncBoundSkinsToNative();
                         if (fCount > 0) {
-                            if (fSkin != null) applySkinFile(fSkin, fPr, fMe, fTx);
-                            Toast.makeText(BrcTouchActivity.this, "Импортировано скинов: " + fCount, Toast.LENGTH_LONG).show();
+                            if (fItem != null) activateSkinItem(fItem);
+                            Toast.makeText(BrcTouchActivity.this, "Импортировано скинов CrewBoom: " + fCount, Toast.LENGTH_LONG).show();
                         } else if (errLog.length() > 0) {
                             new AlertDialog.Builder(BrcTouchActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                                 .setTitle("Ошибка импорта скина")
@@ -1070,14 +1226,13 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                                 .setPositiveButton("ОК", null)
                                 .show();
                         } else {
-                            Toast.makeText(BrcTouchActivity.this, "Скины (.cbb/.png/.jpg/.bundle/.zip) не найдены", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(BrcTouchActivity.this, "Скины (.cbb/.zip/.png/.jpg/.bundle) не найдены", Toast.LENGTH_SHORT).show();
                         }
                     }
                 });
             }
         }).start();
     }
-
     void launchMusicImport() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);

@@ -45,14 +45,14 @@ jobs:
 
           mkdir -p work/stub_cls work/app_cls out
           curl -sL -o work/apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar"
-          curl -sL -o work/orig.apk "https://github.com/cyberhead-dev/brc-android-port/releases/download/v1.0.0/brc-android-v1.0.0.apk"
+          curl -sL -o work/orig.apk "https://github.com/cyberhead-dev/brc-android-port/releases/download/v1.1.0/brc-android-v1.1.0.apk"
 
           java -jar work/apktool.jar d -f --no-src -o work/decoded work/orig.apk
           python3 tools/brc-overlay/patch_apk.py prepare work/decoded
 
           mkdir -p work/decoded/lib/arm64-v8a
           "$CLANG" -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra             tools/brc-overlay/jni/brc_overlay.c tools/brc-overlay/jni/cbb_convert.c \
-            -ldl -lz -o work/decoded/lib/arm64-v8a/libbrcoverlay.so
+            -ldl -o work/decoded/lib/arm64-v8a/libbrcoverlay.so
           "$STRIP" --strip-unneeded work/decoded/lib/arm64-v8a/libbrcoverlay.so
 
           javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -d work/stub_cls             tools/brc-overlay/stub/com/unity3d/player/*.java
@@ -65,13 +65,13 @@ jobs:
 
           "$BUILD_TOOLS/zipalign" -p -f 4 work/merged.apk work/aligned.apk
           keytool -genkeypair -v -keystore work/debug.keystore -storepass android             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048             -validity 10000 -dname "CN=BRC Touch,O=Android,C=US"
-          "$BUILD_TOOLS/apksigner" sign --ks work/debug.keystore --ks-pass pass:android             --ks-key-alias androiddebugkey --key-pass pass:android             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true             --out out/brc-android-v1.0.0-touch.apk work/aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks work/debug.keystore --ks-pass pass:android             --ks-key-alias androiddebugkey --key-pass pass:android             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true             --out out/brc-android-v1.1.0-touch.apk work/aligned.apk
 
-          "$BUILD_TOOLS/apksigner" verify --verbose out/brc-android-v1.0.0-touch.apk
-          python3 tools/brc-overlay/patch_apk.py verify out/brc-android-v1.0.0-touch.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose out/brc-android-v1.1.0-touch.apk
+          python3 tools/brc-overlay/patch_apk.py verify out/brc-android-v1.1.0-touch.apk
 
       - name: Upload patched APK
         uses: actions/upload-artifact@v4
         with:
           name: BRC-Android-TouchOverlay
-          path: out/brc-android-v1.0.0-touch.apk
+          path: out/brc-android-v1.1.0-touch.apk

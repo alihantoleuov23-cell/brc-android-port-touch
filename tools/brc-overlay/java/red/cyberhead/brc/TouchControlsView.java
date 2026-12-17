@@ -49,6 +49,7 @@ public class TouchControlsView extends View {
     private static final int MODE_HYBRID = 0;   // 360 analog stick + mouse swipe camera
     private static final int MODE_GAMEPAD = 1;  // 360 analog stick + virtual right stick camera
     private static final int MODE_PC = 2;       // WASD + mouse swipe camera
+    private static final int MODE_BUILTIN = 3;  // Built-in BRC Android v1.1.0 touch overlay
 
     private static final String[] ASPECT_LABELS = new String[] {
         "Полный экран (Нативный)",
@@ -505,7 +506,7 @@ public class TouchControlsView extends View {
                 camSens = clamp(camSens * (9.5f / 34.0f), 0.70f, 1.80f);
                 camBoost = 1.00f;
             }
-            inputMode = clampInt(root.optInt("inputMode", MODE_HYBRID), MODE_HYBRID, MODE_PC);
+            inputMode = clampInt(root.optInt("inputMode", MODE_HYBRID), MODE_HYBRID, MODE_BUILTIN);
             showHud = root.optBoolean("showHud", true);
             camInvertY = root.optBoolean("camInvertY", false);
             hybridUseStick = root.optBoolean("hybridUseStick", false);
@@ -548,6 +549,7 @@ public class TouchControlsView extends View {
     private String shortModeLabel() {
         if (inputMode == MODE_HYBRID) return "M:HYB";
         if (inputMode == MODE_GAMEPAD) return "M:PAD";
+        if (inputMode == MODE_BUILTIN) return "M:1.1";
         return "M:PC";
     }
 
@@ -560,7 +562,11 @@ public class TouchControlsView extends View {
         if (ready && !modConfigPushed) {
             activity.applyModConfig(modFov, modInfBoost, modSpeedMult, modJumpMult, modNoPolice);
             activity.autoLoadStartupPlugins();
+            activity.syncBoundSkinsToNative();
             modConfigPushed = true;
+        }
+        if (ready) {
+            activity.setUseBuiltInTouch(inputMode == MODE_BUILTIN);
         }
         boolean want = wantsVirtualController() && ready;
         if (want != virtualEnabledState) {
@@ -728,7 +734,7 @@ public class TouchControlsView extends View {
             drawHud(canvas);
         }
 
-        if (!controlsVisible && !editMode) return;
+        if ((!controlsVisible || inputMode == MODE_BUILTIN) && !editMode) return;
 
         Paint st = editMode ? editStrokePaint : strokePaint;
         Paint fill = editMode ? editPaint : bgPaint;
@@ -902,7 +908,7 @@ public class TouchControlsView extends View {
                 return true;
             }
 
-            if (!controlsVisible) return false;
+            if (!controlsVisible || inputMode == MODE_BUILTIN) return false;
 
             if (stickEnabled && stickPid == -1 && dist(x, y, stickCx(), stickCy()) <= stickR() * 1.35f) {
                 stickPid = pid;
@@ -1071,13 +1077,13 @@ public class TouchControlsView extends View {
     private void showCharacterSkinDialog() {
         final String[] charNames = new String[] {
             "Не менять",
-            "0: Bel (girl1)", "1: Frank", "2: Tryce (ringdude)", "3: Red (metalHead)",
-            "4: Solace (blockGuy)", "5: Vinyl (spaceGirl)", "6: Rietveld (angel)", "7: Mesh (eightBall)",
+            "0: Vinyl (girl1)", "1: Frank", "2: Coil (ringdude)", "3: Red (metalHead)",
+            "4: Tryce (blockGuy)", "5: Bel (spaceGirl)", "6: Rave / Rietveld (angel)", "7: Mesh (eightBall)",
             "8: Dummy", "9: DJ Cyber (dj)", "10: Eclipse (medusa)", "11: Dot Exe (boarder)",
             "12: Faux (headMan)", "13: Flesh Prince (prince)", "14: Jetpack Boss", "15: Felix (legendFace)",
-            "16: Oldhead", "17: Base (robot)", "18: Jay (skate)", "19: Coil (wideKid)",
+            "16: Oldhead", "17: Base (robot)", "18: Jay (skate)", "19: Solace (wideKid)",
             "20: Futurism", "21: Rise (pufferGirl)", "22: Shine (bunGirl)", "23: Faux No-Jetpack",
-            "24: EightBall Boss", "25: Legend Red"
+            "24: EightBall Boss", "25: Red Felix (Legend)"
         };
         final String[] outfitNames = new String[] {
             "Костюм 1 (Стандарт)", "Костюм 2", "Костюм 3", "Костюм 4"
@@ -1085,6 +1091,8 @@ public class TouchControlsView extends View {
         final String[] styleNames = new String[] {
             "Не менять стиль", "0: Пешком", "1: BMX", "2: Скейтборд", "3: Ролики", "4: Спец-скейт"
         };
+        final String[] bindCharNames = new String[26];
+        for (int i = 0; i < 26; i++) bindCharNames[i] = charNames[i + 1];
 
         ScrollView sv = new ScrollView(activity);
         LinearLayout layout = new LinearLayout(activity);
@@ -1093,11 +1101,104 @@ public class TouchControlsView extends View {
         layout.setPadding(pad, pad, pad, pad);
         sv.addView(layout);
 
+        TextView tSk = new TextView(activity);
+        tSk.setText("CrewBoom 3D скины (.cbb / .zip):");
+        tSk.setTextColor(0xFF9CDCFE);
+        layout.addView(tSk);
+
+        LinearLayout topBtns = new LinearLayout(activity);
+        topBtns.setOrientation(LinearLayout.HORIZONTAL);
+        Button impSkinBtn = new Button(activity);
+        impSkinBtn.setText("+ Импорт (.cbb/.zip)");
+        impSkinBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        impSkinBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activity.launchSkinImport(); }
+        });
+        topBtns.addView(impSkinBtn);
+
+        Button rstSkinBtn = new Button(activity);
+        rstSkinBtn.setText("Сброс скина");
+        rstSkinBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        rstSkinBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activity.clearCustomSkin(); }
+        });
+        topBtns.addView(rstSkinBtn);
+        layout.addView(topBtns);
+
+        final List<BrcTouchActivity.SkinItem> skins = activity.listSkinItems();
+        if (skins.isEmpty()) {
+            TextView emptyTv = new TextView(activity);
+            emptyTv.setText("Нет импортированных CrewBoom-скинов. Нажмите «+ Импорт (.cbb/.zip)».");
+            emptyTv.setTextColor(0xFFAAAAAA);
+            emptyTv.setPadding(0, pad / 2, 0, pad / 2);
+            layout.addView(emptyTv);
+        } else {
+            for (int i = 0; i < skins.size(); i++) {
+                final BrcTouchActivity.SkinItem si = skins.get(i);
+                LinearLayout card = new LinearLayout(activity);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundColor(0xFF1F242D);
+                int cpad = Math.max(8, pad / 2);
+                card.setPadding(cpad, cpad, cpad, cpad);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                clp.setMargins(0, cpad / 2, 0, cpad / 2);
+                card.setLayoutParams(clp);
+
+                TextView titleTv = new TextView(activity);
+                titleTv.setText(si.label);
+                titleTv.setTextColor(0xFFFFFFFF);
+                card.addView(titleTv);
+
+                TextView bLbl = new TextView(activity);
+                bLbl.setText("Заменяет персонажа в игре (авто-свап при переключении):");
+                bLbl.setTextColor(0xFF9CDCFE);
+                card.addView(bLbl);
+
+                final Spinner bindSpin = new Spinner(activity);
+                bindSpin.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, bindCharNames));
+                int initChar = (si.targetChar >= 0 && si.targetChar < 26) ? si.targetChar : 3;
+                bindSpin.setSelection(initChar, false);
+                bindSpin.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                    @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                        if (pos != si.targetChar) activity.setSkinTargetChar(si, pos);
+                    }
+                    @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
+                });
+                card.addView(bindSpin);
+
+                LinearLayout rowBtns = new LinearLayout(activity);
+                rowBtns.setOrientation(LinearLayout.HORIZONTAL);
+                Button actBtn = new Button(activity);
+                actBtn.setText("Активировать: " + si.label);
+                actBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                actBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        si.targetChar = bindSpin.getSelectedItemPosition();
+                        activity.setSkinTargetChar(si, si.targetChar);
+                        activity.activateSkinItem(si);
+                    }
+                });
+                rowBtns.addView(actBtn);
+
+                Button delBtn = new Button(activity);
+                delBtn.setText("X");
+                delBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        activity.deleteSkinItem(si);
+                        Toast.makeText(activity, "Удалён: " + si.label, Toast.LENGTH_SHORT).show();
+                    }
+                });
+                rowBtns.addView(delBtn);
+                card.addView(rowBtns);
+                layout.addView(card);
+            }
+        }
+
         TextView tChar = new TextView(activity);
-        tChar.setText("Персонаж (в игре на этапе):");
+        tChar.setText("\nБыстрая смена персонажа / стиля вручную:");
         tChar.setTextColor(0xFFFFFFFF);
         layout.addView(tChar);
-
         final Spinner charSpin = new Spinner(activity);
         charSpin.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, charNames));
         layout.addView(charSpin);
@@ -1106,7 +1207,6 @@ public class TouchControlsView extends View {
         tOut.setText("Костюм:");
         tOut.setTextColor(0xFFFFFFFF);
         layout.addView(tOut);
-
         final Spinner outfitSpin = new Spinner(activity);
         outfitSpin.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, outfitNames));
         layout.addView(outfitSpin);
@@ -1115,7 +1215,6 @@ public class TouchControlsView extends View {
         tSty.setText("Стиль передвижения:");
         tSty.setTextColor(0xFFFFFFFF);
         layout.addView(tSty);
-
         final Spinner styleSpin = new Spinner(activity);
         styleSpin.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, styleNames));
         layout.addView(styleSpin);
@@ -1132,45 +1231,12 @@ public class TouchControlsView extends View {
         });
         layout.addView(applyCharBtn);
 
-        TextView tSk = new TextView(activity);
-        tSk.setText("\nСвой скин (.cbb / .png / .jpg / .bundle / .zip):");
-        tSk.setTextColor(0xFF9CDCFE);
-        layout.addView(tSk);
-
-        Button impSkinBtn = new Button(activity);
-        impSkinBtn.setText("+ Импорт скина");
-        impSkinBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { activity.launchSkinImport(); }
-        });
-        layout.addView(impSkinBtn);
-
-        Button rstSkinBtn = new Button(activity);
-        rstSkinBtn.setText("Сбросить скин на оригинал");
-        rstSkinBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { activity.clearCustomSkin(); }
-        });
-        layout.addView(rstSkinBtn);
-
-        List<BrcTouchActivity.SkinItem> skins = activity.listSkinItems();
-        for (int i = 0; i < skins.size(); i++) {
-            final BrcTouchActivity.SkinItem si = skins.get(i);
-            Button sb = new Button(activity);
-            sb.setText("Надеть: " + si.label);
-            sb.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    activity.applySkinFile(si.file, si.prefabName, si.meshName, si.texName);
-                }
-            });
-            layout.addView(sb);
-        }
-
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Персонажи и Скины")
+            .setTitle("Персонажи и CrewBoom Скины")
             .setView(sv)
             .setNegativeButton("Закрыть", null)
             .show();
     }
-
     private void showModDialog() {
         ScrollView sv = new ScrollView(activity);
         LinearLayout layout = new LinearLayout(activity);
@@ -1564,7 +1630,8 @@ public class TouchControlsView extends View {
         final String[] labels = new String[] {
             "Гибрид: 360\u00B0 стик + Touch-камера (Рекомендуется)",
             "Геймпад: 360\u00B0 стик + Плавный R-стик",
-            "ПК: клавиши WASD + мышь"
+            "ПК: клавиши WASD + мышь",
+            "Встроенный тач v1.1.0 (скрыть наш оверлей)"
         };
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Режим управления (Touch)")

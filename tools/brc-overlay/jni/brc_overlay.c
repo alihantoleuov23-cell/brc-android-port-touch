@@ -119,6 +119,7 @@ static void* g_f_pl_max_boost = NULL;
 static void* g_f_pl_normal_boost_spd = NULL;
 static void* g_f_pl_jump_spd = NULL;
 static void* g_f_pl_stats = NULL;
+static void* g_f_pl_char = NULL;
 static void* g_f_pl_char_visual = NULL;
 static void* g_m_pl_set_char = NULL;
 static void* g_m_pl_set_outfit = NULL;
@@ -149,6 +150,9 @@ static void* g_m_smr_get_mesh = NULL;
 static void* g_m_smr_set_mesh = NULL;
 static void* g_m_ab_load_file = NULL;
 static void* g_m_ab_load_asset = NULL;
+static void* g_m_ab_load_all = NULL;
+static void* g_m_ats_set_mode = NULL;
+static void* g_m_tf_get_parent = NULL;
 static void* g_m_ab_unload = NULL;
 static void* g_m_uobj_inst1 = NULL;
 static void* g_m_uobj_destroy1 = NULL;
@@ -269,6 +273,22 @@ static char* g_skin_req_path = NULL;
 static char* g_skin_req_mesh = NULL;
 static char* g_skin_req_tex = NULL;
 static char* g_skin_req_prefab = NULL;
+static char* g_skin_req_rends = NULL;
+static int g_builtin_touch_req = 1;
+static int g_builtin_touch_val = 0; /* 0=suppress v1.1.0 touch, 1=allow Auto */
+static uint32_t g_skin_diag = 0;
+static int g_last_player_char = -999;
+static int g_skin_is_bound = 0;
+#define MAX_BOUND_CHARS 32
+typedef struct {
+    int enabled;
+    char* path;
+    char* prefab;
+    char* mesh;
+    char* tex;
+    char* rends;
+} BoundSkinSlot;
+static BoundSkinSlot g_bound_skins[MAX_BOUND_CHARS];
 
 static uint32_t g_custom_tex_gc = 0;
 static void* g_custom_tex_obj = NULL;
@@ -443,6 +463,7 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_f_pl_normal_boost_spd = s_class_get_field(k_player, "normalBoostSpeed");
         g_f_pl_jump_spd = s_class_get_field(k_player, "jumpSpeed");
         g_f_pl_stats = s_class_get_field(k_player, "stats");
+        g_f_pl_char = s_class_get_field(k_player, "character");
         g_f_pl_char_visual = s_class_get_field(k_player, "characterVisual");
         g_m_pl_set_char = s_class_get_method(k_player, "SetCharacter", 2);
         g_m_pl_set_outfit = s_class_get_method(k_player, "SetOutfit", 1);
@@ -486,6 +507,7 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_tf_set_lscale = s_class_get_method(g_k_transform, "set_localScale", 1);
         g_m_tf_child_cnt = s_class_get_method(g_k_transform, "get_childCount", 0);
         g_m_tf_get_child = s_class_get_method(g_k_transform, "GetChild", 1);
+        g_m_tf_get_parent = s_class_get_method(g_k_transform, "get_parent", 0);
     }
     void* k_anim = find_class_any(asms, count, "UnityEngine", "Animator");
     if (k_anim) g_m_anim_get_bone = s_class_get_method(k_anim, "GetBoneTransform", 1);
@@ -530,6 +552,11 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_ab_load_file = find_method_sig(k_ab, "LoadFromFile", 1, "String", NULL);
         g_m_ab_load_asset = find_method_sig(k_ab, "LoadAsset", 2, "String", "Type");
         g_m_ab_unload = find_method_sig(k_ab, "Unload", 1, "Boolean", NULL);
+        g_m_ab_load_all = find_method_sig(k_ab, "LoadAllAssets", 1, "Type", NULL);
+    }
+    void* k_ats = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidTouchSettings");
+    if (k_ats) {
+        g_m_ats_set_mode = s_class_get_method(k_ats, "set_Mode", 1);
     }
 
     void* k_stats = s_class_from_name(g_asm_csharp_img, "Reptile", "MovementStats");
@@ -911,7 +938,7 @@ static void norm_bone(const char* in, char* out, int cap) {
 }
 
 typedef struct { char norm[48]; void* tf; } BoneEntry;
-#define MAX_BONE_MAP 256
+#define MAX_BONE_MAP 512
 typedef struct { BoneEntry items[MAX_BONE_MAP]; int count; void* human[56]; } BoneMap;
 static BoneMap g_bone_map_buf;
 
@@ -953,23 +980,27 @@ static void collect_tf_bones(void* tf, BoneMap* bm, int depth) {
 static int human_bone_from_name(const char* n) {
     if (!n || !n[0]) return -1;
     static const struct { const char* k; int id; } tbl[] = {
-        {"hips",0},{"pelvis",0},{"root",0},
-        {"leftupperleg",1},{"thighl",1},{"lthigh",1},{"upperlegl",1},{"leg1l",1},{"leftthigh",1},
-        {"rightupperleg",2},{"thighr",2},{"rthigh",2},{"upperlegr",2},{"leg1r",2},{"rightthigh",2},
-        {"leftlowerleg",3},{"calfl",3},{"shinl",3},{"leg2l",3},{"lcalf",3},{"lshin",3},{"lowerlegl",3},{"leftcalf",3},
-        {"rightlowerleg",4},{"calfr",4},{"shinr",4},{"leg2r",4},{"rcalf",4},{"rshin",4},{"lowerlegr",4},{"rightcalf",4},
-        {"leftfoot",5},{"footl",5},{"lfoot",5},{"rightfoot",6},{"footr",6},{"rfoot",6},
-        {"spine",7},{"spine0",7},{"chest",8},{"spine1",8},{"upperchest",9},{"spine2",9},
-        {"neck",10},{"head",11},
-        {"leftshoulder",12},{"claviclel",12},{"lclavicle",12},{"shoulderl",12},{"lshoulder",12},
-        {"rightshoulder",13},{"clavicler",13},{"rclavicle",13},{"shoulderr",13},{"rshoulder",13},
-        {"leftupperarm",14},{"upperarml",14},{"arm1l",14},{"lupperarm",14},{"leftarm",14},
-        {"rightupperarm",15},{"upperarmr",15},{"arm1r",15},{"rupperarm",15},{"rightarm",15},
-        {"leftlowerarm",16},{"forearml",16},{"arm2l",16},{"lforearm",16},{"lowerarml",16},{"leftforearm",16},
-        {"rightlowerarm",17},{"forearmr",17},{"arm2r",17},{"rforearm",17},{"lowerarmr",17},{"rightforearm",17},
-        {"lefthand",18},{"handl",18},{"lhand",18},{"righthand",19},{"handr",19},{"rhand",19},
-        {"lefttoes",20},{"toel",20},{"toesl",20},{"ltoe",20},{"lefttoe",20},
-        {"righttoes",21},{"toer",21},{"toesr",21},{"rtoe",21},{"righttoe",21},
+        {"hips",0},{"pelvis",0},{"root",0},{"hip",0},
+        {"leftupperleg",1},{"thighl",1},{"lthigh",1},{"upperlegl",1},{"leg1l",1},{"leftthigh",1},{"legleftthigh",1},{"upperleftleg",1},
+        {"rightupperleg",2},{"thighr",2},{"rthigh",2},{"upperlegr",2},{"leg1r",2},{"rightthigh",2},{"legrightthigh",2},{"upperrightleg",2},
+        {"leftlowerleg",3},{"calfl",3},{"shinl",3},{"leg2l",3},{"lcalf",3},{"lshin",3},{"lowerlegl",3},{"leftcalf",3},{"legleftknee",3},{"leftknee",3},
+        {"rightlowerleg",4},{"calfr",4},{"shinr",4},{"leg2r",4},{"rcalf",4},{"rshin",4},{"lowerlegr",4},{"rightcalf",4},{"legrightknee",4},{"rightknee",4},
+        {"leftfoot",5},{"footl",5},{"lfoot",5},{"legleftankle",5},
+        {"rightfoot",6},{"footr",6},{"rfoot",6},{"legrightankle",6},
+        {"spine",7},{"spine0",7},{"spinelower",7},{"abdomen",7},
+        {"chest",8},{"spine1",8},{"spineupper",8},{"torso",8},
+        {"upperchest",9},{"spine2",9},{"ribcage",9},
+        {"neck",10},{"headnecklower",10},{"head",11},{"headneckupper",11},
+        {"leftshoulder",12},{"claviclel",12},{"lclavicle",12},{"shoulderl",12},{"lshoulder",12},{"armleftshoulder1",12},{"armleftshoulder",12},
+        {"rightshoulder",13},{"clavicler",13},{"rclavicle",13},{"shoulderr",13},{"rshoulder",13},{"armrightshoulder1",13},{"armrightshoulder",13},
+        {"leftupperarm",14},{"upperarml",14},{"arm1l",14},{"lupperarm",14},{"leftarm",14},{"armleftshoulder2",14},
+        {"rightupperarm",15},{"upperarmr",15},{"arm1r",15},{"rupperarm",15},{"rightarm",15},{"armrightshoulder2",15},
+        {"leftlowerarm",16},{"forearml",16},{"arm2l",16},{"lforearm",16},{"lowerarml",16},{"leftforearm",16},{"armleftelbow",16},
+        {"rightlowerarm",17},{"forearmr",17},{"arm2r",17},{"rforearm",17},{"lowerarmr",17},{"rightforearm",17},{"armrightelbow",17},
+        {"lefthand",18},{"handl",18},{"lhand",18},{"armleftwrist",18},
+        {"righthand",19},{"handr",19},{"rhand",19},{"armrightwrist",19},
+        {"lefttoes",20},{"toel",20},{"toesl",20},{"ltoe",20},{"lefttoe",20},{"leglefttoes",20},
+        {"righttoes",21},{"toer",21},{"toesr",21},{"rtoe",21},{"righttoe",21},{"legrighttoes",21},
         {NULL,-1}
     };
     for (int i = 0; tbl[i].k; i++) {
@@ -1070,7 +1101,6 @@ static void* clone_mat_android(void* old_mat, void* sh) {
     void* exc = NULL;
     s_runtime_invoke(g_m_mat_ctor_sh, nm, ca, &exc);
     if (exc || !is_unity_obj_alive(nm)) return old_mat;
-
     void* tex = NULL;
     if (g_m_mat_get_tex) {
         void* exc2 = NULL;
@@ -1079,6 +1109,8 @@ static void* clone_mat_android(void* old_mat, void* sh) {
     }
     if (!tex) tex = get_mat_tex_by_name(old_mat, "_MainTex");
     if (!tex) tex = get_mat_tex_by_name(old_mat, "_BaseMap");
+    if (!tex) tex = get_mat_tex_by_name(old_mat, "_BaseColorMap");
+    if (!tex) tex = get_mat_tex_by_name(old_mat, "_Albedo");
     if (tex) {
         if (g_m_mat_set_tex) { void* ta[1] = { tex }; void* e2 = NULL; s_runtime_invoke(g_m_mat_set_tex, nm, ta, &e2); }
         if (g_m_mat_set_tex_n && s_string_new) {
@@ -1100,7 +1132,10 @@ static void* clone_mat_android(void* old_mat, void* sh) {
     if (g_m_mat_get_col) {
         void* exc_c = NULL;
         void* cbox = s_runtime_invoke(g_m_mat_get_col, old_mat, NULL, &exc_c);
-        if (!exc_c && cbox) col = *(const UnityColor*)((const uint8_t*)cbox + 0x10);
+        if (!exc_c && cbox) {
+            UnityColor c = *(const UnityColor*)((const uint8_t*)cbox + 0x10);
+            if (c.a > 0.01f && (c.r + c.g + c.b) > 0.01f) col = c;
+        }
     }
     if (g_m_mat_set_col) { void* sa[1] = { &col }; void* e6 = NULL; s_runtime_invoke(g_m_mat_set_col, nm, sa, &e6); }
     if (g_custom_mat_count < MAX_CUSTOM_MATS) {
@@ -1111,15 +1146,23 @@ static void* clone_mat_android(void* old_mat, void* sh) {
     return nm;
 }
 
-static void set_layer_recursive(void* tf, int32_t layer, int depth) {
+static void set_layer_and_active_recursive(void* tf, int32_t layer, int depth) {
     if (!is_unity_obj_alive(tf) || depth > 40) return;
-    if (g_m_comp_get_go && g_m_go_set_layer) {
+    if (g_m_comp_get_go) {
         void* exc = NULL;
         void* go = s_runtime_invoke(g_m_comp_get_go, tf, NULL, &exc);
         if (!exc && is_unity_obj_alive(go)) {
-            void* la[1] = { &layer };
-            void* exc2 = NULL;
-            s_runtime_invoke(g_m_go_set_layer, go, la, &exc2);
+            if (g_m_go_set_layer) {
+                void* la[1] = { &layer };
+                void* exc2 = NULL;
+                s_runtime_invoke(g_m_go_set_layer, go, la, &exc2);
+            }
+            if (g_m_go_set_active) {
+                uint8_t on = 1;
+                void* aa[1] = { &on };
+                void* exc3 = NULL;
+                s_runtime_invoke(g_m_go_set_active, go, aa, &exc3);
+            }
         }
     }
     if (!g_m_tf_child_cnt || !g_m_tf_get_child) return;
@@ -1131,8 +1174,33 @@ static void set_layer_recursive(void* tf, int32_t layer, int depth) {
         void* a[1] = { &i };
         void* exc2 = NULL;
         void* ch = s_runtime_invoke(g_m_tf_get_child, tf, a, &exc2);
-        if (!exc2 && ch) set_layer_recursive(ch, layer, depth + 1);
+        if (!exc2 && ch) set_layer_and_active_recursive(ch, layer, depth + 1);
     }
+}
+
+#define MAX_EXTRA_REPARENT 128
+typedef struct { void* child; void* new_parent; } ExtraReparent;
+static ExtraReparent g_reparents[MAX_EXTRA_REPARENT];
+static int g_reparent_count = 0;
+
+static void queue_extra_bone_reparent(void* btf, const BoneMap* bm) {
+    if (!is_unity_obj_alive(btf) || !bm || !g_m_tf_get_parent || !g_m_uobj_get_name || g_reparent_count >= MAX_EXTRA_REPARENT) return;
+    void* exc = NULL;
+    void* ptf = s_runtime_invoke(g_m_tf_get_parent, btf, NULL, &exc);
+    if (exc || !is_unity_obj_alive(ptf)) return;
+    void* exc2 = NULL;
+    void* pns = s_runtime_invoke(g_m_uobj_get_name, ptf, NULL, &exc2);
+    if (exc2 || !pns) return;
+    char praw[64];
+    read_il2cpp_str_utf8(pns, praw, sizeof(praw));
+    void* target_p = lookup_bone(bm, praw);
+    if (!is_unity_obj_alive(target_p)) return;
+    for (int i = 0; i < g_reparent_count; i++) {
+        if (g_reparents[i].child == btf) return;
+    }
+    g_reparents[g_reparent_count].child = btf;
+    g_reparents[g_reparent_count].new_parent = target_p;
+    g_reparent_count++;
 }
 
 static void remap_smr_bones(void* smr, const BoneMap* bm) {
@@ -1163,7 +1231,11 @@ static void remap_smr_bones(void* smr, const BoneMap* bm) {
                                 char raw[64];
                                 read_il2cpp_str_utf8(ns, raw, sizeof(raw));
                                 void* m = lookup_bone(bm, raw);
-                                if (is_unity_obj_alive(m)) mapped = m;
+                                if (is_unity_obj_alive(m)) {
+                                    mapped = m;
+                                } else {
+                                    queue_extra_bone_reparent(btf, bm);
+                                }
                             }
                         }
                         new_items[i] = mapped;
@@ -1197,7 +1269,22 @@ static void remap_smr_bones(void* smr, const BoneMap* bm) {
     }
 }
 
-static void setup_prefab_bones_and_mats(void* inst, void* cv_tf, int32_t cv_layer, void* sh) {
+static int name_in_pipe_list(const char* name, const char* pipe_list) {
+    if (!pipe_list || !pipe_list[0]) return 1;
+    if (!name || !name[0]) return 0;
+    size_t nlen = strlen(name);
+    const char* p = pipe_list;
+    while (*p) {
+        const char* bar = strchr(p, '|');
+        size_t tlen = bar ? (size_t)(bar - p) : strlen(p);
+        if (tlen == nlen && strncmp(p, name, nlen) == 0) return 1;
+        if (!bar) break;
+        p = bar + 1;
+    }
+    return 0;
+}
+
+static void setup_prefab_bones_and_mats(void* inst, void* cv_tf, int32_t cv_layer, void* sh, const char* active_rends) {
     if (g_m_go_get_tf) {
         void* exc = NULL;
         void* itf = s_runtime_invoke(g_m_go_get_tf, inst, NULL, &exc);
@@ -1205,14 +1292,12 @@ static void setup_prefab_bones_and_mats(void* inst, void* cv_tf, int32_t cv_laye
             if (g_m_tf_set_parent) { uint8_t st = 0; void* pa[2] = { cv_tf, &st }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_parent, itf, pa, &e2); }
             Vec3 p0 = {0.0f, 0.0f, 0.0f};
             Quat q0 = {0.0f, 0.0f, 0.0f, 1.0f};
-            Vec3 s1 = {1.0f, 1.0f, 1.0f};
             if (g_m_tf_set_lpos) { void* a1[1] = { &p0 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lpos, itf, a1, &e2); }
             if (g_m_tf_set_lrot) { void* a1[1] = { &q0 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lrot, itf, a1, &e2); }
-            if (g_m_tf_set_lscale) { void* a1[1] = { &s1 }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lscale, itf, a1, &e2); }
-            set_layer_recursive(itf, cv_layer, 0);
+            set_layer_and_active_recursive(itf, cv_layer, 0);
         }
     }
-    if (g_m_go_set_active) { uint8_t on = 1; void* a1[1] = { &on }; void* e2 = NULL; s_runtime_invoke(g_m_go_set_active, inst, a1, &e2); }
+    g_reparent_count = 0;
     if (g_t_skinned_rend && g_m_go_get_comps_children) {
         uint8_t inc = 1; void* a2[2] = { g_t_skinned_rend, &inc }; void* e2 = NULL;
         void* sarr = s_runtime_invoke(g_m_go_get_comps_children, inst, a2, &e2);
@@ -1222,34 +1307,75 @@ static void setup_prefab_bones_and_mats(void* inst, void* cv_tf, int32_t cv_laye
             for (int32_t i = 0; i < slen; i++) remap_smr_bones(sitems[i], &g_bone_map_buf);
         }
     }
-    if (is_unity_obj_alive(sh) && g_t_renderer && g_m_go_get_comps_children && g_m_rend_get_shmats && g_m_rend_set_shmats && g_k_mat && s_array_new) {
+    if (g_m_tf_set_parent) {
+        for (int i = 0; i < g_reparent_count; i++) {
+            if (is_unity_obj_alive(g_reparents[i].child) && is_unity_obj_alive(g_reparents[i].new_parent)) {
+                uint8_t st = 1;
+                void* pa[2] = { g_reparents[i].new_parent, &st };
+                void* e2 = NULL;
+                s_runtime_invoke(g_m_tf_set_parent, g_reparents[i].child, pa, &e2);
+            }
+        }
+    }
+    if (g_t_renderer && g_m_go_get_comps_children) {
         uint8_t inc = 1; void* a2[2] = { g_t_renderer, &inc }; void* e2 = NULL;
         void* rarr = s_runtime_invoke(g_m_go_get_comps_children, inst, a2, &e2);
         if (!e2 && rarr) {
             int32_t rlen = *(const int32_t*)((const uint8_t*)rarr + 0x18);
             void** ritems = (void**)((uint8_t*)rarr + 0x20);
+            int matched = 0;
+            if (active_rends && active_rends[0] && g_m_uobj_get_name) {
+                for (int32_t i = 0; i < rlen; i++) {
+                    void* r = ritems[i];
+                    if (!is_unity_obj_alive(r)) continue;
+                    void* e3 = NULL;
+                    void* ns = s_runtime_invoke(g_m_uobj_get_name, r, NULL, &e3);
+                    if (!e3 && ns) {
+                        char rname[128];
+                        read_il2cpp_str_utf8(ns, rname, sizeof(rname));
+                        if (name_in_pipe_list(rname, active_rends)) matched++;
+                    }
+                }
+            }
             for (int32_t i = 0; i < rlen; i++) {
                 void* r = ritems[i];
                 if (!is_unity_obj_alive(r)) continue;
-                if (g_m_rend_set_en) { uint8_t on = 1; void* ea[1] = { &on }; void* e3 = NULL; s_runtime_invoke(g_m_rend_set_en, r, ea, &e3); }
-                void* e3 = NULL;
-                void* mats = s_runtime_invoke(g_m_rend_get_shmats, r, NULL, &e3);
-                if (e3 || !mats) continue;
-                int32_t mlen = *(const int32_t*)((const uint8_t*)mats + 0x18);
-                if (mlen <= 0 || mlen > 64) continue;
-                void* nm_arr = s_array_new(g_k_mat, (uintptr_t)mlen);
-                if (!nm_arr) continue;
-                void** om = (void**)((uint8_t*)mats + 0x20);
-                void** nm = (void**)((uint8_t*)nm_arr + 0x20);
-                for (int32_t j = 0; j < mlen; j++) nm[j] = clone_mat_android(om[j], sh);
-                void* sa[1] = { nm_arr }; void* e4 = NULL;
-                s_runtime_invoke(g_m_rend_set_shmats, r, sa, &e4);
+                int enable_r = 1;
+                if (matched > 0 && g_m_uobj_get_name) {
+                    void* e3 = NULL;
+                    void* ns = s_runtime_invoke(g_m_uobj_get_name, r, NULL, &e3);
+                    if (!e3 && ns) {
+                        char rname[128];
+                        read_il2cpp_str_utf8(ns, rname, sizeof(rname));
+                        enable_r = name_in_pipe_list(rname, active_rends);
+                    }
+                }
+                if (g_m_rend_set_en) {
+                    uint8_t on = (uint8_t)(enable_r ? 1 : 0);
+                    void* ea[1] = { &on }; void* e3 = NULL;
+                    s_runtime_invoke(g_m_rend_set_en, r, ea, &e3);
+                }
+                if (!enable_r) continue;
+                if (is_unity_obj_alive(sh) && g_m_rend_get_shmats && g_m_rend_set_shmats && g_k_mat && s_array_new) {
+                    void* e3 = NULL;
+                    void* mats = s_runtime_invoke(g_m_rend_get_shmats, r, NULL, &e3);
+                    if (e3 || !mats) continue;
+                    int32_t mlen = *(const int32_t*)((const uint8_t*)mats + 0x18);
+                    if (mlen <= 0 || mlen > 64) continue;
+                    void* nm_arr = s_array_new(g_k_mat, (uintptr_t)mlen);
+                    if (!nm_arr) continue;
+                    void** om = (void**)((uint8_t*)mats + 0x20);
+                    void** nm = (void**)((uint8_t*)nm_arr + 0x20);
+                    for (int32_t j = 0; j < mlen; j++) nm[j] = clone_mat_android(om[j], sh);
+                    void* sa[1] = { nm_arr }; void* e4 = NULL;
+                    s_runtime_invoke(g_m_rend_set_shmats, r, sa, &e4);
+                }
             }
         }
     }
 }
 
-static void apply_prefab_to_player_visual(void* pl, void* prefab_asset) {
+static void apply_prefab_to_player_visual(void* pl, void* prefab_asset, const char* active_rends) {
     if (!is_unity_obj_alive(pl) || !is_unity_obj_alive(prefab_asset) || !g_f_pl_char_visual || !g_m_comp_get_go || !g_m_uobj_inst1) return;
     void* cv = NULL;
     s_field_get(pl, g_f_pl_char_visual, &cv);
@@ -1264,7 +1390,6 @@ static void apply_prefab_to_player_visual(void* pl, void* prefab_asset) {
         if (exc) cv_tf = NULL;
     }
     if (!is_unity_obj_alive(cv_tf)) return;
-
     build_bone_map(cv, &g_bone_map_buf);
     void* sh = find_fallback_shader(cv_go);
     int32_t cv_layer = 0;
@@ -1309,7 +1434,55 @@ static void apply_prefab_to_player_visual(void* pl, void* prefab_asset) {
     }
     g_custom_prefab_go = inst;
     g_custom_prefab_gc = s_gchandle_new ? s_gchandle_new(inst, 0) : 0;
-    setup_prefab_bones_and_mats(inst, cv_tf, cv_layer, sh);
+    setup_prefab_bones_and_mats(inst, cv_tf, cv_layer, sh, active_rends);
+    __atomic_fetch_or(&g_skin_diag, 1u << 2, __ATOMIC_RELAXED);
+}
+
+static void* find_prefab_in_bundle(void* ab, const char* prefab_n) {
+    if (!is_unity_obj_alive(ab) || !g_t_gameobject) return NULL;
+    if (g_m_ab_load_asset && s_string_new && prefab_n && prefab_n[0]) {
+        void* ps = s_string_new(prefab_n);
+        if (ps) {
+            void* la[2] = { ps, g_t_gameobject };
+            void* exc = NULL;
+            void* go = s_runtime_invoke(g_m_ab_load_asset, ab, la, &exc);
+            if (!exc && is_unity_obj_alive(go)) return go;
+        }
+        const char* base = strrchr(prefab_n, '/');
+        if (base && base[1]) {
+            void* bs = s_string_new(base + 1);
+            if (bs) {
+                void* la[2] = { bs, g_t_gameobject };
+                void* exc = NULL;
+                void* go = s_runtime_invoke(g_m_ab_load_asset, ab, la, &exc);
+                if (!exc && is_unity_obj_alive(go)) return go;
+            }
+        }
+    }
+    if (g_m_ab_load_all) {
+        void* aa[1] = { g_t_gameobject };
+        void* exc = NULL;
+        void* arr = s_runtime_invoke(g_m_ab_load_all, ab, aa, &exc);
+        if (!exc && arr) {
+            int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+            void** items = (void**)((uint8_t*)arr + 0x20);
+            void* fallback_go = NULL;
+            for (int32_t i = 0; i < len; i++) {
+                void* go = items[i];
+                if (!is_unity_obj_alive(go)) continue;
+                if (!fallback_go) fallback_go = go;
+                if (g_t_skinned_rend && g_m_go_get_comps_children) {
+                    uint8_t inc = 1;
+                    void* ca[2] = { g_t_skinned_rend, &inc };
+                    void* e2 = NULL;
+                    void* sarr = s_runtime_invoke(g_m_go_get_comps_children, go, ca, &e2);
+                    if (!e2 && sarr && *(const int32_t*)((const uint8_t*)sarr + 0x18) > 0) return go;
+                }
+            }
+            if (fallback_go) return fallback_go;
+        }
+    }
+    return NULL;
 }
 
 static void clear_custom_skin_on_player(void) {
@@ -1369,16 +1542,124 @@ static void clear_custom_skin_on_player(void) {
     g_active_bundle = NULL;
 }
 
-static void tick_character_and_skin_on_main_thread(void) {
-    if (!g_f_wh_instance || !g_f_wh_cur_player) return;
+static void apply_skin_from_args(void* pl, const char* path, const char* prefab_n, const char* mesh_n, const char* tex_n, const char* rends_n) {
+    if (!pl || !path) return;
+    __atomic_store_n(&g_skin_diag, 1u << 0, __ATOMIC_RELAXED);
+    size_t plen = strlen(path);
+    int is_png = (plen > 4 && (strcasecmp(path + plen - 4, ".png") == 0 || strcasecmp(path + plen - 4, ".jpg") == 0 || (plen > 5 && strcasecmp(path + plen - 5, ".jpeg") == 0)));
+    if (is_png) {
+        if (s_array_new && g_k_byte && g_k_tex2d && g_m_tex2d_ctor2 && g_m_img_load && s_object_new) {
+            FILE* fp = fopen(path, "rb");
+            if (fp) {
+                fseek(fp, 0, SEEK_END);
+                long fsz = ftell(fp);
+                fseek(fp, 0, SEEK_SET);
+                if (fsz > 0 && fsz < 16 * 1024 * 1024) {
+                    void* barr = s_array_new(g_k_byte, (uintptr_t)fsz);
+                    if (barr) {
+                        size_t nr = fread((uint8_t*)barr + 0x20, 1, (size_t)fsz, fp);
+                        if (nr == (size_t)fsz) {
+                            void* tex = s_object_new(g_k_tex2d);
+                            if (tex) {
+                                int32_t w = 2, h = 2;
+                                void* cargs[2] = { &w, &h };
+                                void* exc = NULL;
+                                s_runtime_invoke(g_m_tex2d_ctor2, tex, cargs, &exc);
+                                if (!exc) {
+                                    void* largs[2] = { tex, barr };
+                                    void* exc2 = NULL;
+                                    s_runtime_invoke(g_m_img_load, NULL, largs, &exc2);
+                                    if (!exc2 && is_unity_obj_alive(tex)) {
+                                        if (s_gchandle_free && g_custom_tex_gc) { s_gchandle_free(g_custom_tex_gc); g_custom_tex_gc = 0; }
+                                        g_custom_tex_obj = tex;
+                                        if (s_gchandle_new) g_custom_tex_gc = s_gchandle_new(tex, 0);
+                                        apply_tex_to_player_visual(pl, tex);
+                                        __atomic_fetch_or(&g_skin_diag, 1u << 4, __ATOMIC_RELAXED);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                fclose(fp);
+            }
+        }
+    } else if (g_m_ab_load_file && s_string_new) {
+        void* pstr = s_string_new(path);
+        if (pstr) {
+            void* args[1] = { pstr };
+            void* exc = NULL;
+            void* ab = s_runtime_invoke(g_m_ab_load_file, NULL, args, &exc);
+            if (!exc && is_unity_obj_alive(ab)) {
+                __atomic_fetch_or(&g_skin_diag, 1u << 1, __ATOMIC_RELAXED);
+                if (s_gchandle_free && g_active_bundle_gc) { s_gchandle_free(g_active_bundle_gc); g_active_bundle_gc = 0; }
+                g_active_bundle = ab;
+                if (s_gchandle_new) g_active_bundle_gc = s_gchandle_new(ab, 0);
+                void* loaded_go = find_prefab_in_bundle(ab, prefab_n);
+                if (is_unity_obj_alive(loaded_go)) {
+                    apply_prefab_to_player_visual(pl, loaded_go, rends_n);
+                } else {
+                    if (mesh_n && mesh_n[0] && g_m_ab_load_asset && g_t_mesh) {
+                        void* ms = s_string_new(mesh_n);
+                        if (ms) {
+                            void* la[2] = { ms, g_t_mesh };
+                            void* exc2 = NULL;
+                            void* loaded_mesh = s_runtime_invoke(g_m_ab_load_asset, ab, la, &exc2);
+                            if (!exc2 && is_unity_obj_alive(loaded_mesh)) {
+                                if (s_gchandle_free && g_custom_mesh_gc) { s_gchandle_free(g_custom_mesh_gc); g_custom_mesh_gc = 0; }
+                                g_custom_mesh_obj = loaded_mesh;
+                                if (s_gchandle_new) g_custom_mesh_gc = s_gchandle_new(loaded_mesh, 0);
+                                apply_mesh_to_player_visual(pl, loaded_mesh);
+                                __atomic_fetch_or(&g_skin_diag, 1u << 3, __ATOMIC_RELAXED);
+                            }
+                        }
+                    }
+                    if (!(prefab_n && prefab_n[0]) && tex_n && tex_n[0] && g_m_ab_load_asset && g_t_tex2d) {
+                        void* ts = s_string_new(tex_n);
+                        if (ts) {
+                            void* la[2] = { ts, g_t_tex2d };
+                            void* exc2 = NULL;
+                            void* loaded_tex = s_runtime_invoke(g_m_ab_load_asset, ab, la, &exc2);
+                            if (!exc2 && is_unity_obj_alive(loaded_tex)) {
+                                if (s_gchandle_free && g_custom_tex_gc) { s_gchandle_free(g_custom_tex_gc); g_custom_tex_gc = 0; }
+                                g_custom_tex_obj = loaded_tex;
+                                if (s_gchandle_new) g_custom_tex_gc = s_gchandle_new(loaded_tex, 0);
+                                apply_tex_to_player_visual(pl, loaded_tex);
+                                __atomic_fetch_or(&g_skin_diag, 1u << 4, __ATOMIC_RELAXED);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
+static void tick_character_and_skin_on_main_thread(void) {
+    /* Sync v1.1.0 built-in AndroidTouchSettings mode */
+    int sync_bt = 0, bt_val = 0;
+    pthread_mutex_lock(&g_skin_lock);
+    if (g_builtin_touch_req && g_m_ats_set_mode) {
+        sync_bt = 1;
+        bt_val = g_builtin_touch_val;
+        g_builtin_touch_req = 0;
+    }
+    pthread_mutex_unlock(&g_skin_lock);
+    if (sync_bt && g_m_ats_set_mode) {
+        int32_t m = bt_val ? 0 : 2; /* 0=Auto, 2=Off */
+        void* a[1] = { &m };
+        void* exc = NULL;
+        s_runtime_invoke(g_m_ats_set_mode, NULL, a, &exc);
+    }
+
+    if (!g_f_wh_instance || !g_f_wh_cur_player) return;
     int do_look = 0, ch = -1, outf = -1, st = -1;
     int do_clear = 0, do_skin = 0;
     char* path = NULL;
     char* prefab_n = NULL;
     char* mesh_n = NULL;
     char* tex_n = NULL;
-
+    char* rends_n = NULL;
     pthread_mutex_lock(&g_skin_lock);
     if (g_look_req_pending) {
         do_look = 1;
@@ -1397,22 +1678,25 @@ static void tick_character_and_skin_on_main_thread(void) {
         prefab_n = g_skin_req_prefab; g_skin_req_prefab = NULL;
         mesh_n = g_skin_req_mesh; g_skin_req_mesh = NULL;
         tex_n = g_skin_req_tex; g_skin_req_tex = NULL;
+        rends_n = g_skin_req_rends; g_skin_req_rends = NULL;
         g_skin_req_pending = 0;
     }
     pthread_mutex_unlock(&g_skin_lock);
-
-    if (!do_look && !do_clear && !do_skin) return;
 
     void* wh = NULL;
     s_field_static_get(g_f_wh_instance, &wh);
     if (!is_unity_obj_alive(wh)) goto cleanup;
     void* pl = NULL;
     s_field_get(wh, g_f_wh_cur_player, &pl);
-    if (!is_unity_obj_alive(pl)) goto cleanup;
+    if (!is_unity_obj_alive(pl)) {
+        g_last_player_char = -999;
+        goto cleanup;
+    }
 
     if (do_look) {
         if (ch >= 0 && g_m_pl_set_char) {
             clear_custom_skin_on_player();
+            g_skin_is_bound = 0;
             int32_t c = (int32_t)ch;
             int32_t o = (int32_t)(outf >= 0 ? outf : 0);
             void* a[2] = { &c, &o };
@@ -1426,6 +1710,7 @@ static void tick_character_and_skin_on_main_thread(void) {
                 void* ea = NULL;
                 s_runtime_invoke(g_m_pl_init_anim, pl, NULL, &ea);
             }
+            g_last_player_char = -999;
         } else if (outf >= 0 && g_m_pl_set_outfit) {
             int32_t o = (int32_t)outf;
             void* a[1] = { &o };
@@ -1442,101 +1727,48 @@ static void tick_character_and_skin_on_main_thread(void) {
 
     if (do_clear) {
         clear_custom_skin_on_player();
+        g_skin_is_bound = 0;
     }
 
     if (do_skin && path) {
         if (!do_clear) clear_custom_skin_on_player();
-        size_t plen = strlen(path);
-        int is_png = (plen > 4 && (strcasecmp(path + plen - 4, ".png") == 0 || strcasecmp(path + plen - 4, ".jpg") == 0 || (plen > 5 && strcasecmp(path + plen - 5, ".jpeg") == 0)));
-        if (is_png) {
-            if (s_array_new && g_k_byte && g_k_tex2d && g_m_tex2d_ctor2 && g_m_img_load && s_object_new) {
-                FILE* fp = fopen(path, "rb");
-                if (fp) {
-                    fseek(fp, 0, SEEK_END);
-                    long fsz = ftell(fp);
-                    fseek(fp, 0, SEEK_SET);
-                    if (fsz > 0 && fsz < 16 * 1024 * 1024) {
-                        void* barr = s_array_new(g_k_byte, (uintptr_t)fsz);
-                        if (barr) {
-                            size_t nr = fread((uint8_t*)barr + 0x20, 1, (size_t)fsz, fp);
-                            if (nr == (size_t)fsz) {
-                                void* tex = s_object_new(g_k_tex2d);
-                                if (tex) {
-                                    int32_t w = 2, h = 2;
-                                    void* cargs[2] = { &w, &h };
-                                    void* exc = NULL;
-                                    s_runtime_invoke(g_m_tex2d_ctor2, tex, cargs, &exc);
-                                    if (!exc) {
-                                        void* largs[2] = { tex, barr };
-                                        void* exc2 = NULL;
-                                        s_runtime_invoke(g_m_img_load, NULL, largs, &exc2);
-                                        if (!exc2 && is_unity_obj_alive(tex)) {
-                                            if (s_gchandle_free && g_custom_tex_gc) { s_gchandle_free(g_custom_tex_gc); g_custom_tex_gc = 0; }
-                                            g_custom_tex_obj = tex;
-                                            if (s_gchandle_new) g_custom_tex_gc = s_gchandle_new(tex, 0);
-                                            apply_tex_to_player_visual(pl, tex);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    fclose(fp);
-                }
+        apply_skin_from_args(pl, path, prefab_n, mesh_n, tex_n, rends_n);
+        g_skin_is_bound = 0;
+        if (g_f_pl_char) {
+            int32_t cc = -1;
+            s_field_get(pl, g_f_pl_char, &cc);
+            g_last_player_char = (int)cc;
+        }
+    } else if (!do_skin && g_f_pl_char) {
+        int32_t cc = -1;
+        s_field_get(pl, g_f_pl_char, &cc);
+        if (cc >= 0 && cc < MAX_BOUND_CHARS && cc != g_last_player_char) {
+            g_last_player_char = (int)cc;
+            char* bp = NULL; char* bpr = NULL; char* bm = NULL; char* bt = NULL; char* br = NULL;
+            int has_b = 0;
+            pthread_mutex_lock(&g_skin_lock);
+            if (g_bound_skins[cc].enabled && g_bound_skins[cc].path) {
+                has_b = 1;
+                bp = strdup(g_bound_skins[cc].path);
+                bpr = g_bound_skins[cc].prefab ? strdup(g_bound_skins[cc].prefab) : NULL;
+                bm = g_bound_skins[cc].mesh ? strdup(g_bound_skins[cc].mesh) : NULL;
+                bt = g_bound_skins[cc].tex ? strdup(g_bound_skins[cc].tex) : NULL;
+                br = g_bound_skins[cc].rends ? strdup(g_bound_skins[cc].rends) : NULL;
             }
-        } else if (g_m_ab_load_file && g_m_ab_load_asset && s_string_new) {
-            void* pstr = s_string_new(path);
-            if (pstr) {
-                void* args[1] = { pstr };
-                void* exc = NULL;
-                void* ab = s_runtime_invoke(g_m_ab_load_file, NULL, args, &exc);
-                if (!exc && is_unity_obj_alive(ab)) {
-                    if (s_gchandle_free && g_active_bundle_gc) { s_gchandle_free(g_active_bundle_gc); g_active_bundle_gc = 0; }
-                    g_active_bundle = ab;
-                    if (s_gchandle_new) g_active_bundle_gc = s_gchandle_new(ab, 0);
-                    int applied_prefab = 0;
-                    if (prefab_n && prefab_n[0] && g_t_gameobject) {
-                        void* ps = s_string_new(prefab_n);
-                        if (ps) {
-                            void* la[2] = { ps, g_t_gameobject };
-                            void* exc2 = NULL;
-                            void* loaded_go = s_runtime_invoke(g_m_ab_load_asset, ab, la, &exc2);
-                            if (!exc2 && is_unity_obj_alive(loaded_go)) {
-                                apply_prefab_to_player_visual(pl, loaded_go);
-                                applied_prefab = 1;
-                            }
-                        }
-                    }
-                    if (!applied_prefab && tex_n && tex_n[0] && g_t_tex2d) {
-                        void* ts = s_string_new(tex_n);
-                        if (ts) {
-                            void* la[2] = { ts, g_t_tex2d };
-                            void* exc2 = NULL;
-                            void* loaded_tex = s_runtime_invoke(g_m_ab_load_asset, ab, la, &exc2);
-                            if (!exc2 && is_unity_obj_alive(loaded_tex)) {
-                                if (s_gchandle_free && g_custom_tex_gc) { s_gchandle_free(g_custom_tex_gc); g_custom_tex_gc = 0; }
-                                g_custom_tex_obj = loaded_tex;
-                                if (s_gchandle_new) g_custom_tex_gc = s_gchandle_new(loaded_tex, 0);
-                                apply_tex_to_player_visual(pl, loaded_tex);
-                            }
-                        }
-                    }
-                    if (!applied_prefab && mesh_n && mesh_n[0] && g_t_mesh) {
-                        void* ms = s_string_new(mesh_n);
-                        if (ms) {
-                            void* la[2] = { ms, g_t_mesh };
-                            void* exc2 = NULL;
-                            void* loaded_mesh = s_runtime_invoke(g_m_ab_load_asset, ab, la, &exc2);
-                            if (!exc2 && is_unity_obj_alive(loaded_mesh)) {
-                                if (s_gchandle_free && g_custom_mesh_gc) { s_gchandle_free(g_custom_mesh_gc); g_custom_mesh_gc = 0; }
-                                g_custom_mesh_obj = loaded_mesh;
-                                if (s_gchandle_new) g_custom_mesh_gc = s_gchandle_new(loaded_mesh, 0);
-                                apply_mesh_to_player_visual(pl, loaded_mesh);
-                            }
-                        }
-                    }
-                }
+            pthread_mutex_unlock(&g_skin_lock);
+            if (has_b && bp) {
+                clear_custom_skin_on_player();
+                apply_skin_from_args(pl, bp, bpr, bm, bt, br);
+                g_skin_is_bound = 1;
+            } else if (g_skin_is_bound) {
+                clear_custom_skin_on_player();
+                g_skin_is_bound = 0;
             }
+            if (bp) free(bp);
+            if (bpr) free(bpr);
+            if (bm) free(bm);
+            if (bt) free(bt);
+            if (br) free(br);
         }
     }
 
@@ -1545,6 +1777,7 @@ cleanup:
     if (prefab_n) free(prefab_n);
     if (mesh_n) free(mesh_n);
     if (tex_n) free(tex_n);
+    if (rends_n) free(rends_n);
 }
 
 static void mod_tick_on_main_thread(void) {
@@ -2022,23 +2255,26 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeSetPlayerLook(
 
 JNIEXPORT void JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeApplySkinFile(
-        JNIEnv* env, jclass cls, jstring path, jstring prefabName, jstring meshName, jstring texName) {
+        JNIEnv* env, jclass cls, jstring path, jstring prefabName, jstring meshName, jstring texName, jstring activeRends) {
     (void)cls;
     if (!path) return;
     const char* cp = (*env)->GetStringUTFChars(env, path, NULL);
     const char* cpr = prefabName ? (*env)->GetStringUTFChars(env, prefabName, NULL) : NULL;
     const char* cm = meshName ? (*env)->GetStringUTFChars(env, meshName, NULL) : NULL;
     const char* ct = texName ? (*env)->GetStringUTFChars(env, texName, NULL) : NULL;
+    const char* cr = activeRends ? (*env)->GetStringUTFChars(env, activeRends, NULL) : NULL;
     if (cp) {
         pthread_mutex_lock(&g_skin_lock);
         if (g_skin_req_path) free(g_skin_req_path);
         if (g_skin_req_prefab) free(g_skin_req_prefab);
         if (g_skin_req_mesh) free(g_skin_req_mesh);
         if (g_skin_req_tex) free(g_skin_req_tex);
+        if (g_skin_req_rends) free(g_skin_req_rends);
         g_skin_req_path = strdup(cp);
         g_skin_req_prefab = (cpr && cpr[0]) ? strdup(cpr) : NULL;
         g_skin_req_mesh = (cm && cm[0]) ? strdup(cm) : NULL;
         g_skin_req_tex = (ct && ct[0]) ? strdup(ct) : NULL;
+        g_skin_req_rends = (cr && cr[0]) ? strdup(cr) : NULL;
         g_skin_req_pending = 1;
         pthread_mutex_unlock(&g_skin_lock);
     }
@@ -2046,6 +2282,74 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeApplySkinFile(
     if (cpr) (*env)->ReleaseStringUTFChars(env, prefabName, cpr);
     if (cm) (*env)->ReleaseStringUTFChars(env, meshName, cm);
     if (ct) (*env)->ReleaseStringUTFChars(env, texName, ct);
+    if (cr) (*env)->ReleaseStringUTFChars(env, activeRends, cr);
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeSetBoundSkin(
+        JNIEnv* env, jclass cls, jint charId, jstring path, jstring prefabName, jstring meshName, jstring texName, jstring activeRends) {
+    (void)cls;
+    if (charId < 0 || charId >= MAX_BOUND_CHARS) return;
+    const char* cp = path ? (*env)->GetStringUTFChars(env, path, NULL) : NULL;
+    const char* cpr = prefabName ? (*env)->GetStringUTFChars(env, prefabName, NULL) : NULL;
+    const char* cm = meshName ? (*env)->GetStringUTFChars(env, meshName, NULL) : NULL;
+    const char* ct = texName ? (*env)->GetStringUTFChars(env, texName, NULL) : NULL;
+    const char* cr = activeRends ? (*env)->GetStringUTFChars(env, activeRends, NULL) : NULL;
+    pthread_mutex_lock(&g_skin_lock);
+    BoundSkinSlot* s = &g_bound_skins[charId];
+    if (s->path) { free(s->path); s->path = NULL; }
+    if (s->prefab) { free(s->prefab); s->prefab = NULL; }
+    if (s->mesh) { free(s->mesh); s->mesh = NULL; }
+    if (s->tex) { free(s->tex); s->tex = NULL; }
+    if (s->rends) { free(s->rends); s->rends = NULL; }
+    if (cp && cp[0]) {
+        s->enabled = 1;
+        s->path = strdup(cp);
+        s->prefab = (cpr && cpr[0]) ? strdup(cpr) : NULL;
+        s->mesh = (cm && cm[0]) ? strdup(cm) : NULL;
+        s->tex = (ct && ct[0]) ? strdup(ct) : NULL;
+        s->rends = (cr && cr[0]) ? strdup(cr) : NULL;
+    } else {
+        s->enabled = 0;
+    }
+    g_last_player_char = -999;
+    pthread_mutex_unlock(&g_skin_lock);
+    if (cp) (*env)->ReleaseStringUTFChars(env, path, cp);
+    if (cpr) (*env)->ReleaseStringUTFChars(env, prefabName, cpr);
+    if (cm) (*env)->ReleaseStringUTFChars(env, meshName, cm);
+    if (ct) (*env)->ReleaseStringUTFChars(env, texName, ct);
+    if (cr) (*env)->ReleaseStringUTFChars(env, activeRends, cr);
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeClearBoundSkins(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_skin_lock);
+    for (int i = 0; i < MAX_BOUND_CHARS; i++) {
+        if (g_bound_skins[i].path) { free(g_bound_skins[i].path); g_bound_skins[i].path = NULL; }
+        if (g_bound_skins[i].prefab) { free(g_bound_skins[i].prefab); g_bound_skins[i].prefab = NULL; }
+        if (g_bound_skins[i].mesh) { free(g_bound_skins[i].mesh); g_bound_skins[i].mesh = NULL; }
+        if (g_bound_skins[i].tex) { free(g_bound_skins[i].tex); g_bound_skins[i].tex = NULL; }
+        if (g_bound_skins[i].rends) { free(g_bound_skins[i].rends); g_bound_skins[i].rends = NULL; }
+        g_bound_skins[i].enabled = 0;
+    }
+    g_last_player_char = -999;
+    pthread_mutex_unlock(&g_skin_lock);
+}
+
+JNIEXPORT jint JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetSkinDiag(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    return (jint)__atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED);
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeSetUseBuiltInTouch(JNIEnv* env, jclass cls, jboolean useBuiltIn) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_skin_lock);
+    g_builtin_touch_val = useBuiltIn ? 1 : 0;
+    g_builtin_touch_req = 1;
+    pthread_mutex_unlock(&g_skin_lock);
 }
 
 JNIEXPORT jstring JNICALL
