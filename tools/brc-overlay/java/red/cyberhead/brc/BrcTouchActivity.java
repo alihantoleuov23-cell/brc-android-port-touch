@@ -133,6 +133,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native void nativeSetSkinOutfit(int outfitId);
     private static native void nativeClearBoundSkins();
     private static native int nativeGetSkinDiag();
+    private static native String nativeGetSkinError();
     private static native String nativeConvertCbb(String inPath, String outDir);
     private static native void nativeClearSkin();
 
@@ -758,6 +759,10 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     int getSkinDiag() {
         if (!nativeLoaded) return 0;
         try { return nativeGetSkinDiag(); } catch (Throwable ignored) { return 0; }
+    }
+    String getSkinError() {
+        if (!nativeLoaded) return "";
+        try { String r = nativeGetSkinError(); return r != null ? r : ""; } catch (Throwable ignored) { return ""; }
     }
     void applySkinFile(File f, String prefabName, String meshName, String texName, String activeRends, int outfitId) {
         if (f == null || !f.isFile() || !isBridgeReady()) return;

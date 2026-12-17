@@ -1573,28 +1573,39 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         }
 
         int diag = activity.getSkinDiag();
+        String skinErr = activity.getSkinError();
+        final BrcTouchActivity.SkinItem fActiveItem = activeItem;
+        final TextView statusPillTv = M3Ui.statusPill(activity, "", false);
+        final TextView[] activeMetaTvRef = new TextView[1];
+        final String[] activeBaseMetaRef = new String[1];
         if (activeItem != null) {
-            boolean ok = ((diag & 4) != 0) || ((diag & 24) != 0);
-            StringBuilder st = new StringBuilder();
-            st.append(tr("Активен: ", "Active: ")).append(activeItem.label);
+            boolean ok0 = ((diag & 4) != 0) || ((diag & 24) != 0);
+            StringBuilder st0 = new StringBuilder();
+            st0.append(tr("Активен: ", "Active: ")).append(activeItem.label);
             if (diag == 0) {
-                st.append(" • ").append(tr("ожидание загрузки уровня", "waiting for stage load"));
+                st0.append(" • ").append(tr("ожидание загрузки уровня", "waiting for stage load"));
+            } else if (diag == 1) {
+                st0.append(" • ").append(tr("загрузка скина...", "loading skin..."));
             } else {
-                if ((diag & 4) != 0) st.append(" • 3D");
-                if ((diag & 32) != 0) st.append(" • ").append(tr("Материалы", "Materials"));
-                if ((diag & 64) != 0) st.append(" • ").append(tr("Анимация", "Anim"));
-                if ((diag & 128) != 0) st.append(" • ").append(tr("Пропы", "Props"));
-                if ((diag & 256) != 0) st.append(" • !Syms");
-                if ((diag & 512) != 0) st.append(" • !Load");
-                if ((diag & 1024) != 0) st.append(" • !Prefab");
-                if ((diag & 2048) != 0) st.append(" • !Inst");
-                if ((diag & 4096) != 0) st.append(" • !CV");
-                if (!ok && (diag & (256 | 512 | 1024 | 2048 | 4096)) == 0 && (diag & 2) == 0) st.append(" • ").append(tr("ошибка бандла", "bundle error"));
+                if ((diag & 4) != 0) st0.append(" • 3D");
+                if ((diag & 32) != 0) st0.append(" • ").append(tr("Материалы", "Materials"));
+                if ((diag & 64) != 0) st0.append(" • ").append(tr("Анимация", "Anim"));
+                if ((diag & 128) != 0) st0.append(" • ").append(tr("Пропы", "Props"));
+                if ((diag & 256) != 0) st0.append(" • !Syms");
+                if ((diag & 512) != 0) st0.append(" • !Load");
+                if ((diag & 1024) != 0) st0.append(" • !Prefab");
+                if ((diag & 2048) != 0) st0.append(" • !Inst");
+                if ((diag & 4096) != 0) st0.append(" • !CV");
+                if (!ok0 && (diag & (256 | 512 | 1024 | 2048 | 4096)) == 0 && (diag & 2) == 0) st0.append(" • ").append(tr("ошибка бандла", "bundle error"));
+                if (!ok0 && skinErr != null && !skinErr.isEmpty()) st0.append(" (").append(skinErr).append(")");
             }
-            layout.addView(M3Ui.statusPill(activity, st.toString(), ok));
+            statusPillTv.setText(st0.toString());
+            statusPillTv.setTextColor(ok0 ? M3Ui.SUCCESS : M3Ui.onPrimaryContainerColor(activity));
+            statusPillTv.setBackground(M3Ui.roundBg(ok0 ? M3Ui.SUCCESS_CONTAINER : M3Ui.primaryContainerColor(activity), M3Ui.dpF(activity, 999f), M3Ui.dp(activity, 1), ok0 ? 0x448BE2A6 : 0x33FFFFFF));
         } else {
-            layout.addView(M3Ui.statusPill(activity, tr("Стандартный персонаж (скин не выбран)", "Default character (no custom skin)"), false));
+            statusPillTv.setText(tr("Стандартный персонаж (скин не выбран)", "Default character (no custom skin)"));
         }
+        layout.addView(statusPillTv);
 
         layout.addView(M3Ui.sectionHeader(activity, tr("CrewBoom 3D скины (.cbb / .zip)", "CrewBoom 3D Skins (.cbb / .zip)")));
 
@@ -1665,9 +1676,11 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 if (isBundleChk && si.manifestVer < 2) {
                     meta.append(tr(" • !v1 (переимпорт)", " • !v1 (reimport)"));
                 }
+                final String baseMetaStr = meta.toString();
                 if (isAct) {
                     if ((diag & 4) != 0 || (diag & 24) != 0) meta.append(" • 3D OK");
                     else if (diag == 0) meta.append(tr(" • ожидание уровня", " • waiting stage"));
+                    else if (diag == 1) meta.append(tr(" • загрузка...", " • loading..."));
                     else {
                         if ((diag & 256) != 0) meta.append(" • !Syms");
                         if ((diag & 512) != 0) meta.append(" • !Load");
@@ -1675,9 +1688,14 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                         if ((diag & 2048) != 0) meta.append(" • !Inst");
                         if ((diag & 4096) != 0) meta.append(" • !CV");
                         if ((diag & (256 | 512 | 1024 | 2048 | 4096)) == 0) meta.append(" • diag=").append(diag);
+                        if (skinErr != null && !skinErr.isEmpty()) meta.append(" (").append(skinErr).append(")");
                     }
                 }
                 TextView metaTv = M3Ui.captionText(activity, meta.toString());
+                if (isAct) {
+                    activeMetaTvRef[0] = metaTv;
+                    activeBaseMetaRef[0] = baseMetaStr;
+                }
                 metaTv.setPadding(0, 0, 0, M3Ui.dp(activity, 8));
                 card.addView(metaTv);
 
@@ -1788,6 +1806,62 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             .setView(layout)
             .setNegativeButton(tr("Закрыть", "Close"), null)
             .create();
+        if (fActiveItem != null) {
+            final Handler diagH = new Handler(Looper.getMainLooper());
+            final boolean[] aliveFlg = new boolean[] { true };
+            final Runnable diagTick = new Runnable() {
+                @Override public void run() {
+                    if (!aliveFlg[0]) return;
+                    int d = activity.getSkinDiag();
+                    String er = activity.getSkinError();
+                    boolean ok = ((d & 4) != 0) || ((d & 24) != 0);
+                    StringBuilder st = new StringBuilder();
+                    st.append(tr("Активен: ", "Active: ")).append(fActiveItem.label);
+                    if (d == 0) st.append(" • ").append(tr("ожидание загрузки уровня", "waiting for stage load"));
+                    else if (d == 1) st.append(" • ").append(tr("загрузка скина...", "loading skin..."));
+                    else {
+                        if ((d & 4) != 0) st.append(" • 3D");
+                        if ((d & 32) != 0) st.append(" • ").append(tr("Материалы", "Materials"));
+                        if ((d & 64) != 0) st.append(" • ").append(tr("Анимация", "Anim"));
+                        if ((d & 128) != 0) st.append(" • ").append(tr("Пропы", "Props"));
+                        if ((d & 256) != 0) st.append(" • !Syms");
+                        if ((d & 512) != 0) st.append(" • !Load");
+                        if ((d & 1024) != 0) st.append(" • !Prefab");
+                        if ((d & 2048) != 0) st.append(" • !Inst");
+                        if ((d & 4096) != 0) st.append(" • !CV");
+                        if (!ok && (d & (256 | 512 | 1024 | 2048 | 4096)) == 0 && (d & 2) == 0) st.append(" • ").append(tr("ошибка бандла", "bundle error"));
+                        if (!ok && er != null && !er.isEmpty()) st.append(" (").append(er).append(")");
+                    }
+                    statusPillTv.setText(st.toString());
+                    statusPillTv.setTextColor(ok ? M3Ui.SUCCESS : M3Ui.onPrimaryContainerColor(activity));
+                    statusPillTv.setBackground(M3Ui.roundBg(ok ? M3Ui.SUCCESS_CONTAINER : M3Ui.primaryContainerColor(activity), M3Ui.dpF(activity, 999f), M3Ui.dp(activity, 1), ok ? 0x448BE2A6 : 0x33FFFFFF));
+                    if (activeMetaTvRef[0] != null && activeBaseMetaRef[0] != null) {
+                        StringBuilder mb = new StringBuilder(activeBaseMetaRef[0]);
+                        if (ok) mb.append(" • 3D OK");
+                        else if (d == 0) mb.append(tr(" • ожидание уровня", " • waiting stage"));
+                        else if (d == 1) mb.append(tr(" • загрузка...", " • loading..."));
+                        else {
+                            if ((d & 256) != 0) mb.append(" • !Syms");
+                            if ((d & 512) != 0) mb.append(" • !Load");
+                            if ((d & 1024) != 0) mb.append(" • !Prefab");
+                            if ((d & 2048) != 0) mb.append(" • !Inst");
+                            if ((d & 4096) != 0) mb.append(" • !CV");
+                            if ((d & (256 | 512 | 1024 | 2048 | 4096)) == 0) mb.append(" • diag=").append(d);
+                            if (er != null && !er.isEmpty()) mb.append(" (").append(er).append(")");
+                        }
+                        activeMetaTvRef[0].setText(mb.toString());
+                    }
+                    diagH.postDelayed(this, 250L);
+                }
+            };
+            skinDlgRef[0].setOnDismissListener(new DialogInterface.OnDismissListener() {
+                @Override public void onDismiss(DialogInterface dialog) {
+                    aliveFlg[0] = false;
+                    diagH.removeCallbacks(diagTick);
+                }
+            });
+            diagH.postDelayed(diagTick, 250L);
+        }
         skinDlgRef[0].show();
     }
 
