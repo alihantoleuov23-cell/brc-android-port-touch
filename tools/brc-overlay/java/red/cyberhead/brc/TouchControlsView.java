@@ -1584,7 +1584,12 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 if ((diag & 32) != 0) st.append(" • ").append(tr("Материалы", "Materials"));
                 if ((diag & 64) != 0) st.append(" • ").append(tr("Анимация", "Anim"));
                 if ((diag & 128) != 0) st.append(" • ").append(tr("Пропы", "Props"));
-                if ((diag & 2) == 0 && (diag & 24) == 0) st.append(" • ").append(tr("ошибка бандла", "bundle error"));
+                if ((diag & 256) != 0) st.append(" • !Syms");
+                if ((diag & 512) != 0) st.append(" • !Load");
+                if ((diag & 1024) != 0) st.append(" • !Prefab");
+                if ((diag & 2048) != 0) st.append(" • !Inst");
+                if ((diag & 4096) != 0) st.append(" • !CV");
+                if (!ok && (diag & (256 | 512 | 1024 | 2048 | 4096)) == 0 && (diag & 2) == 0) st.append(" • ").append(tr("ошибка бандла", "bundle error"));
             }
             layout.addView(M3Ui.statusPill(activity, st.toString(), ok));
         } else {
@@ -1659,6 +1664,18 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 boolean isBundleChk = (si.file != null && si.file.getName().toLowerCase(Locale.US).endsWith(".bundle"));
                 if (isBundleChk && si.manifestVer < 2) {
                     meta.append(tr(" • !v1 (переимпорт)", " • !v1 (reimport)"));
+                }
+                if (isAct) {
+                    if ((diag & 4) != 0 || (diag & 24) != 0) meta.append(" • 3D OK");
+                    else if (diag == 0) meta.append(tr(" • ожидание уровня", " • waiting stage"));
+                    else {
+                        if ((diag & 256) != 0) meta.append(" • !Syms");
+                        if ((diag & 512) != 0) meta.append(" • !Load");
+                        if ((diag & 1024) != 0) meta.append(" • !Prefab");
+                        if ((diag & 2048) != 0) meta.append(" • !Inst");
+                        if ((diag & 4096) != 0) meta.append(" • !CV");
+                        if ((diag & (256 | 512 | 1024 | 2048 | 4096)) == 0) meta.append(" • diag=").append(diag);
+                    }
                 }
                 TextView metaTv = M3Ui.captionText(activity, meta.toString());
                 metaTv.setPadding(0, 0, 0, M3Ui.dp(activity, 8));

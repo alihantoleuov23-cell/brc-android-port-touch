@@ -917,6 +917,11 @@ static void parse_crewboom_cab(
  free(objs);
 }
 
+typedef struct{char* key;uint8_t info[20];}AbContEnt;
+static int ab_cont_cmp(const void* a,const void* b){
+ const AbContEnt* ea=(const AbContEnt*)a,*eb=(const AbContEnt*)b;
+ return strcmp(ea->key,eb->key);
+}
 static int patch_assetbundle_container(const uint8_t* o,uint32_t osz,const ContainerExtra* ex,int n_ex,BB* nd,uint32_t* nbsz){
  if(n_ex<=0||osz<16u)return 0;
  size_t op=0;
@@ -924,19 +929,50 @@ static int patch_assetbundle_container(const uint8_t* o,uint32_t osz,const Conta
  uint32_t plc=rd32l(o+op);op+=4u+(size_t)plc*12u;
  if(op+4u>osz)return 0;
  size_t cc_off=op;uint32_t cc=rd32l(o+op);op+=4u;
- for(uint32_t k=0;k<cc;k++){if(rd_unity_str(o,osz,&op,NULL,0)!=0||op+20u>osz)return 0;op+=20u;}
- size_t ins_off=op;
- size_t bb0=nd->len;
- bb_add(nd,o,ins_off);
- wr32l(nd->d+bb0+cc_off,cc+(uint32_t)n_ex);
- for(int i=0;i<n_ex;i++){
-  uint32_t kl=(uint32_t)strlen(ex[i].key);
-  bb32l(nd,kl);
-  bb_add(nd,ex[i].key,kl);
-  size_t pad=aln4(kl)-kl;if(pad)bb_add(nd,NULL,pad);
-  bb32l(nd,0u);bb32l(nd,0u); /* preloadIndex, preloadSize */
-  bb32l(nd,0u);bbi64l(nd,ex[i].pid); /* PPtr(fileID=0, pathID) */
+ size_t max_tot=(size_t)cc+(size_t)n_ex;
+ if(max_tot>65535u)return 0;
+ AbContEnt* arr=calloc(max_tot?max_tot:1u,sizeof(AbContEnt));
+ if(!arr)return 0;
+ size_t tot=0;int bad=0;
+ for(uint32_t k=0;k<cc;k++){
+  if(op+4u>osz){bad=1;break;}
+  uint32_t kl=rd32l(o+op);op+=4u;
+  if(kl>65535u||op+aln4(kl)+20u>osz){bad=1;break;}
+  char* ks=malloc((size_t)kl+1u);
+  if(!ks){bad=1;break;}
+  if(kl)memcpy(ks,o+op,kl);
+  ks[kl]='\0';
+  op+=aln4(kl);
+  arr[tot].key=ks;
+  memcpy(arr[tot].info,o+op,20u);
+  op+=20u;tot++;
  }
+ if(bad){for(size_t i=0;i<tot;i++)free(arr[i].key);free(arr);return 0;}
+ size_t ins_off=op;
+ for(int i=0;i<n_ex;i++){
+  int dup=0;
+  for(size_t j=0;j<tot;j++){if(strcmp(arr[j].key,ex[i].key)==0){dup=1;break;}}
+  if(dup)continue;
+  arr[tot].key=strdup(ex[i].key);
+  if(!arr[tot].key){for(size_t j=0;j<tot;j++)free(arr[j].key);free(arr);return 0;}
+  memset(arr[tot].info,0,20u);
+  wr32l(arr[tot].info+12u,(uint32_t)ex[i].pid);
+  wr32l(arr[tot].info+16u,(uint32_t)((uint64_t)ex[i].pid>>32));
+  tot++;
+ }
+ if(tot>1u)qsort(arr,tot,sizeof(AbContEnt),ab_cont_cmp);
+ size_t bb0=nd->len;
+ bb_add(nd,o,cc_off);
+ bb32l(nd,(uint32_t)tot);
+ for(size_t i=0;i<tot;i++){
+  uint32_t kl=(uint32_t)strlen(arr[i].key);
+  bb32l(nd,kl);
+  bb_add(nd,arr[i].key,kl);
+  size_t pad=aln4(kl)-kl;if(pad)bb_add(nd,NULL,pad);
+  bb_add(nd,arr[i].info,20u);
+  free(arr[i].key);
+ }
+ free(arr);
  if(ins_off<osz)bb_add(nd,o+ins_off,osz-ins_off);
  *nbsz=(uint32_t)(nd->len-bb0);
  return 1;

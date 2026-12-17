@@ -490,6 +490,7 @@ static void* g_applied_cv = NULL;
 static int g_applied_cc = -999;
 static int g_applied_outfit = -1;
 static uint32_t g_applied_skin_gen = 0;
+static int g_skin_apply_failed = 0;
 static char g_applied_skin_path[1024] = {0};
 
 #define MAX_BOUND_CHARS 32
@@ -2941,20 +2942,33 @@ static void setup_prefab_on_cv(void* cv, void* inst, void* cv_tf, int32_t cv_lay
 }
 
 static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset, const SkinManifest* man, int outfit_idx, const char* active_rends) {
-    if (!is_unity_obj_alive(pl) || !is_unity_obj_alive(prefab_asset) || !g_f_pl_char_visual || !g_m_comp_get_go || !g_m_uobj_inst1) return;
+    if (!is_unity_obj_alive(pl) || !is_unity_obj_alive(prefab_asset)) return;
+    if (!g_f_pl_char_visual || !g_m_comp_get_go || !g_m_uobj_inst1) {
+        __atomic_fetch_or(&g_skin_diag, 1u << 8, __ATOMIC_RELAXED);
+        return;
+    }
     void* cv = NULL;
     s_field_get(pl, g_f_pl_char_visual, &cv);
-    if (!is_unity_obj_alive(cv)) return;
+    if (!is_unity_obj_alive(cv)) {
+        __atomic_fetch_or(&g_skin_diag, 1u << 12, __ATOMIC_RELAXED);
+        return;
+    }
     void* exc = NULL;
     void* cv_go = s_runtime_invoke(g_m_comp_get_go, cv, NULL, &exc);
-    if (exc || !is_unity_obj_alive(cv_go)) return;
+    if (exc || !is_unity_obj_alive(cv_go)) {
+        __atomic_fetch_or(&g_skin_diag, 1u << 12, __ATOMIC_RELAXED);
+        return;
+    }
     void* cv_tf = NULL;
     if (g_f_cv_tf) s_field_get(cv, g_f_cv_tf, &cv_tf);
     if (!is_unity_obj_alive(cv_tf) && g_m_comp_get_tf) {
         exc = NULL; cv_tf = s_runtime_invoke(g_m_comp_get_tf, cv, NULL, &exc);
         if (exc) cv_tf = NULL;
     }
-    if (!is_unity_obj_alive(cv_tf)) return;
+    if (!is_unity_obj_alive(cv_tf)) {
+        __atomic_fetch_or(&g_skin_diag, 1u << 12, __ATOMIC_RELAXED);
+        return;
+    }
     build_bone_map(cv, &g_bone_map_buf);
     void* sh_ambient = find_fallback_shader(cv_go);
     void* sh_cutoff = find_shader_by_name("Reptile/celShaderAlphaCutoff");
@@ -3003,6 +3017,7 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
     exc = NULL;
     void* inst = s_runtime_invoke(g_m_uobj_inst1, NULL, ia, &exc);
     if (exc || !is_unity_obj_alive(inst)) {
+        __atomic_fetch_or(&g_skin_diag, 1u << 11, __ATOMIC_RELAXED);
         if (g_m_rend_set_en) {
             for (int i = 0; i < g_orig_rend_count; i++) {
                 if (is_unity_obj_alive(g_orig_rends[i])) {
@@ -3044,12 +3059,69 @@ static void* load_prefab_asset(void* ab, const char* key) {
     return NULL;
 }
 
+static int go_key_matches_name(const char* go_name, const char* key) {
+    if (!go_name || !go_name[0] || !key || !key[0]) return 0;
+    const char* sl = strrchr(key, '/');
+    const char* base = (sl && sl[1]) ? (sl + 1) : key;
+    size_t bl = strlen(base);
+    if (bl > 7u && strcasecmp(base + bl - 7u, ".prefab") == 0) bl -= 7u;
+    return (strlen(go_name) == bl && strncasecmp(go_name, base, bl) == 0);
+}
+
 static void* find_prefab_in_bundle(void* ab, const char* prefab_n, const SkinManifest* man) {
     void* go = load_prefab_asset(ab, prefab_n);
     if (is_unity_obj_alive(go)) return go;
     if (man && man->valid && man->primary_prefab[0] && (!prefab_n || strcmp(man->primary_prefab, prefab_n) != 0)) {
         go = load_prefab_asset(ab, man->primary_prefab);
         if (is_unity_obj_alive(go)) return go;
+    }
+    if (g_m_ab_load_all && g_t_gameobject) {
+        void* aa[1] = { g_t_gameobject };
+        void* exc = NULL;
+        void* arr = s_runtime_invoke(g_m_ab_load_all, ab, aa, &exc);
+        if (!exc && arr) {
+            int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+            void** items = (void**)((uint8_t*)arr + 0x20);
+            void* best_anim = NULL;
+            void* best_smr = NULL;
+            void* first_go = NULL;
+            for (int32_t i = 0; i < len && i < 256; i++) {
+                void* g = items[i];
+                if (!is_unity_obj_alive(g)) continue;
+                if (!first_go) first_go = g;
+                if (g_m_uobj_get_name) {
+                    void* e2 = NULL;
+                    void* ns = s_runtime_invoke(g_m_uobj_get_name, g, NULL, &e2);
+                    if (!e2 && ns) {
+                        char gname[128];
+                        read_il2cpp_str_utf8(ns, gname, sizeof(gname));
+                        if (go_key_matches_name(gname, prefab_n) ||
+                            (man && man->valid && go_key_matches_name(gname, man->primary_prefab))) {
+                            return g;
+                        }
+                    }
+                }
+                if (!best_anim && g_t_skinned_rend && g_m_go_get_comps_children) {
+                    uint8_t inc = 1;
+                    void* ra[2] = { g_t_skinned_rend, &inc };
+                    void* e3 = NULL;
+                    void* rarr = s_runtime_invoke(g_m_go_get_comps_children, g, ra, &e3);
+                    int has_smr = (!e3 && rarr && *(const int32_t*)((const uint8_t*)rarr + 0x18) > 0);
+                    if (has_smr) {
+                        if (!best_smr) best_smr = g;
+                        if (g_t_animator && g_m_go_get_comp) {
+                            void* ga[1] = { g_t_animator };
+                            void* e4 = NULL;
+                            void* anim = s_runtime_invoke(g_m_go_get_comp, g, ga, &e4);
+                            if (!e4 && is_unity_obj_alive(anim)) best_anim = g;
+                        }
+                    }
+                }
+            }
+            if (best_anim) return best_anim;
+            if (best_smr) return best_smr;
+            if (first_go) return first_go;
+        }
     }
     return NULL;
 }
@@ -3181,6 +3253,7 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
                 if (is_unity_obj_alive(loaded_go)) {
                     apply_prefab_to_player_visual(pl, ab, loaded_go, &g_active_manifest, outfit_idx, rends_n);
                 } else {
+                    __atomic_fetch_or(&g_skin_diag, 1u << 10, __ATOMIC_RELAXED);
                     if (mesh_n && mesh_n[0] && g_m_ab_load_asset && g_t_mesh) {
                         void* ms = s_string_new(mesh_n);
                         if (ms) {
@@ -3212,8 +3285,12 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
                         }
                     }
                 }
+            } else {
+                __atomic_fetch_or(&g_skin_diag, 1u << 9, __ATOMIC_RELAXED);
             }
         }
+    } else if (!is_png) {
+        __atomic_fetch_or(&g_skin_diag, 1u << 8, __ATOMIC_RELAXED);
     }
 }
 
@@ -3314,6 +3391,7 @@ static void tick_character_and_skin_on_main_thread(void) {
         g_applied_pl = NULL;
         g_applied_cv = NULL;
         g_applied_cc = -999;
+        g_skin_apply_failed = 0;
         return;
     }
 
@@ -3362,6 +3440,7 @@ static void tick_character_and_skin_on_main_thread(void) {
         if (ch >= 0 && g_m_pl_set_char) {
             clear_custom_skin_on_player();
             g_skin_is_bound = 0;
+            g_skin_apply_failed = 0;
             if (!do_skin) {
                 pthread_mutex_lock(&g_skin_lock);
                 g_manual_skin_active = 0;
@@ -3410,6 +3489,7 @@ static void tick_character_and_skin_on_main_thread(void) {
     if (do_clear) {
         clear_custom_skin_on_player();
         g_skin_is_bound = 0;
+        g_skin_apply_failed = 0;
         pthread_mutex_lock(&g_skin_lock);
         g_manual_skin_active = 0;
         if (g_manual_skin_path) { free(g_manual_skin_path); g_manual_skin_path = NULL; }
@@ -3443,7 +3523,9 @@ static void tick_character_and_skin_on_main_thread(void) {
         g_manual_skin_active = 1;
         pthread_mutex_unlock(&g_skin_lock);
 
+        g_skin_apply_failed = 0;
         apply_skin_from_args(pl, path, prefab_n, mesh_n, tex_n, rends_n, req_outfit);
+        g_skin_apply_failed = (is_unity_obj_alive(g_custom_prefab_go) || is_unity_obj_alive(g_custom_tex_obj) || is_unity_obj_alive(g_custom_mesh_obj)) ? 0 : 1;
         g_skin_is_bound = 0;
         g_applied_pl = pl;
         g_applied_cv = cv;
@@ -3460,7 +3542,9 @@ static void tick_character_and_skin_on_main_thread(void) {
         }
         if (g_manual_skin_active) {
         int custom_alive = is_unity_obj_alive(g_custom_prefab_go) || is_unity_obj_alive(g_custom_tex_obj) || is_unity_obj_alive(g_custom_mesh_obj);
-        if (pl != g_applied_pl || cv != g_applied_cv || desired_outfit != g_applied_outfit || cur_gen != g_applied_skin_gen || !custom_alive) {
+        int manual_changed = (pl != g_applied_pl || cv != g_applied_cv || desired_outfit != g_applied_outfit || cur_gen != g_applied_skin_gen);
+        if (manual_changed) g_skin_apply_failed = 0;
+        if (manual_changed || (!custom_alive && !g_skin_apply_failed)) {
             char* mp = NULL; char* mpr = NULL; char* mm = NULL; char* mt = NULL; char* mr = NULL;
             int mo = 0;
             pthread_mutex_lock(&g_skin_lock);
@@ -3480,6 +3564,7 @@ static void tick_character_and_skin_on_main_thread(void) {
                     clear_custom_skin_on_player();
                     apply_skin_from_args(pl, mp, mpr, mm, mt, mr, mo);
                 }
+                g_skin_apply_failed = (is_unity_obj_alive(g_custom_prefab_go) || is_unity_obj_alive(g_custom_tex_obj) || is_unity_obj_alive(g_custom_mesh_obj)) ? 0 : 1;
                 g_applied_pl = pl;
                 g_applied_cv = cv;
                 g_applied_cc = (int)cc;
@@ -3501,9 +3586,10 @@ static void tick_character_and_skin_on_main_thread(void) {
         pthread_mutex_unlock(&g_skin_lock);
 
         int custom_alive = is_unity_obj_alive(g_custom_prefab_go) || is_unity_obj_alive(g_custom_tex_obj) || is_unity_obj_alive(g_custom_mesh_obj);
-        int need_update = (pl != g_applied_pl || cv != g_applied_cv || (int)cc != g_applied_cc ||
-                           slot_outfit != g_applied_outfit || cur_gen != g_applied_skin_gen ||
-                           (has_bound && !custom_alive));
+        int bound_changed = (pl != g_applied_pl || cv != g_applied_cv || (int)cc != g_applied_cc ||
+                             slot_outfit != g_applied_outfit || cur_gen != g_applied_skin_gen);
+        if (bound_changed) g_skin_apply_failed = 0;
+        int need_update = bound_changed || (has_bound && !custom_alive && !g_skin_apply_failed);
         if (need_update) {
             char* bp = NULL; char* bpr = NULL; char* bm = NULL; char* bt = NULL; char* br = NULL;
             int has_b = 0;
@@ -3527,10 +3613,14 @@ static void tick_character_and_skin_on_main_thread(void) {
                     clear_custom_skin_on_player();
                     apply_skin_from_args(pl, bp, bpr, bm, bt, br, bo);
                 }
+                g_skin_apply_failed = (is_unity_obj_alive(g_custom_prefab_go) || is_unity_obj_alive(g_custom_tex_obj) || is_unity_obj_alive(g_custom_mesh_obj)) ? 0 : 1;
                 g_skin_is_bound = 1;
             } else if (g_skin_is_bound) {
                 clear_custom_skin_on_player();
                 g_skin_is_bound = 0;
+                g_skin_apply_failed = 0;
+            } else {
+                g_skin_apply_failed = 0;
             }
             g_applied_pl = pl;
             g_applied_cv = cv;
