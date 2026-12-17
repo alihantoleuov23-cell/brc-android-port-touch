@@ -144,6 +144,7 @@ public class TouchControlsView extends View {
         int mouseBtn;
         int vAction;
         int pid = -1;
+        String hint;
 
         Btn(String label, float nx, float ny, float scale, int keyCode, int mouseBtn, int vAction) {
             this.label = label;
@@ -153,8 +154,29 @@ public class TouchControlsView extends View {
             this.keyCode = keyCode;
             this.mouseBtn = mouseBtn;
             this.vAction = vAction;
+            updateHint();
         }
-
+        void updateHint() {
+            String k = null;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                k = null;
+            } else if (keyCode == KeyEvent.KEYCODE_SPACE) k = "Space";
+            else if (keyCode == KeyEvent.KEYCODE_ENTER) k = "Enter";
+            else if (keyCode == KeyEvent.KEYCODE_ESCAPE) k = "Esc";
+            else if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT) k = "Shift";
+            else if (keyCode == KeyEvent.KEYCODE_CTRL_LEFT || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT) k = "Ctrl";
+            else if (keyCode == KeyEvent.KEYCODE_ALT_LEFT || keyCode == KeyEvent.KEYCODE_ALT_RIGHT) k = "Alt";
+            else if (keyCode == KeyEvent.KEYCODE_TAB) k = "Tab";
+            else if (keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z) k = String.valueOf((char) ('A' + keyCode - KeyEvent.KEYCODE_A));
+            else if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) k = String.valueOf((char) ('0' + keyCode - KeyEvent.KEYCODE_0));
+            else if (mouseBtn == MotionEvent.BUTTON_PRIMARY) k = "M1";
+            else if (mouseBtn == MotionEvent.BUTTON_SECONDARY) k = "M2";
+            else if (mouseBtn == MotionEvent.BUTTON_TERTIARY) k = "M3";
+            else if (mouseBtn == MotionEvent.BUTTON_BACK) k = "M4";
+            if (k != null && label != null && k.equalsIgnoreCase(label.trim())) k = null;
+            this.hint = k;
+        }
         float cx(int w) { return nx * w; }
         float cy(int h) { return ny * h; }
         float r(float u) { return u * 0.54f * scale; }
@@ -179,6 +201,7 @@ public class TouchControlsView extends View {
     private final Paint padStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint padTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 private final Paint btnBgPaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnActivePaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnStrokePaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnKnobPaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnKnobRingPaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnTextPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+private final Paint badgeBgPaint=new Paint(Paint.ANTI_ALIAS_FLAG),badgeTextPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF padToggleRect = new RectF();
     private final RectF skipBtnRect = new RectF();
@@ -203,8 +226,8 @@ private final RectF btnOptRect = new RectF();
     private int titlePid = -1;
 private int uiAlphaPct=100,vibeStrength=45,lastHudFps=-2,lastHudRam=-1;
 private final Vibrator vibrator;
-private float btnGlobalScale=1.52f,cachedFpsW=0f,cachedRamW=0f,cachedHudOff=0f,lastHudFree=-1f,lastHudTot=-1f;
-private boolean btnOptPreview=false;
+private float btnGlobalScale=1.18f,cachedFpsW=0f,cachedRamW=0f,cachedHudOff=0f,lastHudFree=-1f,lastHudTot=-1f;
+private boolean btnOptPreview=false,showKeyHints=true;
 private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
 
     private int viewW = 1, viewH = 1;
@@ -400,6 +423,7 @@ btnBgPaint.setStyle(Paint.Style.FILL);btnActivePaint.setStyle(Paint.Style.FILL);
 btnStrokePaint.setStyle(Paint.Style.STROKE);btnKnobPaint.setStyle(Paint.Style.FILL);
 btnKnobRingPaint.setStyle(Paint.Style.STROKE);
 btnTextPaint.setTextAlign(Paint.Align.CENTER);btnTextPaint.setFakeBoldText(true);
+badgeBgPaint.setStyle(Paint.Style.FILL);badgeTextPaint.setTextAlign(Paint.Align.CENTER);badgeTextPaint.setFakeBoldText(true);
 applyBtnStyle();
 }
 private void applyBtnStyle(){
@@ -410,6 +434,8 @@ btnStrokePaint.setColor((Math.round(0x99*a)<<24)|0xFFFFFF);
 btnKnobPaint.setColor((Math.round(0x99*a)<<24)|0xE8F2FF);
 btnKnobRingPaint.setColor((Math.round(0xDD*a)<<24)|0xFFFFFF);
 btnTextPaint.setColor((Math.round(0xEE*a)<<24)|0xFFFFFF);
+badgeBgPaint.setColor((Math.round(0xCC*a)<<24)|0x0E141D);
+badgeTextPaint.setColor((Math.round(0xEE*a)<<24)|0xFFFFFF);
 btnTextPaint.setTextSize(unit*0.24f*clamp(btnGlobalScale,0.65f,1.35f));
 }
 private void vibrateBtn(int str){
@@ -581,9 +607,10 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
         camBoost = 1.90f;
         camInvertY = false;
         hybridUseStick = false;
-        btnGlobalScale = 1.52f;
+        btnGlobalScale = 1.18f;
         uiAlphaPct = 100;
         vibeStrength = 45;
+        showKeyHints = true;
         applyBtnStyle();
 
         buttons.add(new Btn("\u25B2", 0.114f, 0.275f, 0.85f, KeyEvent.KEYCODE_DPAD_UP, 0, BrcTouchActivity.BTN_PHONE_UP));
@@ -627,7 +654,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             root.put("hybridUseStick", hybridUseStick);
             root.put("aspectIdx", aspectIdx);
             root.put("renderScalePct", renderScalePct);
-            root.put("stretchDisplay", stretchDisplay);root.put("btnGlobalScale",btnGlobalScale);root.put("uiAlphaPct",uiAlphaPct);root.put("vibeStrength",vibeStrength);
+            root.put("stretchDisplay", stretchDisplay);root.put("btnGlobalScale",btnGlobalScale);root.put("uiAlphaPct",uiAlphaPct);root.put("vibeStrength",vibeStrength);root.put("showKeyHints",showKeyHints);
             JSONArray arr = new JSONArray();
             for (Btn b : buttons) {
                 JSONObject o = new JSONObject();
@@ -673,7 +700,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             hybridUseStick = root.optBoolean("hybridUseStick", false);
             aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_COUNT - 1);
             renderScalePct = clampInt(root.optInt("renderScalePct", 100), 25, 100);
-            stretchDisplay = root.optBoolean("stretchDisplay", false);btnGlobalScale=clamp((float)root.optDouble("btnGlobalScale",1.52),0.5f,1.8f);uiAlphaPct=clampInt(root.optInt("uiAlphaPct",100),15,100);vibeStrength=clampInt(root.optInt("vibeStrength",45),0,100);applyBtnStyle();
+            stretchDisplay = root.optBoolean("stretchDisplay", false);btnGlobalScale=clamp((float)root.optDouble("btnGlobalScale",1.18),0.5f,1.8f);uiAlphaPct=clampInt(root.optInt("uiAlphaPct",100),15,100);vibeStrength=clampInt(root.optInt("vibeStrength",45),0,100);showKeyHints=root.optBoolean("showKeyHints",true);applyBtnStyle();
             modFov = (float) root.optDouble("modFov", 0.0);
             modSpeedMult = clamp((float) root.optDouble("modSpeedMult", 1.0), 1.0f, 2.5f);
             modJumpMult = clamp((float) root.optDouble("modJumpMult", 1.0), 1.0f, 2.0f);
@@ -931,6 +958,15 @@ canvas.drawRoundRect(btnOptRect,18f,18f,bgPaint);canvas.drawRoundRect(btnOptRect
             canvas.drawCircle(cx, cy, r, down?btnActivePaint:fill);
             canvas.drawCircle(cx, cy, r, st);
             drawCenteredText(canvas,b.label,cx,cy,btnTextPaint);
+            if (showKeyHints && b.hint != null) {
+                float br = Math.max(unit * 0.17f, r * 0.34f);
+                float bx = cx - r * 0.72f, by = cy + r * 0.72f;
+                canvas.drawCircle(bx, by, br, badgeBgPaint);
+                canvas.drawCircle(bx, by, br, st);
+                int hl = b.hint.length();
+                badgeTextPaint.setTextSize(br * (hl <= 2 ? 0.90f : (hl <= 4 ? 0.62f : 0.48f)));
+                drawCenteredText(canvas, b.hint, bx, by, badgeTextPaint);
+            }
         }
     }
 
@@ -1865,7 +1901,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
     }
 
 private void showBtnOptionsDialog(){
-final float oS=btnGlobalScale;final int oA=uiAlphaPct,oV=vibeStrength;
+final float oS=btnGlobalScale;final int oA=uiAlphaPct,oV=vibeStrength; final boolean oH=showKeyHints;
 btnOptPreview=true;invalidate();
 LinearLayout l=new LinearLayout(activity);l.setOrientation(LinearLayout.VERTICAL);
 int p=(int)(unit*0.28f);l.setPadding(p,p,p,p);
@@ -1875,6 +1911,9 @@ sS.setMax(130);sS.setProgress(clampInt(Math.round(oS*100f)-50,0,130));
 sA.setMax(85);sA.setProgress(clampInt(oA-15,0,85));
 sV.setMax(100);sV.setProgress(oV);
 for(View v:new View[]{tS,sS,tA,sA,tV,sV}){if(v instanceof TextView)((TextView)v).setTextColor(-1);l.addView(v);}
+final CheckBox cbH=new CheckBox(activity);cbH.setText(tr("Подсказки клавиш (кружок)","Key Badges (mini circle)"));cbH.setTextColor(-1);cbH.setChecked(oH);
+cbH.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener(){@Override public void onCheckedChanged(CompoundButton b,boolean c){showKeyHints=c;invalidate();}});
+l.addView(cbH);
 final Runnable txt=new Runnable(){@Override public void run(){
 tS.setText(tr("Размер кнопок: ","Button Size: ")+(50+sS.getProgress())+"%");
 tA.setText(tr("Прозрачность: ","Opacity: ")+(15+sA.getProgress())+"%");
@@ -1891,14 +1930,14 @@ applyBtnStyle();txt.run();invalidate();
 };
 sS.setOnSeekBarChangeListener(ls);sA.setOnSeekBarChangeListener(ls);sV.setOnSeekBarChangeListener(ls);
 ScrollView sv=new ScrollView(activity);sv.addView(l);
-final Runnable rst=new Runnable(){@Override public void run(){btnGlobalScale=oS;uiAlphaPct=oA;vibeStrength=oV;btnOptPreview=false;applyBtnStyle();invalidate();}};
+final Runnable rst=new Runnable(){@Override public void run(){btnGlobalScale=oS;uiAlphaPct=oA;vibeStrength=oV;showKeyHints=oH;btnOptPreview=false;applyBtnStyle();invalidate();}};
 new AlertDialog.Builder(activity,android.R.style.Theme_DeviceDefault_Dialog_Alert)
 .setTitle(tr("Кнопки и вибрация","Buttons & Haptics")).setView(sv)
 .setPositiveButton(tr("Сохранить","Save"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){
-btnGlobalScale=(50+sS.getProgress())/100f;uiAlphaPct=15+sA.getProgress();vibeStrength=sV.getProgress();btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
+btnGlobalScale=(50+sS.getProgress())/100f;uiAlphaPct=15+sA.getProgress();vibeStrength=sV.getProgress();showKeyHints=cbH.isChecked();btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
 }})
 .setNeutralButton(tr("Сброс","Reset"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){
-btnGlobalScale=1.52f;uiAlphaPct=100;vibeStrength=45;btnOptPreview=false;applyBtnStyle();saveLayout();invalidate();
+btnGlobalScale=1.18f;uiAlphaPct=100;vibeStrength=45;btnOptPreview=false;showKeyHints=true;applyBtnStyle();saveLayout();invalidate();
 }})
 .setNegativeButton(tr("Отмена","Cancel"),new DialogInterface.OnClickListener(){@Override public void onClick(DialogInterface d,int w){rst.run();}})
 .setOnCancelListener(new DialogInterface.OnCancelListener(){@Override public void onCancel(DialogInterface d){rst.run();}}).show();
@@ -2096,6 +2135,7 @@ private void showCamSensDialog() {
                     String lbl = labelInput.getText().toString().trim();
                     if (!lbl.isEmpty()) b.label = lbl;
                     b.scale = (50 + sizeSeek.getProgress()) / 100f;
+                    b.updateHint();
                     saveLayout();
                     invalidate();
                 }
