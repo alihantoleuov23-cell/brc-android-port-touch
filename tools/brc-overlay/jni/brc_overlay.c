@@ -151,7 +151,15 @@ static void* g_m_smr_set_mesh = NULL;
 static void* g_m_ab_load_file = NULL;
 static void* g_m_ab_load_asset = NULL;
 static void* g_m_ab_load_all = NULL;
+static void* g_m_ats_get_mode = NULL;
 static void* g_m_ats_set_mode = NULL;
+static void* g_f_ato_instance = NULL;
+static void* g_m_ato_set_orbit = NULL;
+static void* g_f_atoui_instance = NULL;
+static void* g_f_sbui_instance = NULL;
+static void* g_f_sbui_touch_btn = NULL;
+static void* g_hidden_sbui_touch_btn = NULL;
+static int g_ats_mode_forced = 0;
 static void* g_m_tf_get_parent = NULL;
 static void* g_m_ab_unload = NULL;
 static void* g_m_uobj_inst1 = NULL;
@@ -259,6 +267,7 @@ static VBtnSlot g_vbtns[MAX_VBTNS];
 static int g_vbtn_clear_req = 0;
 static int g_virtual_enabled_req = 0;
 static int g_virtual_enabled_val = 0;
+static int g_virtual_enabled_desired = 0;
 
 /* Pending character / outfit / movestyle / custom skin requests */
 static pthread_mutex_t g_skin_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -274,8 +283,6 @@ static char* g_skin_req_mesh = NULL;
 static char* g_skin_req_tex = NULL;
 static char* g_skin_req_prefab = NULL;
 static char* g_skin_req_rends = NULL;
-static int g_builtin_touch_req = 1;
-static int g_builtin_touch_val = 0; /* 0=suppress v1.1.0 touch, 1=allow Auto */
 static uint32_t g_skin_diag = 0;
 static int g_last_player_char = -999;
 static int g_skin_is_bound = 0;
@@ -556,7 +563,22 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     }
     void* k_ats = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidTouchSettings");
     if (k_ats) {
+        g_m_ats_get_mode = s_class_get_method(k_ats, "get_Mode", 0);
         g_m_ats_set_mode = s_class_get_method(k_ats, "set_Mode", 1);
+    }
+    void* k_ato = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidTouchOverlay");
+    if (k_ato) {
+        g_f_ato_instance = s_class_get_field(k_ato, "s_instance");
+        g_m_ato_set_orbit = s_class_get_method(k_ato, "set_IsTouchCameraOrbitActive", 1);
+    }
+    void* k_atoui = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidTouchOptionsUi");
+    if (k_atoui) {
+        g_f_atoui_instance = s_class_get_field(k_atoui, "s_instance");
+    }
+    void* k_sbui = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidSaveBackupUi");
+    if (k_sbui) {
+        g_f_sbui_instance = s_class_get_field(k_sbui, "s_instance");
+        g_f_sbui_touch_btn = s_class_get_field(k_sbui, "touchButton");
     }
 
     void* k_stats = s_class_from_name(g_asm_csharp_img, "Reptile", "MovementStats");
@@ -734,6 +756,85 @@ static void tick_custom_music_on_main_thread(void) {
     }
 }
 
+static void destroy_component_go(void* comp) {
+    if (!is_unity_obj_alive(comp) || !g_m_comp_get_go) return;
+    void* exc = NULL;
+    void* go = s_runtime_invoke(g_m_comp_get_go, comp, NULL, &exc);
+    if (exc || !is_unity_obj_alive(go)) return;
+    void* dfn = g_m_uobj_destroy_imm1 ? g_m_uobj_destroy_imm1 : g_m_uobj_destroy1;
+    if (dfn) {
+        void* a[1] = { go };
+        void* exc2 = NULL;
+        s_runtime_invoke(dfn, NULL, a, &exc2);
+    } else if (g_m_go_set_active) {
+        uint8_t off = 0;
+        void* a[1] = { &off };
+        void* exc2 = NULL;
+        s_runtime_invoke(g_m_go_set_active, go, a, &exc2);
+    }
+}
+
+static void kill_builtin_v110_touch_on_main_thread(void) {
+    if (!s_runtime_invoke) return;
+    if (g_m_ats_set_mode) {
+        int need_set = !g_ats_mode_forced;
+        if (g_m_ats_get_mode) {
+            void* exc_g = NULL;
+            void* res = s_runtime_invoke(g_m_ats_get_mode, NULL, NULL, &exc_g);
+            if (!exc_g && res) {
+                int32_t cur_m = *(const int32_t*)((const uint8_t*)res + 0x10);
+                if (cur_m != 2) need_set = 1;
+            }
+        }
+        if (need_set) {
+            int32_t m = 2; /* 2=Off */
+            void* a[1] = { &m };
+            void* exc_s = NULL;
+            s_runtime_invoke(g_m_ats_set_mode, NULL, a, &exc_s);
+            g_ats_mode_forced = 1;
+        }
+    }
+    if (g_f_ato_instance && s_field_static_get) {
+        void* ato = NULL;
+        s_field_static_get(g_f_ato_instance, &ato);
+        if (is_unity_obj_alive(ato)) {
+            destroy_component_go(ato);
+            if (g_m_ato_set_orbit) {
+                uint8_t off = 0;
+                void* a[1] = { &off };
+                void* exc_o = NULL;
+                s_runtime_invoke(g_m_ato_set_orbit, NULL, a, &exc_o);
+            }
+        }
+    }
+    if (g_f_atoui_instance && s_field_static_get) {
+        void* atoui = NULL;
+        s_field_static_get(g_f_atoui_instance, &atoui);
+        if (is_unity_obj_alive(atoui)) {
+            destroy_component_go(atoui);
+        }
+    }
+    if (g_f_sbui_instance && g_f_sbui_touch_btn && s_field_static_get && s_field_get && g_m_comp_get_go && g_m_go_set_active) {
+        void* sbui = NULL;
+        s_field_static_get(g_f_sbui_instance, &sbui);
+        if (is_unity_obj_alive(sbui)) {
+            void* tbtn = NULL;
+            s_field_get(sbui, g_f_sbui_touch_btn, &tbtn);
+            if (is_unity_obj_alive(tbtn) && tbtn != g_hidden_sbui_touch_btn) {
+                void* exc = NULL;
+                void* go = s_runtime_invoke(g_m_comp_get_go, tbtn, NULL, &exc);
+                if (!exc && is_unity_obj_alive(go)) {
+                    uint8_t off = 0;
+                    void* a[1] = { &off };
+                    void* exc2 = NULL;
+                    s_runtime_invoke(g_m_go_set_active, go, a, &exc2);
+                    if (!exc2) g_hidden_sbui_touch_btn = tbtn;
+                }
+            }
+        }
+    }
+}
+
 static void vbtn_tick_on_main_thread(void) {
     if (!g_classes_ok || !g_shared_obj || !s_runtime_invoke) return;
     int do_clear = 0, en_req = 0, en_val = 0;
@@ -759,8 +860,16 @@ static void vbtn_tick_on_main_thread(void) {
     }
     pthread_mutex_unlock(&g_vbtn_lock);
 
+    kill_builtin_v110_touch_on_main_thread();
     if (en_req) {
-        uint8_t b = en_val ? 1 : 0;
+        g_virtual_enabled_desired = en_val ? 1 : 0;
+    }
+    uint8_t cur_en = 0;
+    if (g_enabled_field && s_field_get) {
+        s_field_get(g_shared_obj, g_enabled_field, &cur_en);
+    }
+    if (en_req || (cur_en != (uint8_t)g_virtual_enabled_desired)) {
+        uint8_t b = g_virtual_enabled_desired ? 1 : 0;
         if (g_enabled_field && s_field_set) s_field_set(g_shared_obj, g_enabled_field, &b);
         if (g_m_al_set_virtual_active) {
             void* a1[1] = { &b }; void* exc_e = NULL;
@@ -1636,21 +1745,6 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
 }
 
 static void tick_character_and_skin_on_main_thread(void) {
-    /* Sync v1.1.0 built-in AndroidTouchSettings mode */
-    int sync_bt = 0, bt_val = 0;
-    pthread_mutex_lock(&g_skin_lock);
-    if (g_builtin_touch_req && g_m_ats_set_mode) {
-        sync_bt = 1;
-        bt_val = g_builtin_touch_val;
-        g_builtin_touch_req = 0;
-    }
-    pthread_mutex_unlock(&g_skin_lock);
-    if (sync_bt && g_m_ats_set_mode) {
-        int32_t m = bt_val ? 0 : 2; /* 0=Auto, 2=Off */
-        void* a[1] = { &m };
-        void* exc = NULL;
-        s_runtime_invoke(g_m_ats_set_mode, NULL, a, &exc);
-    }
 
     if (!g_f_wh_instance || !g_f_wh_cur_player) return;
     int do_look = 0, ch = -1, outf = -1, st = -1;
@@ -2341,15 +2435,6 @@ JNIEXPORT jint JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeGetSkinDiag(JNIEnv* env, jclass cls) {
     (void)env; (void)cls;
     return (jint)__atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED);
-}
-
-JNIEXPORT void JNICALL
-Java_red_cyberhead_brc_BrcTouchActivity_nativeSetUseBuiltInTouch(JNIEnv* env, jclass cls, jboolean useBuiltIn) {
-    (void)env; (void)cls;
-    pthread_mutex_lock(&g_skin_lock);
-    g_builtin_touch_val = useBuiltIn ? 1 : 0;
-    g_builtin_touch_req = 1;
-    pthread_mutex_unlock(&g_skin_lock);
 }
 
 JNIEXPORT jstring JNICALL

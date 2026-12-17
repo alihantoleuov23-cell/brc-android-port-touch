@@ -107,11 +107,18 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native void nativeSetBoundSkin(int charId, String path, String prefabName, String meshName, String texName, String activeRends);
     private static native void nativeClearBoundSkins();
     private static native int nativeGetSkinDiag();
-    private static native void nativeSetUseBuiltInTouch(boolean useBuiltIn);
     private static native String nativeConvertCbb(String inPath, String outDir);
     private static native void nativeClearSkin();
 
     private TouchControlsView touchOverlay;
+
+    boolean isEnglish() {
+        return touchOverlay != null && touchOverlay.isEnglish();
+    }
+
+    private String tr(String ru, String en) {
+        return isEnglish() ? en : ru;
+    }
     private long createdAtMs = 0L;
     private boolean bridgeConfirmed = false;
     private boolean virtualMouseInit = false;
@@ -196,7 +203,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     void launchSaveExport() {
         List<File> files = listSaveFiles();
         if (files.isEmpty()) {
-            Toast.makeText(this, "Сейвы ещё не созданы (папка SaveData пуста)", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Сейвы ещё не созданы (папка SaveData пуста)", "No saves created yet (SaveData folder is empty)"), Toast.LENGTH_LONG).show();
             return;
         }
         String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
@@ -207,7 +214,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             startActivityForResult(intent, REQ_SAVE_EXPORT);
         } catch (Throwable t) {
-            Toast.makeText(this, "Не удалось открыть выбор файла: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Не удалось открыть выбор файла: ", "Failed to open file picker: ") + t.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -218,7 +225,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             startActivityForResult(intent, REQ_SAVE_IMPORT);
         } catch (Throwable t) {
-            Toast.makeText(this, "Не удалось открыть выбор файла: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Не удалось открыть выбор файла: ", "Failed to open file picker: ") + t.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -260,7 +267,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private void handleSaveExport(Uri uri) {
         List<File> files = listSaveFiles();
         if (files.isEmpty()) {
-            Toast.makeText(this, "Нет файлов для экспорта", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("Нет файлов для экспорта", "No files to export"), Toast.LENGTH_SHORT).show();
             return;
         }
         try (OutputStream os = getContentResolver().openOutputStream(uri);
@@ -279,9 +286,9 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 count++;
             }
             zos.finish();
-            Toast.makeText(this, "Экспортировано файлов: " + count, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Экспортировано файлов: ", "Exported files: ") + count, Toast.LENGTH_LONG).show();
         } catch (Throwable t) {
-            Toast.makeText(this, "Ошибка экспорта: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Ошибка экспорта: ", "Export failed: ") + t.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -354,29 +361,29 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 }
             }
         } catch (Throwable t) {
-            Toast.makeText(this, "Ошибка импорта: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Ошибка импорта: ", "Import failed: ") + t.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
 
         if (imported == 0) {
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Сейвы не найдены")
-                .setMessage("В выбранном файле нет .brp / .brps / .bra / .brss / .brs файлов Bomb Rush Cyberfunk.")
-                .setPositiveButton("ОК", null)
+                .setTitle(tr("Сейвы не найдены", "No Saves Found"))
+                .setMessage(tr("В выбранном файле нет .brp / .brps / .bra / .brss / .brs файлов Bomb Rush Cyberfunk.", "No Bomb Rush Cyberfunk .brp / .brps / .bra / .brss / .brs files found in selection."))
+                .setPositiveButton(tr("ОК", "OK"), null)
                 .show();
             return;
         }
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Импорт завершён (" + imported + " файл.)")
-            .setMessage("Загружены: " + names.toString() + "\n\nПерезапустить игру сейчас, чтобы автосейв при выходе не перезаписал новый прогресс?")
+            .setTitle(tr("Импорт завершён (" + imported + " файл.)", "Import complete (" + imported + " file(s))"))
+            .setMessage(tr("Загружены: " + names.toString() + "\n\nПерезапустить игру сейчас, чтобы автосейв при выходе не перезаписал новый прогресс?", "Loaded: " + names.toString() + "\n\nRestart the game now so auto-save on exit will not overwrite your new progress?"))
             .setCancelable(false)
-            .setPositiveButton("Перезапустить", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Перезапустить", "Restart"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     restartGame();
                 }
             })
-            .setNegativeButton("Позже", null)
+            .setNegativeButton(tr("Позже", "Later"), null)
             .show();
     }
 
@@ -552,12 +559,6 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         if (k.equals("eightballboss")) return 24;
         if (k.equals("legendmetalhead") || k.equals("legendred") || k.equals("redfelix")) return 25;
         return -1;
-    }
-    void setUseBuiltInTouch(boolean useBuiltIn) {
-        if (!isBridgeReady()) return;
-        try {
-            nativeSetUseBuiltInTouch(useBuiltIn);
-        } catch (Throwable ignored) { }
     }
     int getSkinDiag() {
         if (!nativeLoaded) return 0;
@@ -1019,7 +1020,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             target.enabled = enable;
             saveModRegistry(list);
         } catch (Throwable t) {
-            Toast.makeText(this, "Ошибка переключения мода: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Ошибка переключения мода: ", "Failed to toggle mod: ") + t.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1068,7 +1069,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             startActivityForResult(intent, REQ_MOD_IMPORT);
         } catch (Throwable t) {
-            Toast.makeText(this, "Ошибка выбора мода: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Ошибка выбора мода: ", "Failed to pick mod: ") + t.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1080,7 +1081,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             startActivityForResult(intent, REQ_SKIN_IMPORT);
         } catch (Throwable t) {
-            Toast.makeText(this, "Ошибка выбора скина: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Ошибка выбора скина: ", "Failed to pick skin: ") + t.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1107,7 +1108,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private void handleSkinImportIntent(Intent data) {
         final List<Uri> uris = extractUris(data);
         final File skinsDir = getSkinsDir();
-        Toast.makeText(this, "Импорт и конвертация CrewBoom...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, tr("Импорт и конвертация CrewBoom...", "Importing & converting CrewBoom..."), Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override public void run() {
                 int count = 0;
@@ -1218,15 +1219,15 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                         syncBoundSkinsToNative();
                         if (fCount > 0) {
                             if (fItem != null) activateSkinItem(fItem);
-                            Toast.makeText(BrcTouchActivity.this, "Импортировано скинов CrewBoom: " + fCount, Toast.LENGTH_LONG).show();
+                            Toast.makeText(BrcTouchActivity.this, tr("Импортировано скинов CrewBoom: ", "Imported CrewBoom skins: ") + fCount, Toast.LENGTH_LONG).show();
                         } else if (errLog.length() > 0) {
                             new AlertDialog.Builder(BrcTouchActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                                .setTitle("Ошибка импорта скина")
+                                .setTitle(tr("Ошибка импорта скина", "Skin Import Error"))
                                 .setMessage(errLog.toString())
-                                .setPositiveButton("ОК", null)
+                                .setPositiveButton(tr("ОК", "OK"), null)
                                 .show();
                         } else {
-                            Toast.makeText(BrcTouchActivity.this, "Скины (.cbb/.zip/.png/.jpg/.bundle) не найдены", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(BrcTouchActivity.this, tr("Скины (.cbb/.zip/.png/.jpg/.bundle) не найдены", "No skins (.cbb/.zip/.png/.jpg/.bundle) found"), Toast.LENGTH_SHORT).show();
                         }
                     }
                 });
@@ -1241,7 +1242,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         try {
             startActivityForResult(intent, REQ_MUSIC_IMPORT);
         } catch (Throwable t) {
-            Toast.makeText(this, "Ошибка выбора музыки: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Ошибка выбора музыки: ", "Failed to pick music: ") + t.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1295,9 +1296,9 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             } catch (Throwable ignored) { }
         }
         if (count > 0) {
-            Toast.makeText(this, "Импортировано треков: " + count + " (добавлены в плеер!)", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Импортировано треков: " + count + " (добавлены в плеер!)", "Imported tracks: " + count + " (added to player!)"), Toast.LENGTH_LONG).show();
         } else {
-            Toast.makeText(this, "Аудиофайлы (.mp3/.ogg/.wav) не найдены", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("Аудиофайлы (.mp3/.ogg/.wav) не найдены", "No audio files (.mp3/.ogg/.wav) found"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1437,7 +1438,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                         bundlesCount++;
                     } else {
                         deleteRecursive(packDir);
-                        errLog.append(safeBase).append(": не является UnityFS бандлом\n");
+                        errLog.append(safeBase).append(tr(": не является UnityFS бандлом\n", ": not a UnityFS bundle\n"));
                     }
                 } catch (Throwable t) {
                     errLog.append(t.getMessage()).append("\n");
@@ -1447,23 +1448,29 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
         if (bundlesCount > 0) {
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Мод установлен")
-                .setMessage("Активировано бандлов: " + bundlesCount
-                    + (soCount > 0 ? (", .so: " + soCount) : "")
-                    + (musicCount > 0 ? (", треков: " + musicCount) : "")
-                    + "\n\nПерезапустить игру, чтобы движок загрузил новые файлы?")
-                .setPositiveButton("Перезапустить", new DialogInterface.OnClickListener() {
+                .setTitle(tr("Мод установлен", "Mod Installed"))
+                .setMessage(tr(
+                    "Активировано бандлов: " + bundlesCount
+                        + (soCount > 0 ? (", .so: " + soCount) : "")
+                        + (musicCount > 0 ? (", треков: " + musicCount) : "")
+                        + "\n\nПерезапустить игру, чтобы движок загрузил новые файлы?",
+                    "Bundles enabled: " + bundlesCount
+                        + (soCount > 0 ? (", .so: " + soCount) : "")
+                        + (musicCount > 0 ? (", tracks: " + musicCount) : "")
+                        + "\n\nRestart the game so the engine loads the new files?"
+                ))
+                .setPositiveButton(tr("Перезапустить", "Restart"), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { restartGame(); }
                 })
-                .setNegativeButton("Позже", null)
+                .setNegativeButton(tr("Позже", "Later"), null)
                 .show();
         } else if (soCount > 0 || musicCount > 0) {
-            Toast.makeText(this, "Загружено (.so: " + soCount + ", треков: " + musicCount + ")", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Загружено (.so: " + soCount + ", треков: " + musicCount + ")", "Loaded (.so: " + soCount + ", tracks: " + musicCount + ")"), Toast.LENGTH_LONG).show();
         } else {
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Мод не распознан")
-                .setMessage("Поддерживаются: .zip (с бандлами/музыкой/.so), Android AssetBundle (UnityFS), .mp3/.ogg/.wav и .so плагины.\n" + errLog.toString())
-                .setPositiveButton("ОК", null)
+                .setTitle(tr("Мод не распознан", "Unrecognized Mod"))
+                .setMessage(tr("Поддерживаются: .zip (с бандлами/музыкой/.so), Android AssetBundle (UnityFS), .mp3/.ogg/.wav и .so плагины.\n", "Supported: .zip (bundles/music/.so), Android AssetBundle (UnityFS), .mp3/.ogg/.wav and .so plugins.\n") + errLog.toString())
+                .setPositiveButton(tr("ОК", "OK"), null)
                 .show();
         }
     }

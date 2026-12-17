@@ -49,24 +49,9 @@ public class TouchControlsView extends View {
     private static final int MODE_HYBRID = 0;   // 360 analog stick + mouse swipe camera
     private static final int MODE_GAMEPAD = 1;  // 360 analog stick + virtual right stick camera
     private static final int MODE_PC = 2;       // WASD + mouse swipe camera
-    private static final int MODE_BUILTIN = 3;  // Built-in BRC Android v1.1.0 touch overlay
 
-    private static final String[] ASPECT_LABELS = new String[] {
-        "Полный экран (Нативный)",
-        "16:9 (Широкоэкранный)",
-        "16:10 (Wide)",
-        "4:3 (Классика / Место для кнопок)",
-        "5:4 (Квадратнее)",
-        "21:9 (Ультраширокий)"
-    };
+    private static final int ASPECT_COUNT = 6;
     private static final int[] SCALE_VALUES = new int[] { 100, 85, 75, 60, 50 };
-    private static final String[] SCALE_LABELS = new String[] {
-        "100% — Нативное качество",
-        "85% — Лёгкий буст FPS",
-        "75% — Рекомендуется (Баланс FPS)",
-        "60% — Высокий FPS",
-        "50% — Максимум FPS (Низкое)"
-    };
 
     private static class KeyOption {
         final String name;
@@ -197,6 +182,7 @@ public class TouchControlsView extends View {
     private final RectF savBtnRect = new RectF();
     private final RectF modBtnRect = new RectF();
     private final RectF resetBtnRect = new RectF();
+    private final RectF langBtnRect = new RectF();
     private final RectF hudRect = new RectF();
 
     private final List<Btn> buttons = new ArrayList<>();
@@ -207,6 +193,49 @@ public class TouchControlsView extends View {
     private float unit = 100f;
 
     private int inputMode = MODE_HYBRID;
+    private boolean langEn = !"ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
+
+    boolean isEnglish() {
+        return langEn;
+    }
+
+    private String tr(String ru, String en) {
+        return langEn ? en : ru;
+    }
+
+    private String[] aspectLabels() {
+        return langEn ? new String[] {
+            "Fullscreen (Native)",
+            "16:9 (Widescreen)",
+            "16:10 (Wide)",
+            "4:3 (Classic / Space for buttons)",
+            "5:4 (Squarer)",
+            "21:9 (Ultrawide)"
+        } : new String[] {
+            "Полный экран (Нативный)",
+            "16:9 (Широкоэкранный)",
+            "16:10 (Wide)",
+            "4:3 (Классика / Место для кнопок)",
+            "5:4 (Квадратнее)",
+            "21:9 (Ультраширокий)"
+        };
+    }
+
+    private String[] scaleLabels() {
+        return langEn ? new String[] {
+            "100% — Native quality",
+            "85% — Slight FPS boost",
+            "75% — Recommended (FPS balance)",
+            "60% — High FPS",
+            "50% — Max FPS (Low)"
+        } : new String[] {
+            "100% — Нативное качество",
+            "85% — Лёгкий буст FPS",
+            "75% — Рекомендуется (Баланс FPS)",
+            "60% — Высокий FPS",
+            "50% — Максимум FPS (Низкое)"
+        };
+    }
     private boolean showHud = true;
     private boolean camInvertY = false;
     private boolean hybridUseStick = false;
@@ -405,6 +434,8 @@ public class TouchControlsView extends View {
         camBtnRect.set(fpsBtnRect.right + gap, top, fpsBtnRect.right + bw + gap, top + bh);
         modBtnRect.set(camBtnRect.right + gap, top, camBtnRect.right + bw + gap, top + bh);
         resetBtnRect.set(modBtnRect.right + gap, top, modBtnRect.right + bw + gap, top + bh);
+        float lw = unit * 0.66f;
+        langBtnRect.set(resetBtnRect.right + gap, top, resetBtnRect.right + lw + gap, top + bh);
 
         if (buttons.isEmpty()) {
             if (!loadLayout()) loadDefaultLayout();
@@ -465,6 +496,7 @@ public class TouchControlsView extends View {
             root.put("camSens", camSens);
             root.put("camBoost", camBoost);
             root.put("inputMode", inputMode);
+            root.put("lang", langEn ? "en" : "ru");
             root.put("showHud", showHud);
             root.put("camInvertY", camInvertY);
             root.put("hybridUseStick", hybridUseStick);
@@ -506,11 +538,15 @@ public class TouchControlsView extends View {
                 camSens = clamp(camSens * (9.5f / 34.0f), 0.70f, 1.80f);
                 camBoost = 1.00f;
             }
-            inputMode = clampInt(root.optInt("inputMode", MODE_HYBRID), MODE_HYBRID, MODE_BUILTIN);
+            int rawMode = root.optInt("inputMode", MODE_HYBRID);
+            inputMode = (rawMode < MODE_HYBRID || rawMode > MODE_PC) ? MODE_HYBRID : rawMode;
+            if (root.has("lang")) {
+                langEn = "en".equalsIgnoreCase(root.optString("lang", "ru"));
+            }
             showHud = root.optBoolean("showHud", true);
             camInvertY = root.optBoolean("camInvertY", false);
             hybridUseStick = root.optBoolean("hybridUseStick", false);
-            aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_LABELS.length - 1);
+            aspectIdx = clampInt(root.optInt("aspectIdx", 0), 0, ASPECT_COUNT - 1);
             renderScalePct = clampInt(root.optInt("renderScalePct", 100), 25, 100);
             stretchDisplay = root.optBoolean("stretchDisplay", false);
             modFov = (float) root.optDouble("modFov", 0.0);
@@ -549,7 +585,6 @@ public class TouchControlsView extends View {
     private String shortModeLabel() {
         if (inputMode == MODE_HYBRID) return "M:HYB";
         if (inputMode == MODE_GAMEPAD) return "M:PAD";
-        if (inputMode == MODE_BUILTIN) return "M:1.1";
         return "M:PC";
     }
 
@@ -564,9 +599,6 @@ public class TouchControlsView extends View {
             activity.autoLoadStartupPlugins();
             activity.syncBoundSkinsToNative();
             modConfigPushed = true;
-        }
-        if (ready) {
-            activity.setUseBuiltInTouch(inputMode == MODE_BUILTIN);
         }
         boolean want = wantsVirtualController() && ready;
         if (want != virtualEnabledState) {
@@ -728,13 +760,16 @@ public class TouchControlsView extends View {
             canvas.drawRoundRect(resetBtnRect, 18f, 18f, bgPaint);
             canvas.drawRoundRect(resetBtnRect, 18f, 18f, editStrokePaint);
             drawCenteredText(canvas, "RESET", resetBtnRect.centerX(), resetBtnRect.centerY());
+            canvas.drawRoundRect(langBtnRect, 18f, 18f, langEn ? activePaint : bgPaint);
+            canvas.drawRoundRect(langBtnRect, 18f, 18f, editStrokePaint);
+            drawCenteredText(canvas, langEn ? "EN" : "RU", langBtnRect.centerX(), langBtnRect.centerY());
         }
 
         if (showHud && !editMode) {
             drawHud(canvas);
         }
 
-        if ((!controlsVisible || inputMode == MODE_BUILTIN) && !editMode) return;
+        if (!controlsVisible && !editMode) return;
 
         Paint st = editMode ? editStrokePaint : strokePaint;
         Paint fill = editMode ? editPaint : bgPaint;
@@ -876,6 +911,15 @@ public class TouchControlsView extends View {
                     if (action == MotionEvent.ACTION_DOWN) showResetDialog();
                     return true;
                 }
+                if (langBtnRect.contains(x, y)) {
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        langEn = !langEn;
+                        saveLayout();
+                        invalidate();
+                        Toast.makeText(activity, langEn ? "Language: English" : "Язык: Русский", Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                }
                 if (action == MotionEvent.ACTION_DOWN) {
                     for (int i = buttons.size() - 1; i >= 0; i--) {
                         Btn b = buttons.get(i);
@@ -908,7 +952,7 @@ public class TouchControlsView extends View {
                 return true;
             }
 
-            if (!controlsVisible || inputMode == MODE_BUILTIN) return false;
+            if (!controlsVisible) return false;
 
             if (stickEnabled && stickPid == -1 && dist(x, y, stickCx(), stickCy()) <= stickR() * 1.35f) {
                 stickPid = pid;
@@ -1076,7 +1120,7 @@ public class TouchControlsView extends View {
 
     private void showCharacterSkinDialog() {
         final String[] charNames = new String[] {
-            "Не менять",
+            tr("Не менять", "Do not change"),
             "0: Vinyl (girl1)", "1: Frank", "2: Coil (ringdude)", "3: Red (metalHead)",
             "4: Tryce (blockGuy)", "5: Bel (spaceGirl)", "6: Rave / Rietveld (angel)", "7: Mesh (eightBall)",
             "8: Dummy", "9: DJ Cyber (dj)", "10: Eclipse (medusa)", "11: Dot Exe (boarder)",
@@ -1086,10 +1130,10 @@ public class TouchControlsView extends View {
             "24: EightBall Boss", "25: Red Felix (Legend)"
         };
         final String[] outfitNames = new String[] {
-            "Костюм 1 (Стандарт)", "Костюм 2", "Костюм 3", "Костюм 4"
+            tr("Костюм 1 (Стандарт)", "Outfit 1 (Default)"), tr("Костюм 2", "Outfit 2"), tr("Костюм 3", "Outfit 3"), tr("Костюм 4", "Outfit 4")
         };
         final String[] styleNames = new String[] {
-            "Не менять стиль", "0: Пешком", "1: BMX", "2: Скейтборд", "3: Ролики", "4: Спец-скейт"
+            tr("Не менять стиль", "Do not change style"), tr("0: Пешком", "0: On Foot"), tr("1: BMX", "1: BMX"), tr("2: Скейтборд", "2: Skateboard"), tr("3: Ролики", "3: Inline Skates"), tr("4: Спец-скейт", "4: Special Skate")
         };
         final String[] bindCharNames = new String[26];
         for (int i = 0; i < 26; i++) bindCharNames[i] = charNames[i + 1];
@@ -1102,14 +1146,14 @@ public class TouchControlsView extends View {
         sv.addView(layout);
 
         TextView tSk = new TextView(activity);
-        tSk.setText("CrewBoom 3D скины (.cbb / .zip):");
+        tSk.setText(tr("CrewBoom 3D скины (.cbb / .zip):", "CrewBoom 3D Skins (.cbb / .zip):"));
         tSk.setTextColor(0xFF9CDCFE);
         layout.addView(tSk);
 
         LinearLayout topBtns = new LinearLayout(activity);
         topBtns.setOrientation(LinearLayout.HORIZONTAL);
         Button impSkinBtn = new Button(activity);
-        impSkinBtn.setText("+ Импорт (.cbb/.zip)");
+        impSkinBtn.setText(tr("+ Импорт (.cbb/.zip)", "+ Import (.cbb/.zip)"));
         impSkinBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         impSkinBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { activity.launchSkinImport(); }
@@ -1117,7 +1161,7 @@ public class TouchControlsView extends View {
         topBtns.addView(impSkinBtn);
 
         Button rstSkinBtn = new Button(activity);
-        rstSkinBtn.setText("Сброс скина");
+        rstSkinBtn.setText(tr("Сброс скина", "Reset Skin"));
         rstSkinBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         rstSkinBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { activity.clearCustomSkin(); }
@@ -1128,7 +1172,7 @@ public class TouchControlsView extends View {
         final List<BrcTouchActivity.SkinItem> skins = activity.listSkinItems();
         if (skins.isEmpty()) {
             TextView emptyTv = new TextView(activity);
-            emptyTv.setText("Нет импортированных CrewBoom-скинов. Нажмите «+ Импорт (.cbb/.zip)».");
+            emptyTv.setText(tr("Нет импортированных CrewBoom-скинов. Нажмите «+ Импорт (.cbb/.zip)».", "No CrewBoom skins imported. Tap \"+ Import (.cbb/.zip)\"."));
             emptyTv.setTextColor(0xFFAAAAAA);
             emptyTv.setPadding(0, pad / 2, 0, pad / 2);
             layout.addView(emptyTv);
@@ -1151,7 +1195,7 @@ public class TouchControlsView extends View {
                 card.addView(titleTv);
 
                 TextView bLbl = new TextView(activity);
-                bLbl.setText("Заменяет персонажа в игре (авто-свап при переключении):");
+                bLbl.setText(tr("Заменяет персонажа в игре (авто-свап при переключении):", "Replaces in-game character (auto-swap on switch):"));
                 bLbl.setTextColor(0xFF9CDCFE);
                 card.addView(bLbl);
 
@@ -1170,7 +1214,7 @@ public class TouchControlsView extends View {
                 LinearLayout rowBtns = new LinearLayout(activity);
                 rowBtns.setOrientation(LinearLayout.HORIZONTAL);
                 Button actBtn = new Button(activity);
-                actBtn.setText("Активировать: " + si.label);
+                actBtn.setText(tr("Активировать: ", "Activate: ") + si.label);
                 actBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                 actBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
@@ -1186,7 +1230,7 @@ public class TouchControlsView extends View {
                 delBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         activity.deleteSkinItem(si);
-                        Toast.makeText(activity, "Удалён: " + si.label, Toast.LENGTH_SHORT).show();
+                        Toast.makeText(activity, tr("Удалён: ", "Deleted: ") + si.label, Toast.LENGTH_SHORT).show();
                     }
                 });
                 rowBtns.addView(delBtn);
@@ -1196,7 +1240,7 @@ public class TouchControlsView extends View {
         }
 
         TextView tChar = new TextView(activity);
-        tChar.setText("\nБыстрая смена персонажа / стиля вручную:");
+        tChar.setText(tr("\nБыстрая смена персонажа / стиля вручную:", "\nQuick manual character / style switch:"));
         tChar.setTextColor(0xFFFFFFFF);
         layout.addView(tChar);
         final Spinner charSpin = new Spinner(activity);
@@ -1204,7 +1248,7 @@ public class TouchControlsView extends View {
         layout.addView(charSpin);
 
         TextView tOut = new TextView(activity);
-        tOut.setText("Костюм:");
+        tOut.setText(tr("Костюм:", "Outfit:"));
         tOut.setTextColor(0xFFFFFFFF);
         layout.addView(tOut);
         final Spinner outfitSpin = new Spinner(activity);
@@ -1212,7 +1256,7 @@ public class TouchControlsView extends View {
         layout.addView(outfitSpin);
 
         TextView tSty = new TextView(activity);
-        tSty.setText("Стиль передвижения:");
+        tSty.setText(tr("Стиль передвижения:", "Movement style:"));
         tSty.setTextColor(0xFFFFFFFF);
         layout.addView(tSty);
         final Spinner styleSpin = new Spinner(activity);
@@ -1220,7 +1264,7 @@ public class TouchControlsView extends View {
         layout.addView(styleSpin);
 
         Button applyCharBtn = new Button(activity);
-        applyCharBtn.setText("Применить персонажа / стиль");
+        applyCharBtn.setText(tr("Применить персонажа / стиль", "Apply Character / Style"));
         applyCharBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 int cId = charSpin.getSelectedItemPosition() - 1;
@@ -1232,9 +1276,9 @@ public class TouchControlsView extends View {
         layout.addView(applyCharBtn);
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Персонажи и CrewBoom Скины")
+            .setTitle(tr("Персонажи и CrewBoom Скины", "Characters & CrewBoom Skins"))
             .setView(sv)
-            .setNegativeButton("Закрыть", null)
+            .setNegativeButton(tr("Закрыть", "Close"), null)
             .show();
     }
     private void showModDialog() {
@@ -1247,7 +1291,7 @@ public class TouchControlsView extends View {
 
         Button musicBtn = new Button(activity);
         int mCount = activity.listCustomMusicFiles().size();
-        musicBtn.setText("Своя музыка (.mp3 / .ogg / .wav) [" + mCount + "]");
+        musicBtn.setText(tr("Своя музыка (.mp3 / .ogg / .wav) [", "Custom Music (.mp3 / .ogg / .wav) [") + mCount + "]");
         musicBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showMusicModsDialog(); }
         });
@@ -1255,7 +1299,7 @@ public class TouchControlsView extends View {
 
         Button bundlesBtn = new Button(activity);
         int pCount = activity.loadModRegistry().size();
-        bundlesBtn.setText("Моды ассетов и плагины (.zip / Bundle / .so) [" + pCount + "]");
+        bundlesBtn.setText(tr("Моды ассетов и плагины (.zip / Bundle / .so) [", "Asset Mods & Plugins (.zip / Bundle / .so) [") + pCount + "]");
         bundlesBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showBundleModsDialog(); }
         });
@@ -1263,20 +1307,20 @@ public class TouchControlsView extends View {
 
         Button skinsBtn = new Button(activity);
         int sCount = activity.listSkinItems().size();
-        skinsBtn.setText("Персонажи, стили и скины (.cbb / 3D / PNG) [" + sCount + "]");
+        skinsBtn.setText(tr("Персонажи, стили и скины (.cbb / 3D / PNG) [", "Characters, Styles & Skins (.cbb / 3D / PNG) [") + sCount + "]");
         skinsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showCharacterSkinDialog(); }
         });
         layout.addView(skinsBtn);
 
         TextView hdr = new TextView(activity);
-        hdr.setText("\nЖивые моды (без перезапуска):");
+        hdr.setText(tr("\nЖивые моды (без перезапуска):", "\nLive Mods (no restart needed):"));
         hdr.setTextColor(0xFF9CDCFE);
         layout.addView(hdr);
 
         final int initFovProg = (modFov >= 50f) ? clampInt(Math.round(modFov) - 49, 1, 71) : 0;
         final TextView fovTv = new TextView(activity);
-        fovTv.setText("FOV камеры: " + (initFovProg == 0 ? "Стандарт" : (49 + initFovProg) + "\u00B0"));
+        fovTv.setText(tr("FOV камеры: ", "Camera FOV: ") + (initFovProg == 0 ? tr("Стандарт", "Default") : (49 + initFovProg) + "\u00B0"));
         fovTv.setTextColor(0xFFFFFFFF);
         layout.addView(fovTv);
 
@@ -1285,7 +1329,7 @@ public class TouchControlsView extends View {
         fovSeek.setProgress(initFovProg);
         fovSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int p, boolean u) {
-                fovTv.setText("FOV камеры: " + (p == 0 ? "Стандарт" : (49 + p) + "\u00B0"));
+                fovTv.setText(tr("FOV камеры: ", "Camera FOV: ") + (p == 0 ? tr("Стандарт", "Default") : (49 + p) + "\u00B0"));
             }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
@@ -1294,7 +1338,7 @@ public class TouchControlsView extends View {
 
         final int initSpdProg = clampInt(Math.round((modSpeedMult - 1.0f) * 100f), 0, 150);
         final TextView spdTv = new TextView(activity);
-        spdTv.setText(String.format(Locale.US, "Скорость движения: %.2fx", 1.0f + initSpdProg / 100f));
+        spdTv.setText(String.format(Locale.US, tr("Скорость движения: %.2fx", "Move Speed: %.2fx"), 1.0f + initSpdProg / 100f));
         spdTv.setTextColor(0xFFFFFFFF);
         layout.addView(spdTv);
 
@@ -1303,7 +1347,7 @@ public class TouchControlsView extends View {
         spdSeek.setProgress(initSpdProg);
         spdSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int p, boolean u) {
-                spdTv.setText(String.format(Locale.US, "Скорость движения: %.2fx", 1.0f + p / 100f));
+                spdTv.setText(String.format(Locale.US, tr("Скорость движения: %.2fx", "Move Speed: %.2fx"), 1.0f + p / 100f));
             }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
@@ -1312,7 +1356,7 @@ public class TouchControlsView extends View {
 
         final int initJmpProg = clampInt(Math.round((modJumpMult - 1.0f) * 100f), 0, 100);
         final TextView jmpTv = new TextView(activity);
-        jmpTv.setText(String.format(Locale.US, "Высота прыжка: %.2fx", 1.0f + initJmpProg / 100f));
+        jmpTv.setText(String.format(Locale.US, tr("Высота прыжка: %.2fx", "Jump Height: %.2fx"), 1.0f + initJmpProg / 100f));
         jmpTv.setTextColor(0xFFFFFFFF);
         layout.addView(jmpTv);
 
@@ -1321,7 +1365,7 @@ public class TouchControlsView extends View {
         jmpSeek.setProgress(initJmpProg);
         jmpSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int p, boolean u) {
-                jmpTv.setText(String.format(Locale.US, "Высота прыжка: %.2fx", 1.0f + p / 100f));
+                jmpTv.setText(String.format(Locale.US, tr("Высота прыжка: %.2fx", "Jump Height: %.2fx"), 1.0f + p / 100f));
             }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
@@ -1329,21 +1373,21 @@ public class TouchControlsView extends View {
         layout.addView(jmpSeek);
 
         final CheckBox boostBox = new CheckBox(activity);
-        boostBox.setText("Бесконечный буст");
+        boostBox.setText(tr("Бесконечный буст", "Infinite Boost"));
         boostBox.setTextColor(0xFFFFFFFF);
         boostBox.setChecked(modInfBoost);
         layout.addView(boostBox);
 
         final CheckBox policeBox = new CheckBox(activity);
-        policeBox.setText("Отключить полицию (No Police)");
+        policeBox.setText(tr("Отключить полицию (No Police)", "Disable Police (No Police)"));
         policeBox.setTextColor(0xFFFFFFFF);
         policeBox.setChecked(modNoPolice);
         layout.addView(policeBox);
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Моды (MOD)")
+            .setTitle(tr("Моды (MOD)", "Mods (MOD)"))
             .setView(sv)
-            .setPositiveButton("Применить", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Применить", "Apply"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     int fp = fovSeek.getProgress();
                     modFov = (fp == 0) ? 0f : (49f + fp);
@@ -1357,7 +1401,7 @@ public class TouchControlsView extends View {
                     invalidate();
                 }
             })
-            .setNeutralButton("Сбросить всё", new DialogInterface.OnClickListener() {
+            .setNeutralButton(tr("Сбросить всё", "Reset All"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     modFov = 0f;
                     modSpeedMult = 1.0f;
@@ -1370,7 +1414,7 @@ public class TouchControlsView extends View {
                     invalidate();
                 }
             })
-            .setNegativeButton("Закрыть", null)
+            .setNegativeButton(tr("Закрыть", "Close"), null)
             .show();
     }
 
@@ -1384,24 +1428,24 @@ public class TouchControlsView extends View {
         sv.addView(layout);
 
         TextView info = new TextView(activity);
-        info.setText("Нажмите на трек, чтобы включить его в игре (.mp3 / .ogg / .wav).\n");
+        info.setText(tr("Нажмите на трек, чтобы включить его в игре (.mp3 / .ogg / .wav).\n", "Tap a track to play it in-game (.mp3 / .ogg / .wav).\n"));
         info.setTextColor(0xFFD0D7DE);
         layout.addView(info);
 
         Button nextBtn = new Button(activity);
-        nextBtn.setText("Следующий трек в плеере");
+        nextBtn.setText(tr("Следующий трек в плеере", "Next Track in Player"));
         nextBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { activity.skipMusicTrack(); }
         });
         layout.addView(nextBtn);
 
         final AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Своя музыка (" + tracks.size() + ")")
+            .setTitle(tr("Своя музыка (", "Custom Music (") + tracks.size() + ")")
             .setView(sv)
-            .setPositiveButton("Добавить трек", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Добавить трек", "Add Track"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) { activity.launchMusicImport(); }
             })
-            .setNegativeButton("Назад", null)
+            .setNegativeButton(tr("Назад", "Back"), null)
             .create();
 
         for (final File f : tracks) {
@@ -1413,7 +1457,7 @@ public class TouchControlsView extends View {
             playBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     activity.queueCustomMusicFile(f, true);
-                    Toast.makeText(activity, "Трек отправлен в плеер", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, tr("Трек отправлен в плеер", "Track queued to player"), Toast.LENGTH_SHORT).show();
                 }
             });
             Button delBtn = new Button(activity);
@@ -1432,7 +1476,7 @@ public class TouchControlsView extends View {
 
         if (tracks.isEmpty()) {
             TextView empty = new TextView(activity);
-            empty.setText("\nСписок пуст. Нажмите «Добавить трек» ниже.");
+            empty.setText(tr("\nСписок пуст. Нажмите «Добавить трек» ниже.", "\nList is empty. Tap \"Add Track\" below."));
             empty.setTextColor(0xFF9CDCFE);
             layout.addView(empty);
         }
@@ -1449,22 +1493,25 @@ public class TouchControlsView extends View {
         sv.addView(layout);
 
         TextView info = new TextView(activity);
-        info.setText("Путь данных: " + activity.resolvePersistentRoot().getAbsolutePath()
-            + "/Assets\n\nПоддерживаются: Android AssetBundle замены (char_*, текстуры, шейдеры), .zip и ARM64 .so плагины.\n"
-            + "ПК-моды (.cbb / .dll) без портирования под Android IL2CPP не работают.\n");
+        info.setText(tr("Путь данных: ", "Data path: ") + activity.resolvePersistentRoot().getAbsolutePath()
+            + "/Assets\n\n"
+            + tr("Поддерживаются: Android AssetBundle замены (char_*, текстуры, шейдеры), .zip и ARM64 .so плагины.\n"
+                 + "ПК-моды (.cbb / .dll) без портирования под Android IL2CPP не работают.\n",
+                 "Supported: Android AssetBundle replacements (char_*, textures, shaders), .zip and ARM64 .so plugins.\n"
+                 + "PC .dll mods without Android IL2CPP porting are not supported.\n"));
         info.setTextColor(0xFFD0D7DE);
         layout.addView(info);
 
         final AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Моды ассетов и .so (" + packs.size() + ")")
+            .setTitle(tr("Моды ассетов и .so (", "Asset Mods & .so (") + packs.size() + ")")
             .setView(sv)
-            .setPositiveButton("Импорт (.zip / Bundle / .so)", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Импорт (.zip / Bundle / .so)", "Import (.zip / Bundle / .so)"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) { activity.launchModImport(); }
             })
-            .setNeutralButton("Перезапустить игру", new DialogInterface.OnClickListener() {
+            .setNeutralButton(tr("Перезапустить игру", "Restart Game"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) { activity.restartGame(); }
             })
-            .setNegativeButton("Назад", null)
+            .setNegativeButton(tr("Назад", "Back"), null)
             .create();
 
         for (final BrcTouchActivity.ModEntry p : packs) {
@@ -1478,7 +1525,7 @@ public class TouchControlsView extends View {
             cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
                 @Override public void onCheckedChanged(CompoundButton bv, boolean checked) {
                     activity.setModEnabled(p.id, checked);
-                    Toast.makeText(activity, "Перезапустите игру для применения ассетов", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, tr("Перезапустите игру для применения ассетов", "Restart the game to apply assets"), Toast.LENGTH_SHORT).show();
                 }
             });
             Button delBtn = new Button(activity);
@@ -1497,7 +1544,7 @@ public class TouchControlsView extends View {
 
         if (packs.isEmpty()) {
             TextView empty = new TextView(activity);
-            empty.setText("Моды ещё не установлены.");
+            empty.setText(tr("Моды ещё не установлены.", "No mods installed yet."));
             empty.setTextColor(0xFF9CDCFE);
             layout.addView(empty);
         }
@@ -1508,32 +1555,32 @@ public class TouchControlsView extends View {
         List<File> files = activity.listSaveFiles();
         File dir = activity.resolveSaveDataDir();
         StringBuilder sb = new StringBuilder();
-        sb.append("Папка: ").append(dir.getAbsolutePath()).append("\n\n");
+        sb.append(tr("Папка: ", "Folder: ")).append(dir.getAbsolutePath()).append("\n\n");
         if (files.isEmpty()) {
-            sb.append("Файлы сохранений не найдены.");
+            sb.append(tr("Файлы сохранений не найдены.", "No save files found."));
         } else {
-            sb.append("Найдено файлов (").append(files.size()).append("):\n");
+            sb.append(tr("Найдено файлов (", "Files found (")).append(files.size()).append("):\n");
             for (File f : files) {
                 sb.append("• ").append(f.getName())
-                  .append(" (").append(Math.max(1L, f.length() / 1024L)).append(" КБ)\n");
+                  .append(" (").append(Math.max(1L, f.length() / 1024L)).append(tr(" КБ)\n", " KB)\n"));
             }
         }
-        sb.append("\nПоддерживается импорт: brc-saves-*.zip, rushfuture_save_*.zip (Dallas), 100% сейвы с ПК (.zip / .brp).");
+        sb.append(tr("\nПоддерживается импорт: brc-saves-*.zip, rushfuture_save_*.zip (Dallas), 100% сейвы с ПК (.zip / .brp).", "\nSupported imports: brc-saves-*.zip, rushfuture_save_*.zip (Dallas), 100% PC saves (.zip / .brp)."));
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Менеджер сейвов (SAV)")
+            .setTitle(tr("Менеджер сейвов (SAV)", "Save Manager (SAV)"))
             .setMessage(sb.toString())
-            .setPositiveButton("Экспорт в ZIP", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Экспорт в ZIP", "Export to ZIP"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     activity.launchSaveExport();
                 }
             })
-            .setNeutralButton("Импорт (ZIP / BRP)", new DialogInterface.OnClickListener() {
+            .setNeutralButton(tr("Импорт (ZIP / BRP)", "Import (ZIP / BRP)"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     activity.launchSaveImport();
                 }
             })
-            .setNegativeButton("Закрыть", null)
+            .setNegativeButton(tr("Закрыть", "Close"), null)
             .show();
     }
 
@@ -1544,22 +1591,23 @@ public class TouchControlsView extends View {
         layout.setPadding(pad, pad, pad, pad);
 
         TextView t1 = new TextView(activity);
-        t1.setText("Формат экрана (соотношение сторон):");
+        t1.setText(tr("Формат экрана (соотношение сторон):", "Aspect Ratio:"));
         t1.setTextColor(0xFFFFFFFF);
         layout.addView(t1);
 
         final Spinner aspectSpinner = new Spinner(activity);
-        aspectSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, ASPECT_LABELS));
-        aspectSpinner.setSelection(clampInt(aspectIdx, 0, ASPECT_LABELS.length - 1));
+        String[] aspLabels = aspectLabels();
+        aspectSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, aspLabels));
+        aspectSpinner.setSelection(clampInt(aspectIdx, 0, aspLabels.length - 1));
         layout.addView(aspectSpinner);
 
         TextView t2 = new TextView(activity);
-        t2.setText("Разрешение рендера (для FPS):");
+        t2.setText(tr("Разрешение рендера (для FPS):", "Render Resolution (for FPS):"));
         t2.setTextColor(0xFFFFFFFF);
         layout.addView(t2);
 
         final Spinner scaleSpinner = new Spinner(activity);
-        scaleSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, SCALE_LABELS));
+        scaleSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, scaleLabels()));
         int scaleSel = 0;
         for (int i = 0; i < SCALE_VALUES.length; i++) {
             if (SCALE_VALUES[i] == renderScalePct) { scaleSel = i; break; }
@@ -1568,7 +1616,7 @@ public class TouchControlsView extends View {
         layout.addView(scaleSpinner);
 
         final CheckBox stretchBox = new CheckBox(activity);
-        stretchBox.setText("Растянуть на весь экран (Stretch)");
+        stretchBox.setText(tr("Растянуть на весь экран (Stretch)", "Stretch to Fullscreen"));
         stretchBox.setTextColor(0xFFFFFFFF);
         stretchBox.setChecked(stretchDisplay);
         layout.addView(stretchBox);
@@ -1583,8 +1631,8 @@ public class TouchControlsView extends View {
                 int s = SCALE_VALUES[scaleSpinner.getSelectedItemPosition()];
                 boolean st = stretchBox.isChecked();
                 int[] dims = BrcTouchActivity.computeDisplayDims(viewW, viewH, a, s);
-                String onScreen = (a == 0 || st) ? (viewW + "x" + viewH + " (растянуто)") : (dims[0] + "x" + dims[1]);
-                previewTv.setText("Рендер: " + dims[2] + "x" + dims[3] + " | На экране: " + onScreen);
+                String onScreen = (a == 0 || st) ? (viewW + "x" + viewH + tr(" (растянуто)", " (stretched)")) : (dims[0] + "x" + dims[1]);
+                previewTv.setText(tr("Рендер: ", "Render: ") + dims[2] + "x" + dims[3] + tr(" | На экране: ", " | Screen: ") + onScreen);
             }
         };
         updatePreview.run();
@@ -1600,9 +1648,9 @@ public class TouchControlsView extends View {
         });
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Экран и разрешение")
+            .setTitle(tr("Экран и разрешение", "Display & Resolution"))
             .setView(layout)
-            .setPositiveButton("Применить", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Применить", "Apply"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     aspectIdx = aspectSpinner.getSelectedItemPosition();
                     renderScalePct = SCALE_VALUES[scaleSpinner.getSelectedItemPosition()];
@@ -1612,7 +1660,7 @@ public class TouchControlsView extends View {
                     invalidate();
                 }
             })
-            .setNeutralButton("Сброс (Натив)", new DialogInterface.OnClickListener() {
+            .setNeutralButton(tr("Сброс (Натив)", "Reset (Native)"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     aspectIdx = 0;
                     renderScalePct = 100;
@@ -1622,20 +1670,19 @@ public class TouchControlsView extends View {
                     invalidate();
                 }
             })
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(tr("Отмена", "Cancel"), null)
             .show();
     }
 
     private void showModeDialog() {
         final String[] labels = new String[] {
-            "Гибрид: 360\u00B0 стик + Touch-камера (Рекомендуется)",
-            "Геймпад: 360\u00B0 стик + Плавный R-стик",
-            "ПК: клавиши WASD + мышь",
-            "Встроенный тач v1.1.0 (скрыть наш оверлей)"
+            tr("Гибрид: 360\u00B0 стик + Touch-камера (Рекомендуется)", "Hybrid: 360\u00B0 Stick + Touch Camera (Recommended)"),
+            tr("Геймпад: 360\u00B0 стик + Плавный R-стик", "Gamepad: 360\u00B0 Stick + Smooth R-Stick"),
+            tr("ПК: клавиши WASD + мышь", "PC: WASD Keys + Mouse")
         };
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Режим управления (Touch)")
-            .setSingleChoiceItems(labels, inputMode, new DialogInterface.OnClickListener() {
+            .setTitle(tr("Режим управления (Touch)", "Control Mode (Touch)"))
+            .setSingleChoiceItems(labels, clampInt(inputMode, MODE_HYBRID, MODE_PC), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int which) {
                     inputMode = which;
                     releaseAll();
@@ -1645,7 +1692,15 @@ public class TouchControlsView extends View {
                     d.dismiss();
                 }
             })
-            .setNegativeButton("Закрыть", null)
+            .setNeutralButton(langEn ? "Language: EN -> RU" : "Язык: RU -> EN", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    langEn = !langEn;
+                    saveLayout();
+                    invalidate();
+                    showModeDialog();
+                }
+            })
+            .setNegativeButton(tr("Закрыть", "Close"), null)
             .show();
     }
 
@@ -1657,7 +1712,7 @@ public class TouchControlsView extends View {
 
         final int initProg = Math.max(0, Math.min(370, Math.round(camSens * 100f) - 30));
         final TextView tv = new TextView(activity);
-        tv.setText("Скорость камеры: " + (30 + initProg) + "%");
+        tv.setText(tr("Скорость камеры: ", "Camera Sensitivity: ") + (30 + initProg) + "%");
         tv.setTextColor(0xFFFFFFFF);
         layout.addView(tv);
 
@@ -1665,7 +1720,7 @@ public class TouchControlsView extends View {
         seek.setMax(370);
         seek.setProgress(initProg);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { tv.setText("Скорость камеры: " + (30 + p) + "%"); }
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { tv.setText(tr("Скорость камеры: ", "Camera Sensitivity: ") + (30 + p) + "%"); }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
         });
@@ -1673,7 +1728,7 @@ public class TouchControlsView extends View {
 
         final int initBoost = Math.max(0, Math.min(150, Math.round(camBoost * 100f) - 100));
         final TextView btv = new TextView(activity);
-        btv.setText("Ускорение резких свайпов: " + (100 + initBoost) + "%");
+        btv.setText(tr("Ускорение резких свайпов: ", "Fast Swipe Boost: ") + (100 + initBoost) + "%");
         btv.setTextColor(0xFFFFFFFF);
         layout.addView(btv);
 
@@ -1681,34 +1736,34 @@ public class TouchControlsView extends View {
         bseek.setMax(150);
         bseek.setProgress(initBoost);
         bseek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { btv.setText("Ускорение резких свайпов: " + (100 + p) + "%"); }
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { btv.setText(tr("Ускорение резких свайпов: ", "Fast Swipe Boost: ") + (100 + p) + "%"); }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
         });
         layout.addView(bseek);
 
         final CheckBox invBox = new CheckBox(activity);
-        invBox.setText("Инверсия Y камеры");
+        invBox.setText(tr("Инверсия Y камеры", "Invert Camera Y"));
         invBox.setTextColor(0xFFFFFFFF);
         invBox.setChecked(camInvertY);
         layout.addView(invBox);
 
         final CheckBox stickCamBox = new CheckBox(activity);
-        stickCamBox.setText("Камера через стик x35 (эксперим. вместо мыши)");
+        stickCamBox.setText(tr("Камера через стик x35 (эксперим. вместо мыши)", "Stick Camera x35 (experimental instead of mouse)"));
         stickCamBox.setTextColor(0xFFD0D7DE);
         stickCamBox.setChecked(hybridUseStick);
         layout.addView(stickCamBox);
 
         final TextView diagTv = new TextView(activity);
         int diag = activity.getMouseHookDiag();
-        diagTv.setText("Хук камеры: 0x" + Integer.toHexString(diag));
+        diagTv.setText(tr("Хук камеры: 0x", "Camera Hook: 0x") + Integer.toHexString(diag));
         diagTv.setTextColor(0xFF9CDCFE);
         layout.addView(diagTv);
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Настройка камеры")
+            .setTitle(tr("Настройка камеры", "Camera Settings"))
             .setView(layout)
-            .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Сохранить", "Save"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     camSens = (30 + seek.getProgress()) / 100f;
                     camBoost = (100 + bseek.getProgress()) / 100f;
@@ -1718,7 +1773,7 @@ public class TouchControlsView extends View {
                     saveLayout();
                 }
             })
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(tr("Отмена", "Cancel"), null)
             .show();
     }
 
@@ -1729,7 +1784,7 @@ public class TouchControlsView extends View {
         layout.setPadding(pad, pad, pad, pad);
 
         TextView t1 = new TextView(activity);
-        t1.setText("Клавиша / действие:");
+        t1.setText(tr("Клавиша / действие:", "Key / Action:"));
         layout.addView(t1);
 
         final Spinner spinner = new Spinner(activity);
@@ -1737,7 +1792,7 @@ public class TouchControlsView extends View {
         layout.addView(spinner);
 
         TextView t2 = new TextView(activity);
-        t2.setText("Подпись на кнопке:");
+        t2.setText(tr("Подпись на кнопке:", "Button Label:"));
         layout.addView(t2);
 
         final EditText labelInput = new EditText(activity);
@@ -1753,23 +1808,23 @@ public class TouchControlsView extends View {
         });
 
         final TextView sizeText = new TextView(activity);
-        sizeText.setText("Размер: 100%");
+        sizeText.setText(tr("Размер: 100%", "Size: 100%"));
         layout.addView(sizeText);
 
         final SeekBar sizeSeek = new SeekBar(activity);
         sizeSeek.setMax(150);
         sizeSeek.setProgress(50);
         sizeSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { sizeText.setText("Размер: " + (50 + p) + "%"); }
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { sizeText.setText(tr("Размер: ", "Size: ") + (50 + p) + "%"); }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
         });
         layout.addView(sizeSeek);
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Добавить кнопку")
+            .setTitle(tr("Добавить кнопку", "Add Button"))
             .setView(layout)
-            .setPositiveButton("Добавить", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Добавить", "Add"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     KeyOption opt = (KeyOption) spinner.getSelectedItem();
                     String lbl = labelInput.getText().toString().trim();
@@ -1780,7 +1835,7 @@ public class TouchControlsView extends View {
                     invalidate();
                 }
             })
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(tr("Отмена", "Cancel"), null)
             .show();
     }
 
@@ -1791,7 +1846,7 @@ public class TouchControlsView extends View {
         layout.setPadding(pad, pad, pad, pad);
 
         TextView t1 = new TextView(activity);
-        t1.setText("Клавиша / действие:");
+        t1.setText(tr("Клавиша / действие:", "Key / Action:"));
         layout.addView(t1);
 
         final Spinner spinner = new Spinner(activity);
@@ -1807,7 +1862,7 @@ public class TouchControlsView extends View {
         layout.addView(spinner);
 
         TextView t2 = new TextView(activity);
-        t2.setText("Подпись на кнопке:");
+        t2.setText(tr("Подпись на кнопке:", "Button Label:"));
         layout.addView(t2);
 
         final EditText labelInput = new EditText(activity);
@@ -1817,23 +1872,23 @@ public class TouchControlsView extends View {
 
         final int initProg = Math.max(0, Math.min(150, Math.round(b.scale * 100f) - 50));
         final TextView sizeText = new TextView(activity);
-        sizeText.setText("Размер: " + (50 + initProg) + "%");
+        sizeText.setText(tr("Размер: ", "Size: ") + (50 + initProg) + "%");
         layout.addView(sizeText);
 
         final SeekBar sizeSeek = new SeekBar(activity);
         sizeSeek.setMax(150);
         sizeSeek.setProgress(initProg);
         sizeSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { sizeText.setText("Размер: " + (50 + p) + "%"); }
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { sizeText.setText(tr("Размер: ", "Size: ") + (50 + p) + "%"); }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
         });
         layout.addView(sizeSeek);
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Настройка кнопки: " + b.label)
+            .setTitle(tr("Настройка кнопки: ", "Edit Button: ") + b.label)
             .setView(layout)
-            .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Сохранить", "Save"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     KeyOption opt = (KeyOption) spinner.getSelectedItem();
                     b.keyCode = opt.keyCode;
@@ -1846,14 +1901,14 @@ public class TouchControlsView extends View {
                     invalidate();
                 }
             })
-            .setNeutralButton("Удалить", new DialogInterface.OnClickListener() {
+            .setNeutralButton(tr("Удалить", "Delete"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     buttons.remove(b);
                     saveLayout();
                     invalidate();
                 }
             })
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(tr("Отмена", "Cancel"), null)
             .show();
     }
 
@@ -1865,45 +1920,45 @@ public class TouchControlsView extends View {
 
         final int initProg = Math.max(0, Math.min(150, Math.round(stickScale * 100f) - 50));
         final TextView sizeText = new TextView(activity);
-        sizeText.setText("Размер стика: " + (50 + initProg) + "%");
+        sizeText.setText(tr("Размер стика: ", "Stick Size: ") + (50 + initProg) + "%");
         layout.addView(sizeText);
 
         final SeekBar sizeSeek = new SeekBar(activity);
         sizeSeek.setMax(150);
         sizeSeek.setProgress(initProg);
         sizeSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { sizeText.setText("Размер стика: " + (50 + p) + "%"); }
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { sizeText.setText(tr("Размер стика: ", "Stick Size: ") + (50 + p) + "%"); }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
             @Override public void onStopTrackingTouch(SeekBar sb) { }
         });
         layout.addView(sizeSeek);
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Настройка стика")
+            .setTitle(tr("Настройка стика", "Stick Settings"))
             .setView(layout)
-            .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
+            .setPositiveButton(tr("Сохранить", "Save"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     stickScale = (50 + sizeSeek.getProgress()) / 100f;
                     saveLayout();
                     invalidate();
                 }
             })
-            .setNeutralButton("Скрыть стик", new DialogInterface.OnClickListener() {
+            .setNeutralButton(tr("Скрыть стик", "Hide Stick"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     stickEnabled = false;
                     saveLayout();
                     invalidate();
                 }
             })
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(tr("Отмена", "Cancel"), null)
             .show();
     }
 
     private void showResetDialog() {
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Сбросить раскладку?")
-            .setMessage("Вернуть стандартное расположение кнопок и стика?")
-            .setPositiveButton("Сбросить", new DialogInterface.OnClickListener() {
+            .setTitle(tr("Сбросить раскладку?", "Reset Layout?"))
+            .setMessage(tr("Вернуть стандартное расположение кнопок и стика?", "Restore default button and stick layout?"))
+            .setPositiveButton(tr("Сбросить", "Reset"), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     loadDefaultLayout();
                     knobX = stickCx();
@@ -1912,7 +1967,7 @@ public class TouchControlsView extends View {
                     invalidate();
                 }
             })
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(tr("Отмена", "Cancel"), null)
             .show();
     }
 
