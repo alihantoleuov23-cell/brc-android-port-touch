@@ -358,6 +358,7 @@ static int g_has_orig_far = 0; static float g_orig_far = 500.0f;
 static void* g_ppl_cached = NULL;
 static int g_has_orig_ppl = 0; static uint8_t g_orig_ppl_en = 1; static int32_t g_orig_ppl_aa = 0;
 static int g_dbm_overridden = 0;
+static int g_asi_overridden = 0;
 static int g_req_res_w = 0;
 static int g_req_res_h = 0;
 static int g_has_orig_scr = 0;
@@ -2554,10 +2555,11 @@ static void tick_gfx_on_main_thread(void) {
         }
     }
 
-    if ((dirty || cam_changed) && g_m_asi_notify && s_runtime_invoke &&
-        (cfg.shadows >= 0 || cfg.shadow_res >= 0 || cfg.shadow_cascades > 0 || cfg.shadow_dist > 0.5f)) {
+    int sh_active = (cfg.shadows >= 0 || cfg.shadow_res >= 0 || cfg.shadow_cascades > 0 || cfg.shadow_dist > 0.5f);
+    if ((dirty || cam_changed) && g_m_asi_notify && s_runtime_invoke && (sh_active || g_asi_overridden)) {
         void* exc = NULL;
         s_runtime_invoke(g_m_asi_notify, NULL, NULL, &exc);
+        g_asi_overridden = sh_active ? 1 : 0;
     }
 
     if (g_f_dbm_instance && s_field_static_get && g_m_beh_set_en && (cfg.dyn_bones != 0 || g_dbm_overridden)) {
@@ -2597,7 +2599,7 @@ static void tick_gfx_on_main_thread(void) {
                 void* exc = NULL;
                 void* go = s_runtime_invoke(g_m_comp_get_go, cam, NULL, &exc);
                 if (!exc && is_unity_obj_alive(go)) {
-                    uint8_t inc = 0;
+                    uint8_t inc = 1;
                     void* args[2] = { g_t_ppl, &inc };
                     exc = NULL;
                     void* arr = s_runtime_invoke(g_m_go_get_comps_children, go, args, &exc);

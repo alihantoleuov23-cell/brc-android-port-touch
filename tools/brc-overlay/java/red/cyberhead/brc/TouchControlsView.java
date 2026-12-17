@@ -1940,11 +1940,21 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
             .show();
     }
 
+    void reapplyDisplaySettings() {
+        if (viewW > 0 && viewH > 0 && (aspectIdx != 0 || renderScalePct < 100 || stretchDisplay)) {
+            activity.applyDisplayMode(viewW, viewH, aspectIdx, renderScalePct, stretchDisplay);
+        }
+        if (gfxTargetFps != 0) {
+            activity.applyDisplayRefreshRate(gfxTargetFps);
+        }
+    }
+
     private void pushGraphicsConfig() {
         activity.applyGraphicsConfig(
             gfxTargetFps, gfxVsync, gfxMsaa, gfxShadows, gfxShadowRes, gfxShadowCasc,
             gfxShadowDist, gfxLodBias, gfxAniso, gfxMaxQueued, gfxPostProcess, gfxDynBones, gfxFarClip
         );
+        activity.applyDisplayRefreshRate(gfxTargetFps);
     }
 
     private int indexOfInt(int[] arr, int val) {

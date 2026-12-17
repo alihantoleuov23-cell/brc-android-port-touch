@@ -183,8 +183,13 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
-        if (!hasFocus && touchOverlay != null) touchOverlay.releaseAll();
+        if (!hasFocus && touchOverlay != null) {
+            touchOverlay.releaseAll();
+        }
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && touchOverlay != null) {
+            touchOverlay.reapplyDisplaySettings();
+        }
     }
 
     private static boolean isPhysicalGamepadSource(int src) {
@@ -567,6 +572,58 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 }
             }
         } catch (Throwable ignored) { }
+    }
+
+    void applyDisplayRefreshRate(final int targetFps) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    android.view.Window w = getWindow();
+                    if (w == null) return;
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        android.view.WindowManager.LayoutParams lp = w.getAttributes();
+                        int wantModeId = 0;
+                        float targetHz = (targetFps < 0) ? 240f : (float) targetFps;
+                        if (targetFps != 0) {
+                            android.view.Display disp = getWindowManager().getDefaultDisplay();
+                            if (disp != null) {
+                                android.view.Display.Mode cur = disp.getMode();
+                                android.view.Display.Mode[] modes = disp.getSupportedModes();
+                                int cw = cur != null ? cur.getPhysicalWidth() : 0;
+                                int ch = cur != null ? cur.getPhysicalHeight() : 0;
+                                float bestScore = -1e9f;
+                                for (android.view.Display.Mode m : modes) {
+                                    if (cw > 0 && (m.getPhysicalWidth() != cw || m.getPhysicalHeight() != ch)) continue;
+                                    float hz = m.getRefreshRate();
+                                    float score = (targetFps < 0)
+                                        ? hz
+                                        : (hz >= targetHz - 0.5f ? (1000f - Math.abs(hz - targetHz)) : hz);
+                                    if (score > bestScore) {
+                                        bestScore = score;
+                                        wantModeId = m.getModeId();
+                                    }
+                                }
+                            }
+                        }
+                        if (lp.preferredDisplayModeId != wantModeId) {
+                            lp.preferredDisplayModeId = wantModeId;
+                            w.setAttributes(lp);
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= 30 && mUnityPlayer != null) {
+                        SurfaceView sv = findSurfaceView(mUnityPlayer);
+                        if (sv != null && sv.getHolder() != null && sv.getHolder().getSurface() != null) {
+                            android.view.Surface surf = sv.getHolder().getSurface();
+                            if (surf.isValid()) {
+                                float hz = (targetFps > 0) ? (float) targetFps : 0f;
+                                java.lang.reflect.Method m = android.view.Surface.class.getMethod("setFrameRate", float.class, int.class);
+                                m.invoke(surf, hz, 0);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) { }
+            }
+        });
     }
 
     boolean isBridgeReady() {
@@ -1449,14 +1506,16 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         File assetsDir = new File(resolvePersistentRoot(), "Assets");
         if (!assetsDir.exists()) assetsDir.mkdirs();
 
+        int modSeq = 0;
         for (Uri uri : uris) {
+            modSeq++;
             String name = queryDisplayName(uri);
-            if (name == null || name.isEmpty()) name = "mod_" + System.currentTimeMillis();
+            if (name == null || name.isEmpty()) name = "mod_" + System.currentTimeMillis() + "_" + modSeq;
             String safeBase = new File(name).getName();
             String lower = safeBase.toLowerCase(Locale.US);
 
             if (lower.endsWith(".zip")) {
-                String modId = "mod_" + System.currentTimeMillis();
+                String modId = "mod_" + System.currentTimeMillis() + "_" + modSeq;
                 File packDir = new File(getModPacksDir(), modId);
                 packDir.mkdirs();
                 ModEntry bundleEntry = new ModEntry();
@@ -1526,7 +1585,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     setModEnabled(soEntry.id, true);
                 }
             } else if (lower.endsWith(".so")) {
-                String modId = "so_" + System.currentTimeMillis();
+                String modId = "so_" + System.currentTimeMillis() + "_" + modSeq;
                 File packDir = new File(getModPacksDir(), modId);
                 packDir.mkdirs();
                 try (InputStream is = getContentResolver().openInputStream(uri)) {
@@ -1555,7 +1614,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     errLog.append(t.getMessage()).append("\n");
                 }
             } else {
-                String modId = "bnd_" + System.currentTimeMillis();
+                String modId = "bnd_" + System.currentTimeMillis() + "_" + modSeq;
                 String outName = safeBase.endsWith(".bundle") ? safeBase.substring(0, safeBase.length() - 7) : safeBase;
                 File packDir = new File(getModPacksDir(), modId);
                 packDir.mkdirs();
