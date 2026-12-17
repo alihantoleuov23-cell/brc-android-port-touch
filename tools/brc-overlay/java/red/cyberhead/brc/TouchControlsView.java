@@ -509,7 +509,7 @@ cachedFpsStr=String.format(Locale.US,"%d FPS %.1fms",f,avgMs);
 boolean spike=(currentMaxMs>avgMs*1.65f&&currentMaxMs>24f);
 int fc = f>=50?(spike?0xFFFFD670:M3Ui.SUCCESS):(f>=30?0xFFFFD670:0xFFFFB4AB);
 hudFpsPaint.setColor(fc); hudDotPaint.setColor(fc);
-}else{cachedFpsStr="-- FPS";hudFpsPaint.setColor(0xFFC5BFCF); hudDotPaint.setColor(0xFFC5BFCF);}
+}else if(!BrcTouchActivity.nativeLoaded){cachedFpsStr="!SO ERR";hudFpsPaint.setColor(0xFFFF6B6B); hudDotPaint.setColor(0xFFFF6B6B);}else{cachedFpsStr="-- FPS";hudFpsPaint.setColor(0xFFC5BFCF); hudDotPaint.setColor(0xFFC5BFCF);}
 cachedFpsW=hudFpsPaint.measureText(cachedFpsStr);
 }
 if(force||appRamMb!=lastHudRam||Math.abs(freeRamGb-lastHudFree)>=0.05f||Math.abs(totalRamGb-lastHudTot)>=0.5f){
@@ -582,6 +582,14 @@ cachedRamW=hudTextPaint.measureText(cachedRamStr);
         uiHandler.removeCallbacks(uiPollRunnable);
         uiHandler.postDelayed(uiPollRunnable, 50);
         updateFpsLoop();
+        if (!BrcTouchActivity.nativeLoaded) {
+            uiHandler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    String err = BrcTouchActivity.nativeLoadError;
+                    Toast.makeText(activity, "libbrcoverlay.so failed: " + (err != null ? err : "unknown"), Toast.LENGTH_LONG).show();
+                }
+            }, 1200);
+        }
     }
 
     @Override

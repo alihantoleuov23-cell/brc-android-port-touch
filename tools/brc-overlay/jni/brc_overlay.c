@@ -1363,7 +1363,6 @@ static void vbtn_tick_on_main_thread(void) {
     }
     pthread_mutex_unlock(&g_vbtn_lock);
 
-    kill_builtin_v110_touch_on_main_thread();
     if (en_req) {
         g_virtual_enabled_desired = en_val ? 1 : 0;
     }
@@ -1849,7 +1848,7 @@ static void* clone_mat_android_ex(void* old_mat, int cutout, void* sh_ambient, v
     if (!cutout) {
         float mode_v = 0.0f, aclip_v = 0.0f;
         if (mat_get_float_prop(old_mat, "_AlphaClip", &aclip_v) && aclip_v >= 0.5f) cutout = 1;
-        else if (mat_get_float_prop(old_mat, "_Mode", &mode_v) && mode_v >= 0.9f && mode_v <= 1.5f) cutout = 1;
+        else if (mat_get_float_prop(old_mat, "_Mode", &mode_v) && mode_v >= 0.5f && mode_v <= 3.5f) cutout = 1;
     }
     if (cutout && is_unity_obj_alive(sh_cutoff)) {
         if (tex) {
@@ -2628,7 +2627,9 @@ static void sync_custom_animator(void* pl, void* cv) {
                             }
                         }
                         if (need_play) {
-                            void* pa[3] = { &sh_hash, &L, &norm_t };
+                            float play_nt = norm_t - (float)((int32_t)norm_t);
+                            if (play_nt < 0.0f) play_nt += 1.0f;
+                            void* pa[3] = { &sh_hash, &L, &play_nt };
                             void* ep = NULL;
                             s_runtime_invoke(g_m_anim_play_hash, g_custom_anim, pa, &ep);
                             if (sh_hash != g_last_anim_state[L]) {
@@ -3286,6 +3287,7 @@ static int try_inplace_outfit_switch(void* cv, const char* path, int outfit_idx,
     g_custom_mat_count = 0;
 
     apply_outfit_and_mats_to_inst(g_custom_prefab_go, g_active_bundle, &g_active_manifest, outfit_idx, sh_ambient, sh_cutoff, active_rends);
+    keep_orig_renderers_hidden();
 
     void* dfn = g_m_uobj_destroy_imm1 ? g_m_uobj_destroy_imm1 : g_m_uobj_destroy1;
     for (int i = 0; i < prev_cnt; i++) {
@@ -4028,6 +4030,7 @@ static void mod_tick_on_main_thread(void) {
             }
         }
     }
+    kill_builtin_v110_touch_on_main_thread();
     vbtn_tick_on_main_thread();
     int st = compute_ui_state_on_main_thread();
     __atomic_store_n(&g_ui_state, st, __ATOMIC_RELEASE);

@@ -4,12 +4,33 @@ import sys
 import zipfile
 
 GATE_RET = bytes.fromhex("c0035fd6")
+GATE_RET_FALSE = bytes.fromhex("00008052c0035fd6")  # mov w0, #0; ret
+GATE_RET_TWO = bytes.fromhex("40008052c0035fd6")    # mov w0, #2; ret (AndroidTouchControlMode.Off)
 
 PATCH_TARGETS = [
-    ("Reptile", "GameInput", "ApplyAndroidTouchCameraGate"),
-    ("Reptile.AndroidPort", "AndroidSafeArea", "AttachTo"),
-    ("Reptile.AndroidPort", "AndroidSafeArea", "Apply"),
-    ("Reptile.AndroidPort", "AndroidSafeArea", "ApplyInternal"),
+    ("Reptile", "GameInput", "ApplyAndroidTouchCameraGate", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidSafeArea", "AttachTo", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidSafeArea", "Apply", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidSafeArea", "ApplyInternal", GATE_RET),
+    # Permanently disable cyberhead-dev v1.1.0 built-in touch overlay & settings UI
+    ("Reptile.AndroidPort", "AndroidTouchOverlay", "Install", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOverlay", "Awake", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOverlay", "OnEnable", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOverlay", "Update", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOverlay", "EnsureUiBuilt", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOverlay", "BuildUi", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOverlay", "TickCameraFrame", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOverlay", "get_IsTouchCameraOrbitActive", GATE_RET_FALSE),
+    ("Reptile.AndroidPort", "AndroidTouchOptionsUi", "Install", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOptionsUi", "Awake", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOptionsUi", "Update", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOptionsUi", "OpenModal", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOptionsUi", "OpenModalFromMenu", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidTouchOptionsUi", "get_IsModalOpen", GATE_RET_FALSE),
+    ("Reptile.AndroidPort", "AndroidTouchOptionsUi", "get_ConsumedInputThisFrame", GATE_RET_FALSE),
+    ("Reptile.AndroidPort", "AndroidTouchSettings", "get_Mode", GATE_RET_TWO),
+    ("Reptile.AndroidPort", "AndroidTouchSettings", "set_Mode", GATE_RET),
+    ("Reptile.AndroidPort", "AndroidSaveBackupUi", "OnTouchControlsClicked", GATE_RET),
 ]
 
 FORCE_STORED = {
@@ -300,15 +321,18 @@ def cmd_prepare(decoded_dir: str) -> None:
     with open(meta_path, "rb") as f:
         meta_data = f.read()
 
-    offsets = find_method_offsets(bytes(so_data), meta_data, PATCH_TARGETS)
+    target_keys = [(ns, cls, meth) for ns, cls, meth, _ in PATCH_TARGETS]
+    target_bytes = {(ns, cls, meth): pb for ns, cls, meth, pb in PATCH_TARGETS}
+    offsets = find_method_offsets(bytes(so_data), meta_data, target_keys)
     for (ns, cls, meth), (token, func_va, func_fo) in offsets.items():
-        orig = bytes(so_data[func_fo:func_fo + 4])
-        if orig == GATE_RET:
-            raise RuntimeError(f"{ns}.{cls}::{meth} at fo=0x{func_fo:x} is already RET")
-        so_data[func_fo:func_fo + 4] = GATE_RET
+        pb = target_bytes[(ns, cls, meth)]
+        orig = bytes(so_data[func_fo:func_fo + len(pb)])
+        if orig == pb:
+            raise RuntimeError(f"{ns}.{cls}::{meth} at fo=0x{func_fo:x} is already patched")
+        so_data[func_fo:func_fo + len(pb)] = pb
         print(
             f"Patched {ns}.{cls}::{meth} token=0x{token:08x} "
-            f"va=0x{func_va:x} fo=0x{func_fo:x}: {orig.hex()} -> {GATE_RET.hex()}"
+            f"va=0x{func_va:x} fo=0x{func_fo:x}: {orig.hex()} -> {pb.hex()}"
         )
     with open(so_path, "wb") as f:
         f.write(so_data)
@@ -372,12 +396,15 @@ def cmd_verify(apk_path: str) -> None:
 
         so_data = z.read("lib/arm64-v8a/libil2cpp.so")
         meta_data = z.read("assets/bin/Data/Managed/Metadata/global-metadata.dat")
-        offsets = find_method_offsets(so_data, meta_data, PATCH_TARGETS)
+        target_keys = [(ns, cls, meth) for ns, cls, meth, _ in PATCH_TARGETS]
+        target_bytes = {(ns, cls, meth): pb for ns, cls, meth, pb in PATCH_TARGETS}
+        offsets = find_method_offsets(so_data, meta_data, target_keys)
         for (ns, cls, meth), (token, func_va, func_fo) in offsets.items():
-            actual = so_data[func_fo:func_fo + 4]
-            if actual != GATE_RET:
+            pb = target_bytes[(ns, cls, meth)]
+            actual = so_data[func_fo:func_fo + len(pb)]
+            if actual != pb:
                 raise RuntimeError(
-                    f"libil2cpp.so {ns}.{cls}::{meth} token=0x{token:08x} @ fo=0x{func_fo:x} = {actual.hex()}, expected {GATE_RET.hex()}"
+                    f"libil2cpp.so {ns}.{cls}::{meth} token=0x{token:08x} @ fo=0x{func_fo:x} = {actual.hex()}, expected {pb.hex()}"
                 )
 
         for stored in FORCE_STORED:

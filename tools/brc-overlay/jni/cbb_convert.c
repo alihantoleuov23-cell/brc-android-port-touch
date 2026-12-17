@@ -2,7 +2,6 @@
 #include "cbb_convert.h"
 #include <ctype.h>
 #include <errno.h>
-#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -244,10 +243,20 @@ static void dec_bc7_blk(const uint8_t* blk,uint8_t out[64]){
  }
 }
 static float half_to_float(uint16_t h){
- uint32_t s=(uint32_t)(h>>15),e=(uint32_t)((h>>10)&31u),m=(uint32_t)(h&1023u);
+ uint32_t s=(uint32_t)(h>>15)<<31,e=(uint32_t)((h>>10)&31u),m=(uint32_t)(h&1023u),u;
  if(e==31u)return 0.0f;
- float v=(e==0u)?ldexpf((float)m,-24):ldexpf((float)(1024u+m),(int)e-25);
- return s?-v:v;
+ if(e==0u){
+  if(m==0u){u=s;}
+  else{
+   uint32_t shift=0u;
+   while((m&1024u)==0u){m<<=1;shift++;}
+   m&=1023u;
+   u=s|((127u-14u-shift)<<23)|(m<<13);
+  }
+ }else{
+  u=s|((e+112u)<<23)|(m<<13);
+ }
+ float f;memcpy(&f,&u,4);return f;
 }
 static uint8_t f01_to_u8(float v){
  if(!(v>0.0f))return 0u;

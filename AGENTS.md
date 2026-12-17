@@ -33,6 +33,11 @@
 5. Compiles overlay Java classes (`tools/brc-overlay/java/red/cyberhead/brc/*.java`) against the stubs (`-cp work/stub_cls`), converts them to `classes2.dex` via `d8 --min-api 24`, merges into `orig.apk`, zipaligns, signs, and verifies.
 
 ## Important Technical Rules
+- **CRITICAL — NEVER add or re-enable `cyberhead-dev`'s built-in touch controls**:
+  - The owner strictly forbids `cyberhead-dev`'s stock `brc-android-v1.1.0.apk` touch overlay (`AndroidTouchOverlay`, `AndroidTouchOptionsUi`, `AndroidTouchSettings`, `AndroidSaveBackupUi` touch button).
+  - Never merge, restore, or enable `cyberhead-dev` touch buttons/joystick/options modals (`AndroidTouchOverlay`, `AndroidTouchOptionsUi`, `AndroidTouchSettings`), and always ensure `tools/brc-overlay/patch_apk.py` permanently patches them out of `libil2cpp.so` at build time alongside runtime `kill_builtin_v110_touch_on_main_thread()`.
+- **Native linking (`.github/workflows/build-brc-overlay-apk.yml`)**:
+  - Always link `libbrcoverlay.so` with `-ldl -lm -Wl,--no-undefined` so any unresolved symbol fails CI immediately instead of causing a silent `UnsatisfiedLinkError` on Android.
 - **Java 8 only (`-source 1.8 -target 1.8`)** and pure Android framework APIs (no AndroidX, no external Gradle dependencies).
 - **Stub classes (`tools/brc-overlay/stub/com/unity3d/player/`)**: Only used at `javac` compile time; at runtime `classes.dex` from `orig.apk` is used. If `BrcTouchActivity` overrides or calls a method on `UnityPlayerActivity` or `UnityPlayer`, ensure the matching signature exists both in the stub AND in `orig.apk`'s `classes.dex`.
 - **C / IL2CPP (`brc_overlay.c`)**: Must compile cleanly with `-Wall -Wextra`. Always guard IL2CPP pointers/methods with NULL and `is_unity_obj_alive(...)` checks and run Unity API calls on the Unity main thread (`tick_*_on_main_thread`).
@@ -57,9 +62,9 @@
   - `mapCrewBoomCharName` maps both `Reptile.Characters` and CrewBoom `BrcCharacter` names (note: `DotExeMember`->11 `boarder`, `Solace`->19 `wideKid`, `Mesh`->7 `eightBall`).
   - `activateSkinItem(si, outfitIdx, applyDefaultStyle)` immediately switches `Player` character (`nativeSetPlayerLook`), optional default movestyle, outfit (`0..3`), and custom skin, and persists `active_skin_path` + `selectedOutfit` + `skin_apply_default_style`.
   - `TouchControlsView.showCharacterSkinDialog()` displays live diagnostics (`getSkinDiag()`), one-tap skin selection, `M3Ui.SegmentedGroup` outfit switcher, target character picker, and default-movestyle toggle.
-- **Latest Polish (Ready / Pending Device Verification)**:
-  - `cbb_convert.c`: writes `"manifestVer": 2`, resolves exact `root_prefab_key` from `CharacterDefinition.root_go_pid` (prevents picking extra prop prefabs in multi-prefab `.cbb` packs).
-  - `brc_overlay.c`: instant in-place outfit switching (`try_inplace_outfit_switch`) without unloading AssetBundle/respawning prefab, circular `[0, 1)` `normalizedTime` diff in `sync_custom_animator` so looping states never re-trigger `Play()` every frame, and `_AlphaClip`/`_Mode` cutout auto-detection.
-  - `BrcTouchActivity.java` & `TouchControlsView.java`: tracks `manifestVer` (flags old `v1` bundles to reimport), supports loose companion `.json` configs selected alongside `.cbb`, and keeps `active_skin_path` synced when switching characters manually via `setPlayerLook`.
+- **Latest Polish & Root-Cause Fixes**:
+  - **Fixed `libbrcoverlay.so` `UnsatisfiedLinkError` (`cbb_convert.c`, `build-brc-overlay-apk.yml`)**: commit `4486f44` introduced `ldexpf` in `cbb_convert.c` without `-lm` or `-Wl,--no-undefined`, causing `System.loadLibrary("brcoverlay")` to fail silently on Android (`•-- FPS`, CrewBoom non-functional, custom overlay hidden outside `EDIT`, and `cyberhead-dev` controls never killed). Removed `<math.h>`/`ldexpf` using bit-exact integer IEEE-754 `half_to_float` and added `-ldl -lm -Wl,--no-undefined` to CI.
+  - **Permanently binary-patched `cyberhead-dev` touch controls (`patch_apk.py`, `brc_overlay.c`)**: `AndroidTouchOverlay`, `AndroidTouchOptionsUi`, `AndroidTouchSettings`, and `AndroidSaveBackupUi::OnTouchControlsClicked` are patched out directly in `libil2cpp.so` at build time, plus `kill_builtin_v110_touch_on_main_thread()` now runs in `mod_tick_on_main_thread()` unconditionally.
+  - **CrewBoom finish (`brc_overlay.c`, `cbb_convert.c`, `BrcTouchActivity.java`, `TouchControlsView.java`)**: `manifestVer: 2` + `root_prefab_key`, instant `try_inplace_outfit_switch` (with `keep_orig_renderers_hidden()`), `_Mode >= 0.5 && <= 3.5` cutout matching, wrapped `[0, 1)` `play_nt` in `sync_custom_animator`, and `!SO ERR` + `Toast` diagnostics if native loading ever fails.
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.

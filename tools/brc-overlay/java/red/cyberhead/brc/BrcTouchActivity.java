@@ -88,13 +88,15 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static final int REQ_SKIN_IMPORT = 0x5A05;
     private static final boolean DEFAULT_EXTERNAL_FILES = false;
 
-    private static boolean nativeLoaded = false;
+    static boolean nativeLoaded = false;
+    static String nativeLoadError = null;
     static {
         try {
             System.loadLibrary("brcoverlay");
             nativeLoaded = true;
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
             nativeLoaded = false;
+            nativeLoadError = String.valueOf(t);
         }
     }
 
