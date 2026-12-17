@@ -1544,74 +1544,178 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         final String[] styleNames = new String[] {
             tr("Не менять стиль", "Do not change style"), tr("0: Пешком", "0: On Foot"), tr("1: BMX", "1: BMX"), tr("2: Скейтборд", "2: Skateboard"), tr("3: Ролики", "3: Inline Skates"), tr("4: Спец-скейт", "4: Special Skate")
         };
+        final String[] shortStyleNames = new String[] {
+            tr("Пешком", "On Foot"), "BMX", tr("Скейт", "Skateboard"), tr("Ролики", "Skates"), tr("Спец-скейт", "Special")
+        };
         final String[] bindCharNames = new String[26];
         for (int i = 0; i < 26; i++) bindCharNames[i] = charNames[i + 1];
 
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
 
+        final Dialog[] skinDlgRef = new Dialog[1];
+        final List<BrcTouchActivity.SkinItem> skins = activity.listSkinItems();
+        final String activePath = activity.getActiveSkinPath();
+        BrcTouchActivity.SkinItem activeItem = null;
+        for (BrcTouchActivity.SkinItem si : skins) {
+            if (si.file != null && si.file.getAbsolutePath().equals(activePath)) {
+                activeItem = si;
+                break;
+            }
+        }
+
+        int diag = activity.getSkinDiag();
+        if (activeItem != null) {
+            boolean ok = ((diag & 4) != 0) || ((diag & 24) != 0);
+            StringBuilder st = new StringBuilder();
+            st.append(tr("Активен: ", "Active: ")).append(activeItem.label);
+            if (diag == 0) {
+                st.append(" • ").append(tr("ожидание загрузки уровня", "waiting for stage load"));
+            } else {
+                if ((diag & 4) != 0) st.append(" • 3D");
+                if ((diag & 32) != 0) st.append(" • ").append(tr("Материалы", "Materials"));
+                if ((diag & 64) != 0) st.append(" • ").append(tr("Анимация", "Anim"));
+                if ((diag & 128) != 0) st.append(" • ").append(tr("Пропы", "Props"));
+                if ((diag & 2) == 0 && (diag & 24) == 0) st.append(" • ").append(tr("ошибка бандла", "bundle error"));
+            }
+            layout.addView(M3Ui.statusPill(activity, st.toString(), ok));
+        } else {
+            layout.addView(M3Ui.statusPill(activity, tr("Стандартный персонаж (скин не выбран)", "Default character (no custom skin)"), false));
+        }
+
         layout.addView(M3Ui.sectionHeader(activity, tr("CrewBoom 3D скины (.cbb / .zip)", "CrewBoom 3D Skins (.cbb / .zip)")));
+
+        final M3Ui.SwitchRow applyStyleSw = new M3Ui.SwitchRow(
+            activity,
+            tr("Применять стиль скина по умолчанию", "Apply skin default movestyle"),
+            tr("Авто-смена скейта/BMX/роликов при выборе скина", "Auto-switch skate/BMX/inlines when selecting skin"),
+            activity.isSkinApplyDefaultStyle()
+        );
+        applyStyleSw.setOnCheckedChangeListener(new M3Ui.OnCheckedListener() {
+            @Override public void onCheckedChanged(M3Ui.SwitchRow row, boolean isChecked) {
+                activity.setSkinApplyDefaultStyle(isChecked);
+            }
+        });
+        layout.addView(applyStyleSw);
 
         LinearLayout topBtns = new LinearLayout(activity);
         topBtns.setOrientation(LinearLayout.HORIZONTAL);
         topBtns.setLayoutParams(M3Ui.matchWrap(0, M3Ui.dp(activity, 10)));
         TextView impSkinBtn = M3Ui.pillButton(activity, tr("+ Импорт (.cbb/.zip)", "+ Import (.cbb/.zip)"), M3Ui.BTN_PRIMARY, new View.OnClickListener() {
-            @Override public void onClick(View v) { activity.launchSkinImport(); }
+            @Override public void onClick(View v) {
+                if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                activity.launchSkinImport();
+            }
         });
         LinearLayout.LayoutParams bl1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         bl1.setMargins(0, 0, M3Ui.dp(activity, 8), 0);
         topBtns.addView(impSkinBtn, bl1);
 
         TextView rstSkinBtn = M3Ui.pillButton(activity, tr("Сброс скина", "Reset Skin"), M3Ui.BTN_DANGER, new View.OnClickListener() {
-            @Override public void onClick(View v) { activity.clearCustomSkin(); }
+            @Override public void onClick(View v) {
+                activity.clearCustomSkin();
+                if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                showCharacterSkinDialog();
+            }
         });
         topBtns.addView(rstSkinBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         layout.addView(topBtns);
 
-        final Dialog[] skinDlgRef = new Dialog[1];
-        final List<BrcTouchActivity.SkinItem> skins = activity.listSkinItems();
         if (skins.isEmpty()) {
             LinearLayout emptyCard = M3Ui.card(activity);
-            emptyCard.addView(M3Ui.captionText(activity, tr("Нет импортированных CrewBoom-скинов. Нажмите «+ Импорт (.cbb/.zip)».", "No CrewBoom skins imported. Tap \"+ Import (.cbb/.zip)\".")));
+            emptyCard.addView(M3Ui.captionText(activity, tr("Нет импортированных CrewBoom-скинов. Нажмите «+ Импорт (.cbb/.zip)».", "No CrewBoom skins imported. Tap "+ Import (.cbb/.zip)".")));
             layout.addView(emptyCard);
         } else {
             for (int i = 0; i < skins.size(); i++) {
                 final BrcTouchActivity.SkinItem si = skins.get(i);
+                final boolean isAct = (si.file != null && si.file.getAbsolutePath().equals(activePath));
                 LinearLayout card = M3Ui.card(activity);
 
                 TextView titleTv = M3Ui.bodyText(activity, si.label);
                 titleTv.setTypeface(M3Ui.TF_BOLD);
-                titleTv.setPadding(0, 0, 0, M3Ui.dp(activity, 6));
+                titleTv.setPadding(0, 0, 0, M3Ui.dp(activity, 2));
                 card.addView(titleTv);
 
                 int initChar = (si.targetChar >= 0 && si.targetChar < 26) ? si.targetChar : 3;
+                StringBuilder meta = new StringBuilder();
+                meta.append(tr("Слот: ", "Slot: ")).append(bindCharNames[initChar]);
+                if (si.defaultMovestyle >= 0 && si.defaultMovestyle < shortStyleNames.length) {
+                    meta.append(" • ").append(shortStyleNames[si.defaultMovestyle]);
+                }
+                if (si.decodedTextures > 0) {
+                    meta.append(" • ").append(si.decodedTextures).append(" tex");
+                }
+                if (si.unsupportedTextures > 0) {
+                    meta.append(" (").append(si.unsupportedTextures).append(" !fmt)");
+                }
+                TextView metaTv = M3Ui.captionText(activity, meta.toString());
+                metaTv.setPadding(0, 0, 0, M3Ui.dp(activity, 8));
+                card.addView(metaTv);
+
                 final M3Ui.PickerRow bindPick = new M3Ui.PickerRow(
                     activity,
-                    tr("Заменяет персонажа (авто-свап)", "Replaces character (auto-swap)"),
+                    tr("Заменяет персонажа", "Replaces character"),
                     bindCharNames,
                     initChar
                 );
                 bindPick.setOnSelectedListener(new M3Ui.OnPickerSelectListener() {
                     @Override public void onSelected(M3Ui.PickerRow p, int pos) {
-                        if (pos != si.targetChar) activity.setSkinTargetChar(si, pos);
+                        if (pos != si.targetChar) {
+                            activity.setSkinTargetChar(si, pos);
+                            if (isAct) {
+                                activity.activateSkinItem(si, si.selectedOutfit, applyStyleSw.isChecked());
+                            }
+                        }
                     }
                 });
+
+                boolean isBundle = (si.file != null && si.file.getName().toLowerCase(Locale.US).endsWith(".bundle"));
+                if (isBundle) {
+                    int nOutfits = (si.outfitCount > 0) ? Math.min(4, si.outfitCount) : 4;
+                    String[] oLabels = new String[nOutfits];
+                    for (int oi = 0; oi < nOutfits; oi++) {
+                        String nm = (si.outfitNames != null && oi < si.outfitNames.length) ? si.outfitNames[oi] : "";
+                        oLabels[oi] = (nm != null && !nm.isEmpty()) ? nm : String.valueOf(oi + 1);
+                    }
+                    M3Ui.SegmentedGroup outfitSeg = new M3Ui.SegmentedGroup(activity, oLabels);
+                    outfitSeg.setSelectedIndex(Math.max(0, Math.min(nOutfits - 1, si.selectedOutfit)));
+                    outfitSeg.setOnSegmentListener(new M3Ui.OnSegmentListener() {
+                        @Override public void onSegmentSelected(int index) {
+                            si.targetChar = bindPick.getSelectedItemPosition();
+                            activity.setSkinOutfit(si, index);
+                            if (!isAct) {
+                                if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                                showCharacterSkinDialog();
+                            }
+                        }
+                    });
+                    card.addView(outfitSeg);
+                }
+
                 card.addView(bindPick);
 
                 LinearLayout rowBtns = new LinearLayout(activity);
                 rowBtns.setOrientation(LinearLayout.HORIZONTAL);
-                TextView actBtn = M3Ui.pillButton(activity, tr("Активировать: ", "Activate: ") + si.label, M3Ui.BTN_TONAL, new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        si.targetChar = bindPick.getSelectedItemPosition();
-                        activity.setSkinTargetChar(si, si.targetChar);
-                        activity.activateSkinItem(si);
+                TextView actBtn = M3Ui.pillButton(
+                    activity,
+                    isAct ? (tr("✓ Активен: ", "✓ Active: ") + si.label) : (tr("Выбрать: ", "Select: ") + si.label),
+                    isAct ? M3Ui.BTN_PRIMARY : M3Ui.BTN_TONAL,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            si.targetChar = bindPick.getSelectedItemPosition();
+                            activity.setSkinTargetChar(si, si.targetChar);
+                            activity.activateSkinItem(si, si.selectedOutfit, applyStyleSw.isChecked());
+                            Toast.makeText(activity, tr("Персонаж и скин применены: ", "Character & skin applied: ") + si.label, Toast.LENGTH_SHORT).show();
+                            if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                            showCharacterSkinDialog();
+                        }
                     }
-                });
+                );
                 LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                 alp.setMargins(0, 0, M3Ui.dp(activity, 8), 0);
                 rowBtns.addView(actBtn, alp);
 
-                TextView delBtn = M3Ui.pillButton(activity, "\u2715", M3Ui.BTN_DANGER, new View.OnClickListener() {
+                TextView delBtn = M3Ui.pillButton(activity, "✕", M3Ui.BTN_DANGER, new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         activity.deleteSkinItem(si);
                         Toast.makeText(activity, tr("Удалён: ", "Deleted: ") + si.label, Toast.LENGTH_SHORT).show();
@@ -1640,6 +1744,10 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 int oId = outfitPick.getSelectedItemPosition();
                 int sId = stylePick.getSelectedItemPosition() - 1;
                 activity.setPlayerLook(cId, oId, sId);
+                if (cId >= 0) {
+                    if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                    showCharacterSkinDialog();
+                }
             }
         });
         applyCharBtn.setLayoutParams(M3Ui.matchWrap(M3Ui.dp(activity, 4), 0));
