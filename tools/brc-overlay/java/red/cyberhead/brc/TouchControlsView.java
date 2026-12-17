@@ -727,7 +727,7 @@ btnOptRect.set(langBtnRect.right+gap,top,langBtnRect.right+bw+gap,top+bh);
             }
             root.put("buttons", arr);
             SharedPreferences sp = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            sp.edit().putString(KEY_LAYOUT, root.toString()).putInt("gfx_renderer", gfxRenderer).apply();
+            sp.edit().putString(KEY_LAYOUT, root.toString()).putInt("gfx_renderer", gfxRenderer).commit();
         } catch (Exception ignored) { }
     }
 

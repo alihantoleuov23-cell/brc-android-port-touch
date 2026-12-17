@@ -8,4 +8,5 @@ public class UnityPlayerActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) { super.onCreate(savedInstanceState); }
     @Override protected void onPause() { super.onPause(); }
     @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); }
+    protected String updateUnityCommandLineArguments(String cmdLine) { return cmdLine; }
 }
