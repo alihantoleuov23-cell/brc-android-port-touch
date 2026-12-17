@@ -171,8 +171,13 @@ public class TouchControlsView extends View {
     private final Paint hudBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hudTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hudFpsPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint padBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint padActivePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint padStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint padTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF padToggleRect = new RectF();
+    private final RectF skipBtnRect = new RectF();
     private final RectF editToggleRect = new RectF();
     private final RectF addBtnRect = new RectF();
     private final RectF modeBtnRect = new RectF();
@@ -188,6 +193,9 @@ public class TouchControlsView extends View {
     private final List<Btn> buttons = new ArrayList<>();
     private boolean controlsVisible = true;
     private boolean editMode = false;
+    private int uiState = BrcTouchActivity.UI_STATE_UNKNOWN;
+    private int skipPid = -1;
+    private int titlePid = -1;
 
     private int viewW = 1, viewH = 1;
     private float unit = 100f;
@@ -365,13 +373,60 @@ public class TouchControlsView extends View {
         hudFpsPaint.setTypeface(Typeface.MONOSPACE);
         hudFpsPaint.setFakeBoldText(true);
         hudFpsPaint.setTextAlign(Paint.Align.LEFT);
+
+        padBgPaint.setColor(0x28121822);
+        padBgPaint.setStyle(Paint.Style.FILL);
+
+        padActivePaint.setColor(0x4D2898FF);
+        padActivePaint.setStyle(Paint.Style.FILL);
+
+        padStrokePaint.setColor(0x4DFFFFFF);
+        padStrokePaint.setStyle(Paint.Style.STROKE);
+
+        padTextPaint.setColor(0x4DFFFFFF);
+        padTextPaint.setTextAlign(Paint.Align.CENTER);
+        padTextPaint.setFakeBoldText(true);
     }
+
+    private boolean isInMenuState() {
+        return uiState == BrcTouchActivity.UI_STATE_MENU || uiState == BrcTouchActivity.UI_STATE_TITLE;
+    }
+
+    private boolean isInSequenceState() {
+        return uiState == BrcTouchActivity.UI_STATE_SEQUENCE;
+    }
+
+    private boolean isControlsActive() {
+        return controlsVisible && (editMode || (!isInMenuState() && !isInSequenceState()));
+    }
+
+    private final Runnable uiPollRunnable = new Runnable() {
+        @Override public void run() {
+            if (!isAttachedToWindow()) return;
+            int st = activity.getUiState();
+            if (st != uiState) {
+                boolean wasActive = isControlsActive();
+                uiState = st;
+                boolean nowActive = isControlsActive();
+                if (wasActive && !nowActive && !editMode) {
+                    releaseAll();
+                } else {
+                    syncVirtualMode();
+                }
+                updateFpsLoop();
+                invalidate();
+            }
+            uiHandler.postDelayed(this, 50);
+        }
+    };
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         uiHandler.removeCallbacks(hudTickRunnable);
         uiHandler.postDelayed(hudTickRunnable, 1000);
+        uiHandler.removeCallbacks(uiPollRunnable);
+        uiHandler.postDelayed(uiPollRunnable, 50);
         updateFpsLoop();
     }
 
@@ -381,12 +436,13 @@ public class TouchControlsView extends View {
         stopRamSampler();
         try { Choreographer.getInstance().removeFrameCallback(frameCallback); } catch (Throwable ignored) { }
         uiHandler.removeCallbacks(hudTickRunnable);
+        uiHandler.removeCallbacks(uiPollRunnable);
         uiHandler.removeCallbacks(camStopRunnable);
         super.onDetachedFromWindow();
     }
 
     private void updateFpsLoop() {
-        boolean want = isAttachedToWindow() && (showHud || controlsVisible);
+        boolean want = isAttachedToWindow() && (showHud || isControlsActive());
         if (want && !fpsLoopActive) {
             fpsLoopActive = true;
             frameCounter = 0;
@@ -414,18 +470,21 @@ public class TouchControlsView extends View {
         unit = Math.min(w, h) / 10f;
 
         strokePaint.setStrokeWidth(Math.max(2f, unit * 0.028f));
+        padStrokePaint.setStrokeWidth(Math.max(2f, unit * 0.028f));
         editStrokePaint.setStrokeWidth(Math.max(3f, unit * 0.04f));
         knobRingPaint.setStrokeWidth(Math.max(2f, unit * 0.025f));
         textPaint.setTextSize(unit * 0.24f);
+        padTextPaint.setTextSize(unit * 0.24f);
         hudTextPaint.setTextSize(unit * 0.23f);
         hudFpsPaint.setTextSize(unit * 0.23f);
 
         float bw = unit * 0.82f, mw = unit * 0.96f, bh = unit * 0.46f, gap = unit * 0.06f, top = unit * 0.14f;
         float cx = w * 0.5f;
-        padToggleRect.set(cx - bw - gap * 0.5f, top, cx - gap * 0.5f, top + bh);
-        editToggleRect.set(cx + gap * 0.5f, top, cx + bw + gap * 0.5f, top + bh);
+        float padLeft = unit * 0.18f;
+        padToggleRect.set(padLeft, top, padLeft + bw, top + bh);
+        editToggleRect.set(cx - bw * 0.5f, top, cx + bw * 0.5f, top + bh);
 
-        resBtnRect.set(padToggleRect.left - bw - gap, top, padToggleRect.left - gap, top + bh);
+        resBtnRect.set(editToggleRect.left - bw - gap, top, editToggleRect.left - gap, top + bh);
         modeBtnRect.set(resBtnRect.left - mw - gap, top, resBtnRect.left - gap, top + bh);
         addBtnRect.set(modeBtnRect.left - bw - gap, top, modeBtnRect.left - gap, top + bh);
         savBtnRect.set(addBtnRect.left - bw - gap, top, addBtnRect.left - gap, top + bh);
@@ -436,6 +495,9 @@ public class TouchControlsView extends View {
         resetBtnRect.set(modBtnRect.right + gap, top, modBtnRect.right + bw + gap, top + bh);
         float lw = unit * 0.66f;
         langBtnRect.set(resetBtnRect.right + gap, top, resetBtnRect.right + lw + gap, top + bh);
+
+        float sw = unit * 1.45f, sh = unit * 0.54f, rightMargin = unit * 0.20f;
+        skipBtnRect.set(w - rightMargin - sw, top, w - rightMargin, top + sh);
 
         if (buttons.isEmpty()) {
             if (!loadLayout()) loadDefaultLayout();
@@ -589,7 +651,11 @@ public class TouchControlsView extends View {
     }
 
     private boolean wantsVirtualController() {
-        return controlsVisible && !editMode && (inputMode == MODE_HYBRID || inputMode == MODE_GAMEPAD);
+        if (editMode) return false;
+        if (uiState == BrcTouchActivity.UI_STATE_SEQUENCE || uiState == BrcTouchActivity.UI_STATE_TITLE) {
+            return true;
+        }
+        return isControlsActive() && (inputMode == MODE_HYBRID || inputMode == MODE_GAMEPAD);
     }
 
     private void syncVirtualMode() {
@@ -609,7 +675,7 @@ public class TouchControlsView extends View {
             activity.setVirtualEnabled(want);
             virtualEnabledState = want;
         }
-        boolean wantMouse = controlsVisible && !editMode
+        boolean wantMouse = isControlsActive() && !editMode
             && (inputMode == MODE_PC || (inputMode == MODE_HYBRID && !hybridUseStick))
             && ready;
         if (wantMouse != mouseHookState) {
@@ -620,7 +686,7 @@ public class TouchControlsView extends View {
     }
 
     private void flushCameraFrame() {
-        if (!controlsVisible || editMode) {
+        if (!isControlsActive() || editMode) {
             pendingCamDx = 0f;
             pendingCamDy = 0f;
             smoothCamX = 0f;
@@ -715,12 +781,24 @@ public class TouchControlsView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
-        Paint topStroke = editMode ? editStrokePaint : strokePaint;
-        canvas.drawRoundRect(padToggleRect, 18f, 18f, controlsVisible ? bgPaint : activePaint);
-        canvas.drawRoundRect(padToggleRect, 18f, 18f, topStroke);
-        drawCenteredText(canvas, controlsVisible ? "PAD" : "PAD OFF", padToggleRect.centerX(), padToggleRect.centerY());
+        if (!editMode && isInSequenceState()) {
+            canvas.drawRoundRect(skipBtnRect, 18f, 18f, skipPid != -1 ? activePaint : bgPaint);
+            canvas.drawRoundRect(skipBtnRect, 18f, 18f, strokePaint);
+            drawCenteredText(canvas, tr("ПРОПУСК", "SKIP"), skipBtnRect.centerX(), skipBtnRect.centerY());
+            if (showHud) drawHud(canvas);
+            return;
+        }
+        if (!editMode && uiState == BrcTouchActivity.UI_STATE_TITLE) {
+            if (showHud) drawHud(canvas);
+            return;
+        }
 
-        if (controlsVisible || editMode) {
+        Paint topStroke = editMode ? editStrokePaint : strokePaint;
+        canvas.drawRoundRect(padToggleRect, 18f, 18f, controlsVisible ? padBgPaint : padActivePaint);
+        canvas.drawRoundRect(padToggleRect, 18f, 18f, editMode ? editStrokePaint : padStrokePaint);
+        drawCenteredText(canvas, controlsVisible ? "PAD" : "PAD OFF", padToggleRect.centerX(), padToggleRect.centerY(), padTextPaint);
+
+        if (editMode || (controlsVisible && !isInMenuState())) {
             canvas.drawRoundRect(editToggleRect, 18f, 18f, editMode ? activePaint : bgPaint);
             canvas.drawRoundRect(editToggleRect, 18f, 18f, topStroke);
             drawCenteredText(canvas, editMode ? "DONE" : "EDIT", editToggleRect.centerX(), editToggleRect.centerY());
@@ -769,7 +847,7 @@ public class TouchControlsView extends View {
             drawHud(canvas);
         }
 
-        if (!controlsVisible && !editMode) return;
+        if (!isControlsActive() && !editMode) return;
 
         Paint st = editMode ? editStrokePaint : strokePaint;
         Paint fill = editMode ? editPaint : bgPaint;
@@ -819,7 +897,7 @@ public class TouchControlsView extends View {
         float padX = unit * 0.16f;
         float boxW = w1 + w2 + padX * 2f;
         float boxH = unit * 0.42f;
-        float right = viewW - unit * 0.18f;
+        float right = (!editMode && isInSequenceState()) ? (skipBtnRect.left - unit * 0.14f) : (viewW - unit * 0.18f);
         float top = unit * 0.14f;
         hudRect.set(right - boxW, top, right, top + boxH);
         canvas.drawRoundRect(hudRect, 14f, 14f, hudBgPaint);
@@ -832,8 +910,12 @@ public class TouchControlsView extends View {
     }
 
     private void drawCenteredText(Canvas c, String s, float cx, float cy) {
-        Paint.FontMetrics fm = textPaint.getFontMetrics();
-        c.drawText(s, cx, cy - (fm.ascent + fm.descent) * 0.5f, textPaint);
+        drawCenteredText(c, s, cx, cy, textPaint);
+    }
+
+    private void drawCenteredText(Canvas c, String s, float cx, float cy, Paint p) {
+        Paint.FontMetrics fm = p.getFontMetrics();
+        c.drawText(s, cx, cy - (fm.ascent + fm.descent) * 0.5f, p);
     }
 
     @Override
@@ -846,6 +928,27 @@ public class TouchControlsView extends View {
             float x = e.getX(idx);
             float y = e.getY(idx);
 
+            if (!editMode && isInSequenceState()) {
+                if (skipPid == -1 && skipBtnRect.contains(x, y)) {
+                    skipPid = pid;
+                    syncVirtualMode();
+                    activity.setVirtualButton(BrcTouchActivity.BTN_MENU_SKIP, true);
+                    activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, true);
+                    invalidate();
+                    return true;
+                }
+                return false;
+            }
+            if (!editMode && uiState == BrcTouchActivity.UI_STATE_TITLE) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    titlePid = pid;
+                    syncVirtualMode();
+                    activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, true);
+                    activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, false);
+                }
+                return true;
+            }
+
             if (padToggleRect.contains(x, y)) {
                 if (action == MotionEvent.ACTION_DOWN) {
                     controlsVisible = !controlsVisible;
@@ -857,7 +960,7 @@ public class TouchControlsView extends View {
                 return true;
             }
 
-            if ((controlsVisible || editMode) && editToggleRect.contains(x, y)) {
+            if ((editMode || (controlsVisible && !isInMenuState())) && editToggleRect.contains(x, y)) {
                 if (action == MotionEvent.ACTION_DOWN) {
                     editMode = !editMode;
                     if (editMode) {
@@ -952,7 +1055,7 @@ public class TouchControlsView extends View {
                 return true;
             }
 
-            if (!controlsVisible) return false;
+            if (!isControlsActive()) return false;
 
             if (stickEnabled && stickPid == -1 && dist(x, y, stickCx(), stickCy()) <= stickR() * 1.35f) {
                 stickPid = pid;
@@ -1010,7 +1113,17 @@ public class TouchControlsView extends View {
                 return true;
             }
 
-            if (!controlsVisible) return false;
+            if (!editMode && isInSequenceState()) {
+                if (skipPid != -1 && e.findPointerIndex(skipPid) < 0) {
+                    skipPid = -1;
+                    activity.setVirtualButton(BrcTouchActivity.BTN_MENU_SKIP, false);
+                    activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, false);
+                    invalidate();
+                }
+                return skipPid != -1;
+            }
+            if (!editMode && uiState == BrcTouchActivity.UI_STATE_TITLE) return titlePid != -1;
+            if (!isControlsActive()) return false;
 
             if (stickPid != -1) {
                 int sIdx = e.findPointerIndex(stickPid);
@@ -1080,6 +1193,18 @@ public class TouchControlsView extends View {
 
             boolean handled = false;
             boolean isLastUp = (action == MotionEvent.ACTION_UP || e.getPointerCount() <= 1);
+            if (skipPid != -1 && (pid == skipPid || isLastUp || e.findPointerIndex(skipPid) < 0)) {
+                skipPid = -1;
+                activity.setVirtualButton(BrcTouchActivity.BTN_MENU_SKIP, false);
+                activity.setVirtualButton(BrcTouchActivity.BTN_MENU_CONFIRM, false);
+                invalidate();
+                return true;
+            }
+            if (!editMode && isInSequenceState()) return false;
+            if (titlePid != -1 && (pid == titlePid || isLastUp)) {
+                titlePid = -1;
+                return true;
+            }
             if (pid == camPid || isLastUp) {
                 if (camPid != -1) {
                     camPid = -1;
@@ -1102,7 +1227,7 @@ public class TouchControlsView extends View {
                 }
             }
             if (handled) invalidate();
-            return handled || controlsVisible;
+            return handled || isControlsActive();
         }
 
         if (action == MotionEvent.ACTION_CANCEL) {
@@ -2073,6 +2198,8 @@ public class TouchControlsView extends View {
     }
 
     public void releaseAll() {
+        skipPid = -1;
+        titlePid = -1;
         camPid = -1;
         uiHandler.removeCallbacks(camStopRunnable);
         setAnalogCamera(0f, 0f);

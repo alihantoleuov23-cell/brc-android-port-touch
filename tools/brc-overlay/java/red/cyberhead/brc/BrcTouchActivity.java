@@ -69,7 +69,14 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     public static final int BTN_PHONE_RIGHT = 29;
     public static final int BTN_PHONE_DOWN = 56;
     public static final int BTN_PHONE_LEFT = 57;
+    public static final int BTN_MENU_SKIP = 64;
     public static final int BTN_TRICK3 = 65;
+
+    public static final int UI_STATE_UNKNOWN = 0;
+    public static final int UI_STATE_MENU = 1;
+    public static final int UI_STATE_TITLE = 2;
+    public static final int UI_STATE_SEQUENCE = 3;
+    public static final int UI_STATE_GAMEPLAY = 4;
 
     private static final int REQ_SAVE_EXPORT = 0x5A01;
     private static final int REQ_SAVE_IMPORT = 0x5A02;
@@ -102,6 +109,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native String nativeGetPersistentDataPath();
     private static native String nativeLoadModLibrary(String soPath);
     private static native void nativeClearVirtualButtons();
+    private static native int nativeGetUiState();
     private static native void nativeSetPlayerLook(int characterId, int outfitId, int moveStyleId);
     private static native void nativeApplySkinFile(String path, String prefabName, String meshName, String texName, String activeRends);
     private static native void nativeSetBoundSkin(int charId, String path, String prefabName, String meshName, String texName, String activeRends);
@@ -516,9 +524,12 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     void clearVirtualButtons() {
         if (!isBridgeReady()) return;
-        try {
-            nativeClearVirtualButtons();
-        } catch (Throwable ignored) { }
+        try { nativeClearVirtualButtons(); } catch (Throwable ignored) { }
+    }
+
+    int getUiState() {
+        if (!nativeLoaded) return UI_STATE_UNKNOWN;
+        try { return nativeGetUiState(); } catch (Throwable ignored) { return UI_STATE_UNKNOWN; }
     }
 
     void setPlayerLook(int characterId, int outfitId, int moveStyleId) {

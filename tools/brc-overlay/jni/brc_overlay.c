@@ -35,9 +35,12 @@ typedef uint32_t (*fn_method_get_param_count)(void* method);
 typedef void* (*fn_method_get_param)(void* method, uint32_t index);
 typedef char* (*fn_type_get_name)(void* type);
 typedef void  (*fn_free)(void* ptr);
+typedef void* (*fn_object_get_class)(void* obj);
+typedef uint8_t (*fn_class_is_subclass_of)(void* klass, void* klassc, uint8_t check_interfaces);
 
 typedef float (*fn_get_axis_raw)(void* il2cpp_str);
 typedef uint8_t (*fn_get_mouse_present)(void);
+typedef int32_t (*fn_get_touch_count)(void);
 
 typedef void (*fn_mod_init)(void);
 typedef void (*fn_mod_update)(void);
@@ -73,6 +76,19 @@ static fn_method_get_param_count s_method_get_param_count = NULL;
 static fn_method_get_param s_method_get_param = NULL;
 static fn_type_get_name s_type_get_name = NULL;
 static fn_free s_il2cpp_free = NULL;
+static fn_object_get_class s_object_get_class = NULL;
+static fn_class_is_subclass_of s_class_is_subclass_of = NULL;
+
+enum {
+    UI_STATE_UNKNOWN = 0,
+    UI_STATE_MENU = 1,
+    UI_STATE_TITLE = 2,
+    UI_STATE_SEQUENCE = 3,
+    UI_STATE_GAMEPLAY = 4
+};
+static int g_ui_state = UI_STATE_UNKNOWN;
+static int32_t g_last_tick_frame = -1;
+static fn_get_touch_count g_orig_get_touch_count = NULL;
 
 static void* g_domain = NULL;
 static const void* g_asm_csharp_img = NULL;
@@ -160,6 +176,28 @@ static void* g_f_sbui_instance = NULL;
 static void* g_f_sbui_touch_btn = NULL;
 static void* g_hidden_sbui_touch_btn = NULL;
 static int g_ats_mode_forced = 0;
+static void* g_k_unity_obj = NULL;
+static void* g_m_time_frame_count = NULL;
+static void* g_m_setup_is_showing = NULL;
+static void* g_m_splash_any_key = NULL;
+static void* g_m_core_get_instance = NULL;
+static void* g_f_core_instance = NULL;
+static void* g_m_core_get_ui = NULL;
+static void* g_m_core_get_bm = NULL;
+static void* g_m_bm_is_loading = NULL;
+static void* g_m_bm_is_playing = NULL;
+static void* g_m_bm_is_paused_m = NULL;
+static void* g_m_ui_is_init = NULL;
+static void* g_m_ui_get_overlay = NULL;
+static void* g_m_ovl_is_loading = NULL;
+static void* g_m_ui_is_showing_menu = NULL;
+static void* g_m_ui_is_top_menu = NULL;
+static void* g_f_ui_dance_ui = NULL;
+static void* g_f_ui_notif_ui = NULL;
+static void* g_f_seq_instance = NULL;
+static void* g_m_seq_is_in = NULL;
+static void* g_m_wh_get_cur_player = NULL;
+static void* g_m_pl_is_busy_seq = NULL;
 static void* g_m_tf_get_parent = NULL;
 static void* g_m_ab_unload = NULL;
 static void* g_m_uobj_inst1 = NULL;
@@ -382,6 +420,17 @@ static int is_unity_obj_alive(void* obj) {
     return *(void* const*)((const uint8_t*)obj + 0x10) != NULL;
 }
 
+static int is_obj_alive(void* obj) {
+    if (!obj) return 0;
+    if (g_k_unity_obj && s_object_get_class && s_class_is_subclass_of) {
+        void* k = s_object_get_class(obj);
+        if (k && s_class_is_subclass_of(k, g_k_unity_obj, 0)) {
+            return is_unity_obj_alive(obj);
+        }
+    }
+    return 1;
+}
+
 static void* find_method_sig(void* klass, const char* name, int expected_argc, const char* p0_sub, const char* p1_sub) {
     if (!klass) return NULL;
     if (s_class_get_methods && s_method_get_name && s_method_get_param_count && s_method_get_param && s_type_get_name) {
@@ -422,6 +471,7 @@ static void resolve_mod_syms(const void** asms, size_t count) {
 
     void* k_uobj = find_class_any(asms, count, "UnityEngine", "Object");
     if (k_uobj) {
+        g_k_unity_obj = k_uobj;
         g_f_unity_cached_ptr = s_class_get_field(k_uobj, "m_CachedPtr");
         g_m_uobj_inst1 = find_method_sig(k_uobj, "Instantiate", 1, "UnityEngine.Object", NULL);
         g_m_uobj_destroy1 = find_method_sig(k_uobj, "Destroy", 1, "UnityEngine.Object", NULL);
@@ -585,6 +635,45 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     if (k_stats) {
         g_f_stats_run_spd = s_class_get_field(k_stats, "runSpeed");
         g_f_stats_grind_spd = s_class_get_field(k_stats, "grindSpeed");
+    }
+
+    void* k_time = find_class_any(asms, count, "UnityEngine", "Time");
+    if (k_time) g_m_time_frame_count = s_class_get_method(k_time, "get_frameCount", 0);
+    void* k_setup = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidSetupScreen");
+    if (k_setup) g_m_setup_is_showing = s_class_get_method(k_setup, "get_IsShowing", 0);
+    void* k_splash = s_class_from_name(g_asm_csharp_img, "Reptile", "SplashScreen");
+    if (k_splash) g_m_splash_any_key = s_class_get_method(k_splash, "get_AnyKeyPromptVisible", 0);
+    void* k_core = s_class_from_name(g_asm_csharp_img, "Reptile", "Core");
+    if (k_core) {
+        g_m_core_get_instance = s_class_get_method(k_core, "get_Instance", 0);
+        g_f_core_instance = s_class_get_field(k_core, "instance");
+        g_m_core_get_ui = s_class_get_method(k_core, "get_UIManager", 0);
+        g_m_core_get_bm = s_class_get_method(k_core, "get_BaseModule", 0);
+    }
+    if (g_k_base_module) {
+        g_m_bm_is_loading = s_class_get_method(g_k_base_module, "get_IsLoading", 0);
+        g_m_bm_is_playing = s_class_get_method(g_k_base_module, "get_IsPlayingInStage", 0);
+        g_m_bm_is_paused_m = s_class_get_method(g_k_base_module, "get_IsInGamePaused", 0);
+    }
+    void* k_ui = s_class_from_name(g_asm_csharp_img, "Reptile", "UIManager");
+    if (k_ui) {
+        g_m_ui_is_init = s_class_get_method(k_ui, "get_IsInitialized", 0);
+        g_m_ui_get_overlay = s_class_get_method(k_ui, "get_Overlay", 0);
+        g_m_ui_is_showing_menu = s_class_get_method(k_ui, "get_IsShowingAnyMenu", 0);
+        g_m_ui_is_top_menu = s_class_get_method(k_ui, "IsTopMenu", 1);
+        g_f_ui_dance_ui = s_class_get_field(k_ui, "danceAbilityUI");
+        g_f_ui_notif_ui = s_class_get_field(k_ui, "gameNotificationUI");
+    }
+    void* k_seq = s_class_from_name(g_asm_csharp_img, "Reptile", "SequenceHandler");
+    if (k_seq) {
+        g_f_seq_instance = s_class_get_field(k_seq, "instance");
+        g_m_seq_is_in = s_class_get_method(k_seq, "IsInSequence", 0);
+    }
+    if (g_k_world_handler) {
+        g_m_wh_get_cur_player = s_class_get_method(g_k_world_handler, "GetCurrentPlayer", 0);
+    }
+    if (k_player) {
+        g_m_pl_is_busy_seq = s_class_get_method(k_player, "IsBusyWithSequence", 0);
     }
 
     if (g_k_world_handler && g_f_pl_boost_charge) {
@@ -1874,8 +1963,133 @@ cleanup:
     if (rends_n) free(rends_n);
 }
 
+static int invoke_bool0(void* method, void* obj) {
+    if (!method || !s_runtime_invoke) return 0;
+    void* exc = NULL;
+    void* res = s_runtime_invoke(method, obj, NULL, &exc);
+    if (exc || !res) return 0;
+    return (*(const uint8_t*)((const uint8_t*)res + 0x10)) != 0 ? 1 : 0;
+}
+
+static int invoke_bool1(void* method, void* obj, void* arg0) {
+    if (!method || !s_runtime_invoke) return 0;
+    void* args[1] = { arg0 };
+    void* exc = NULL;
+    void* res = s_runtime_invoke(method, obj, args, &exc);
+    if (exc || !res) return 0;
+    return (*(const uint8_t*)((const uint8_t*)res + 0x10)) != 0 ? 1 : 0;
+}
+
+static int compute_ui_state_on_main_thread(void) {
+    if (!g_classes_ok || !g_mod_syms_resolved || !s_runtime_invoke) return UI_STATE_UNKNOWN;
+    if (g_m_setup_is_showing && invoke_bool0(g_m_setup_is_showing, NULL)) return UI_STATE_MENU;
+    if (g_m_splash_any_key && invoke_bool0(g_m_splash_any_key, NULL)) return UI_STATE_TITLE;
+
+    void* core = NULL;
+    if (g_m_core_get_instance) {
+        void* exc = NULL;
+        core = s_runtime_invoke(g_m_core_get_instance, NULL, NULL, &exc);
+        if (exc) core = NULL;
+    } else if (g_f_core_instance && s_field_static_get) {
+        s_field_static_get(g_f_core_instance, &core);
+    }
+    if (!is_obj_alive(core)) return UI_STATE_MENU;
+
+    void* ui = NULL;
+    if (g_m_core_get_ui) {
+        void* exc = NULL;
+        ui = s_runtime_invoke(g_m_core_get_ui, core, NULL, &exc);
+        if (exc) ui = NULL;
+    }
+    void* bm = NULL;
+    if (g_m_core_get_bm) {
+        void* exc = NULL;
+        bm = s_runtime_invoke(g_m_core_get_bm, core, NULL, &exc);
+        if (exc) bm = NULL;
+    } else if (g_f_bm_instance && s_field_static_get) {
+        s_field_static_get(g_f_bm_instance, &bm);
+    }
+    if (!is_obj_alive(ui) || !is_obj_alive(bm)) return UI_STATE_MENU;
+    if (g_m_ui_is_init && !invoke_bool0(g_m_ui_is_init, ui)) return UI_STATE_MENU;
+    if (g_m_bm_is_loading && invoke_bool0(g_m_bm_is_loading, bm)) return UI_STATE_MENU;
+    if (g_m_ui_get_overlay) {
+        void* exc = NULL;
+        void* ovl = s_runtime_invoke(g_m_ui_get_overlay, ui, NULL, &exc);
+        if (!exc && is_obj_alive(ovl)) {
+            if (!g_m_ovl_is_loading && s_object_get_class) {
+                void* ko = s_object_get_class(ovl);
+                if (ko) g_m_ovl_is_loading = s_class_get_method(ko, "get_IsShowingLoadingScreen", 0);
+            }
+            if (g_m_ovl_is_loading && invoke_bool0(g_m_ovl_is_loading, ovl)) return UI_STATE_MENU;
+        }
+    }
+
+    int in_stage = g_m_bm_is_playing ? invoke_bool0(g_m_bm_is_playing, bm) : 1;
+    void* wh = NULL;
+    if (g_f_wh_instance && s_field_static_get) s_field_static_get(g_f_wh_instance, &wh);
+    void* seq = NULL;
+    if (g_f_seq_instance && s_field_static_get) s_field_static_get(g_f_seq_instance, &seq);
+    void* pl = NULL;
+    if (in_stage && is_obj_alive(wh)) {
+        if (g_m_wh_get_cur_player) {
+            void* exc = NULL;
+            pl = s_runtime_invoke(g_m_wh_get_cur_player, wh, NULL, &exc);
+            if (exc) pl = NULL;
+        } else if (g_f_wh_cur_player && s_field_get) {
+            s_field_get(wh, g_f_wh_cur_player, &pl);
+        }
+        if (is_obj_alive(pl)) {
+            if ((g_m_pl_is_busy_seq && invoke_bool0(g_m_pl_is_busy_seq, pl)) ||
+                (is_obj_alive(seq) && g_m_seq_is_in && invoke_bool0(g_m_seq_is_in, seq))) {
+                return UI_STATE_SEQUENCE;
+            }
+        }
+    }
+
+    if (g_m_ui_is_showing_menu && invoke_bool0(g_m_ui_is_showing_menu, ui)) {
+        if (is_obj_alive(seq) && g_m_ui_is_top_menu && invoke_bool1(g_m_ui_is_top_menu, ui, seq)) {
+            return UI_STATE_SEQUENCE;
+        }
+        if (g_f_ui_dance_ui && s_field_get && g_m_ui_is_top_menu) {
+            void* dui = NULL;
+            s_field_get(ui, g_f_ui_dance_ui, &dui);
+            if (is_obj_alive(dui) && invoke_bool1(g_m_ui_is_top_menu, ui, dui)) return UI_STATE_GAMEPLAY;
+        }
+        if (g_f_ui_notif_ui && s_field_get && g_m_ui_is_top_menu) {
+            void* nui = NULL;
+            s_field_get(ui, g_f_ui_notif_ui, &nui);
+            if (is_obj_alive(nui) && invoke_bool1(g_m_ui_is_top_menu, ui, nui)) return UI_STATE_GAMEPLAY;
+        }
+        return UI_STATE_MENU;
+    }
+
+    if (!in_stage || !is_obj_alive(pl)) return UI_STATE_MENU;
+
+    int paused = 0;
+    if (g_m_bm_is_paused_m) {
+        paused = invoke_bool0(g_m_bm_is_paused_m, bm);
+    } else if (g_f_bm_is_paused && s_field_get) {
+        uint8_t pv = 0;
+        s_field_get(bm, g_f_bm_is_paused, &pv);
+        paused = pv ? 1 : 0;
+    }
+    if (paused) return UI_STATE_MENU;
+    return UI_STATE_GAMEPLAY;
+}
+
 static void mod_tick_on_main_thread(void) {
+    if (g_m_time_frame_count && s_runtime_invoke) {
+        void* exc = NULL;
+        void* fbox = s_runtime_invoke(g_m_time_frame_count, NULL, NULL, &exc);
+        if (!exc && fbox) {
+            int32_t fc = *(const int32_t*)((const uint8_t*)fbox + 0x10);
+            if (fc == g_last_tick_frame) return;
+            g_last_tick_frame = fc;
+        }
+    }
     vbtn_tick_on_main_thread();
+    int st = compute_ui_state_on_main_thread();
+    __atomic_store_n(&g_ui_state, st, __ATOMIC_RELEASE);
     if (!g_classes_ok || !g_mod_syms_resolved || !s_field_get || !s_field_set || !s_field_static_get) return;
 
     float fov;
@@ -2077,6 +2291,12 @@ static uint8_t hook_get_mouse_present(void) {
     return orig ? orig() : 1;
 }
 
+static int32_t hook_get_touch_count(void) {
+    mod_tick_on_main_thread();
+    fn_get_touch_count orig = __atomic_load_n(&g_orig_get_touch_count, __ATOMIC_ACQUIRE);
+    return orig ? orig() : 0;
+}
+
 static void** find_icall_slot(void* method) {
     if (!method) return NULL;
     uintptr_t code = *(const uintptr_t*)method;
@@ -2141,6 +2361,19 @@ static void install_mouse_hooks(const void** asms, size_t count) {
         }
     }
 
+    void* m_tc = s_class_get_method(input_klass, "get_touchCount", 0);
+    void** slot_tc = find_icall_slot(m_tc);
+    if (slot_tc && (uintptr_t)slot_tc > 0x10000u) {
+        void* cur = __atomic_load_n(slot_tc, __ATOMIC_ACQUIRE);
+        if (!cur && s_resolve_icall) {
+            cur = s_resolve_icall("UnityEngine.Input::get_touchCount()");
+        }
+        if (cur && cur != (void*)hook_get_touch_count) {
+            __atomic_store_n(&g_orig_get_touch_count, (fn_get_touch_count)cur, __ATOMIC_RELEASE);
+            __atomic_store_n(slot_tc, (void*)hook_get_touch_count, __ATOMIC_RELEASE);
+        }
+    }
+
     g_mouse_hooks_installed = (g_orig_get_axis_raw != NULL);
     if (g_mouse_hooks_installed) {
         __atomic_fetch_or(&g_diag_flags, 1 << 4, __ATOMIC_RELAXED);
@@ -2178,6 +2411,8 @@ static int resolve_symbols(void) {
     s_method_get_param = (fn_method_get_param)dlsym(lib, "il2cpp_method_get_param");
     s_type_get_name = (fn_type_get_name)dlsym(lib, "il2cpp_type_get_name");
     s_il2cpp_free = (fn_free)dlsym(lib, "il2cpp_free");
+    s_object_get_class = (fn_object_get_class)dlsym(lib, "il2cpp_object_get_class");
+    s_class_is_subclass_of = (fn_class_is_subclass_of)dlsym(lib, "il2cpp_class_is_subclass_of");
 
     g_syms_ok = (s_domain_get && s_thread_current && s_thread_attach && s_get_assemblies &&
                  s_asm_get_image && s_class_from_name && s_class_get_method &&
@@ -2333,6 +2568,12 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeClearVirtualButtons(JNIEnv* env, j
         g_vbtns[i].pending_release = 0;
     }
     pthread_mutex_unlock(&g_vbtn_lock);
+}
+
+JNIEXPORT jint JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetUiState(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    return (jint)__atomic_load_n(&g_ui_state, __ATOMIC_ACQUIRE);
 }
 
 JNIEXPORT void JNICALL
