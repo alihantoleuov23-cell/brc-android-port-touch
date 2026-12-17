@@ -103,6 +103,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native void nativeAddCameraDelta(float dx, float dy);
     private static native void nativeResetCameraDelta();
     private static native int nativeGetMouseHookDiag();
+    private static native long nativeGetUnityFpsPacked();
     private static native void nativeSetModConfig(float fov, int infBoost, float speedMult, float jumpMult, int noPolice);
     private static native void nativeQueueCustomMusic(String uri, String title, int audioType, boolean playNow);
     private static native void nativeNextMusicTrack();
@@ -1588,6 +1589,15 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             return nativeGetMouseHookDiag();
         } catch (Throwable t) {
             return -2;
+        }
+    }
+
+    long getUnityFpsPacked() {
+        if (!nativeLoaded) return 0L;
+        try {
+            return nativeGetUnityFpsPacked();
+        } catch (Throwable ignored) {
+            return 0L;
         }
     }
 

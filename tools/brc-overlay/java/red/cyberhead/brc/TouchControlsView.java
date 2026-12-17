@@ -229,7 +229,7 @@ private final RectF btnOptRect = new RectF();
     private int seqNextPid = -1;
     private float seqNextCx = 0f, seqNextCy = 0f, seqNextR = 50f;
     private int titlePid = -1;
-private int uiAlphaPct=100,vibeStrength=45,lastHudFps=-2,lastHudRam=-1;
+private int uiAlphaPct=100,vibeStrength=45,lastHudFps=-2,lastHudMax=-1,lastHudRam=-1;
 private final Vibrator vibrator;
 private float btnGlobalScale=1.18f,cachedFpsW=0f,cachedRamW=0f,cachedHudOff=0f,lastHudFree=-1f,lastHudTot=-1f;
 private boolean btnOptPreview=false,showKeyHints=true,autoHideGamepad=true,gamepadAutoHidden=false;
@@ -324,8 +324,7 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
     private boolean editMoved = false;
 
     private float currentFps = -1f;
-    private int frameCounter = 0;
-    private long fpsWindowStartNs = 0L;
+    private float currentMaxMs = -1f;
     private boolean fpsLoopActive = false;
     private volatile int appRamMb = 0;
     private volatile float freeRamGb = 0f;
@@ -343,17 +342,6 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
         @Override public void doFrame(long frameTimeNanos) {
             if (!fpsLoopActive) return;
             flushCameraFrame();
-            if (showHud) {
-                if (fpsWindowStartNs == 0L) fpsWindowStartNs = frameTimeNanos;
-                frameCounter++;
-                long dtNs = frameTimeNanos - fpsWindowStartNs;
-                if (dtNs >= 500_000_000L) {
-                    currentFps = (frameCounter * 1_000_000_000f) / dtNs;
-                    frameCounter = 0;
-                    fpsWindowStartNs = frameTimeNanos;
-                    updateHudCache(false); if (!editMode) invalidate();
-                }
-            }
             Choreographer.getInstance().postFrameCallback(this);
         }
     };
@@ -361,8 +349,19 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
     private final Runnable hudTickRunnable = new Runnable() {
         @Override public void run() {
             syncVirtualMode();
-            if (showHud) { updateHudCache(false); if (!editMode) invalidate(); }
-            uiHandler.postDelayed(this, 1000);
+            if (showHud) {
+                long packed = activity.getUnityFpsPacked();
+                if ((packed & (1L << 62)) != 0L) {
+                    currentFps = (int)(packed & 0xFFFFFFL) / 10f;
+                    currentMaxMs = (int)((packed >>> 24) & 0xFFFFFFL) / 10f;
+                } else {
+                    currentFps = -1f;
+                    currentMaxMs = -1f;
+                }
+                updateHudCache(false);
+                if (!editMode) invalidate();
+            }
+            uiHandler.postDelayed(this, showHud ? 500 : 1000);
         }
     };
 
@@ -456,12 +455,20 @@ vibrator.vibrate(VibrationEffect.createOneShot(d,amp));
 }
 private void updateHudCache(boolean force){
 int f10=currentFps>=0f?Math.round(currentFps*10f):-1;
-if(force||f10!=lastHudFps){
+int m1=currentMaxMs>=0f?Math.round(currentMaxMs):-1;
+if(force||f10!=lastHudFps||m1!=lastHudMax){
 lastHudFps=f10;
+lastHudMax=m1;
 if(currentFps>=0f){
 int f=Math.round(currentFps);
-cachedFpsStr=String.format(Locale.US,"%d FPS %.1fms",f,currentFps>0.5f?(1000f/currentFps):99.9f);
-hudFpsPaint.setColor(f>=50?0xFF55FF88:(f>=30?0xFFFFCC33:0xFFFF5555));
+float avgMs=currentFps>0.5f?(1000f/currentFps):99.9f;
+if(currentMaxMs>=0f){
+cachedFpsStr=String.format(Locale.US,"%d FPS %.1fms (max %dms)",f,avgMs,Math.round(currentMaxMs));
+}else{
+cachedFpsStr=String.format(Locale.US,"%d FPS %.1fms",f,avgMs);
+}
+boolean spike=(currentMaxMs>avgMs*1.65f&&currentMaxMs>24f);
+hudFpsPaint.setColor(f>=50?(spike?0xFFFFCC33:0xFF55FF88):(f>=30?0xFFFFCC33:0xFFFF5555));
 }else{cachedFpsStr="-- FPS";hudFpsPaint.setColor(0xFFCCCCCC);}
 cachedFpsW=hudFpsPaint.measureText(cachedFpsStr);
 }
@@ -523,7 +530,7 @@ cachedRamW=hudTextPaint.measureText(cachedRamStr);
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         uiHandler.removeCallbacks(hudTickRunnable);
-        uiHandler.postDelayed(hudTickRunnable, 1000);
+        uiHandler.postDelayed(hudTickRunnable, 500);
         uiHandler.removeCallbacks(uiPollRunnable);
         uiHandler.postDelayed(uiPollRunnable, 50);
         updateFpsLoop();
@@ -541,11 +548,9 @@ cachedRamW=hudTextPaint.measureText(cachedRamStr);
     }
 
     private void updateFpsLoop() {
-        boolean want = isAttachedToWindow() && (showHud || isControlsActive());
+        boolean want = isAttachedToWindow() && isControlsActive();
         if (want && !fpsLoopActive) {
             fpsLoopActive = true;
-            frameCounter = 0;
-            fpsWindowStartNs = 0L;
             Choreographer.getInstance().postFrameCallback(frameCallback);
         } else if (!want && fpsLoopActive) {
             fpsLoopActive = false;
@@ -1123,7 +1128,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+cachedFpsW,bl,hudTextPaint);
                 }
                 if (fpsBtnRect.contains(x, y)) {
                     if (action == MotionEvent.ACTION_DOWN) {
-                        showHud = !showHud;if(showHud)updateHudCache(true);
+                        showHud = !showHud;if(showHud){updateHudCache(true);uiHandler.removeCallbacks(hudTickRunnable);uiHandler.post(hudTickRunnable);}
                         updateFpsLoop();
                         saveLayout();
                         invalidate();

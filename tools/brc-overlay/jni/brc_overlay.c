@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <time.h>
 #include "cbb_convert.h"
 
 typedef void* (*fn_domain_get)(void);
@@ -88,6 +89,13 @@ enum {
 };
 static int g_ui_state = UI_STATE_UNKNOWN;
 static int32_t g_last_tick_frame = -1;
+static int32_t g_fps_prev_fc = -1;
+static uint64_t g_fps_last_frame_ns = 0;
+static uint64_t g_fps_last_ns_atomic = 0;
+static uint64_t g_fps_win_start_ns = 0;
+static uint64_t g_fps_win_max_dt_ns = 0;
+static int32_t g_fps_win_frames = 0;
+static uint64_t g_unity_fps_packed = 0;
 static fn_get_touch_count g_orig_get_touch_count = NULL;
 
 static void* g_domain = NULL;
@@ -820,7 +828,7 @@ static void tick_custom_music_on_main_thread(void) {
                                         tmp_title[out_p++] = (char)(0x80 | (ch & 0x3F));
                                     }
                                 }
-                                tmp_title[out_p] = ' ';
+                                tmp_title[out_p] = '\0';
                             }
                         }
                     }
@@ -2185,6 +2193,44 @@ static void mod_tick_on_main_thread(void) {
             int32_t fc = *(const int32_t*)((const uint8_t*)fbox + 0x10);
             if (fc == g_last_tick_frame) return;
             g_last_tick_frame = fc;
+
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+            __atomic_store_n(&g_fps_last_ns_atomic, now_ns, __ATOMIC_RELAXED);
+
+            if (g_fps_last_frame_ns != 0 && g_fps_prev_fc >= 0 && fc > g_fps_prev_fc) {
+                uint64_t fdt = now_ns - g_fps_last_frame_ns;
+                int32_t df = fc - g_fps_prev_fc;
+                if (fdt < 2000000000ULL && df < 120) {
+                    uint64_t per_frame_dt = (df == 1) ? fdt : (fdt / (uint64_t)df);
+                    if (per_frame_dt > g_fps_win_max_dt_ns) g_fps_win_max_dt_ns = per_frame_dt;
+                    g_fps_win_frames += df;
+                } else {
+                    g_fps_win_start_ns = now_ns;
+                    g_fps_win_frames = 0;
+                    g_fps_win_max_dt_ns = 0;
+                }
+            } else {
+                g_fps_win_start_ns = now_ns;
+                g_fps_win_frames = 0;
+                g_fps_win_max_dt_ns = 0;
+            }
+            g_fps_last_frame_ns = now_ns;
+            g_fps_prev_fc = fc;
+
+            uint64_t win_ns = now_ns - g_fps_win_start_ns;
+            if (win_ns >= 500000000ULL && g_fps_win_frames > 0) {
+                uint64_t fps_x10 = ((uint64_t)g_fps_win_frames * 10000000000ULL + win_ns / 2ULL) / win_ns;
+                uint64_t max_ms_x10 = (g_fps_win_max_dt_ns + 50000ULL) / 100000ULL;
+                if (fps_x10 > 9999ULL) fps_x10 = 9999ULL;
+                if (max_ms_x10 > 99999ULL) max_ms_x10 = 99999ULL;
+                uint64_t packed = (1ULL << 62) | ((max_ms_x10 & 0xFFFFFFULL) << 24) | (fps_x10 & 0xFFFFFFULL);
+                __atomic_store_n(&g_unity_fps_packed, packed, __ATOMIC_RELEASE);
+                g_fps_win_start_ns = now_ns;
+                g_fps_win_frames = 0;
+                g_fps_win_max_dt_ns = 0;
+            }
         }
     }
     vbtn_tick_on_main_thread();
@@ -2845,6 +2891,21 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeGetMouseHookDiag(JNIEnv* env, jcla
     return (jint)__atomic_load_n(&g_diag_flags, __ATOMIC_RELAXED);
 }
 
+JNIEXPORT jlong JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetUnityFpsPacked(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    uint64_t packed = __atomic_load_n(&g_unity_fps_packed, __ATOMIC_ACQUIRE);
+    if (!(packed & (1ULL << 62))) return 0;
+    uint64_t last_ns = __atomic_load_n(&g_fps_last_ns_atomic, __ATOMIC_RELAXED);
+    if (last_ns != 0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+        if (now_ns > last_ns && (now_ns - last_ns) > 1500000000ULL) return 0;
+    }
+    return (jlong)packed;
+}
+
 JNIEXPORT void JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeSetModConfig(
         JNIEnv* env, jclass cls, jfloat fov, jint infBoost, jfloat speedMult, jfloat jumpMult, jint noPolice) {
@@ -2929,7 +2990,7 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeGetCurrentMusicTitle(JNIEnv* env, 
     pthread_mutex_lock(&g_music_lock);
     memcpy(buf, g_cur_track_title, sizeof(buf));
     pthread_mutex_unlock(&g_music_lock);
-    buf[sizeof(buf) - 1] = ' ';
+    buf[sizeof(buf) - 1] = '\0';
     return (*env)->NewStringUTF(env, buf);
 }
 
