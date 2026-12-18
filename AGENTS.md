@@ -31,6 +31,7 @@
    -> `libbrcoverlay.so`
 4. Compiles Java stubs (`tools/brc-overlay/stub/com/unity3d/player/*.java`) with `javac -source 1.8 -target 1.8`.
 5. Compiles overlay Java classes (`tools/brc-overlay/java/red/cyberhead/brc/*.java`) against the stubs (`-cp work/stub_cls`), converts them to `classes2.dex` via `d8 --min-api 24`, merges into `orig.apk`, zipaligns, signs, and verifies.
+6. **Workflow trigger note**: `build-brc-overlay-apk.yml` only auto-runs on pushes touching `tools/brc-overlay/**` or `.github/workflows/build-brc-overlay-apk.yml` (pushing `AGENTS.md` alone does **not** trigger an APK build).
 
 ## Important Technical Rules
 - **CRITICAL — NEVER add or re-enable `cyberhead-dev`'s built-in touch controls**:
@@ -81,5 +82,48 @@
   - **Fixed Unity UI touch offset when `RES` render scale `< 100%` or stretched (`BrcTouchActivity.java`)**:
     - Confirmed on-device (`brc-diag-20261218-203417.log`): CrewBoom `c.c` loaded & applied cleanly (`LoadFromFile -> ab=0x6d1cc0eb80`, `diag=0xc7`), while `holder.setFixedSize(renderW, renderH)` (`2040x918` at `85%`, `1800x810` at `75%`) left Android `MotionEvent` coords in `SurfaceView` layout pixels (`2400x1080`) without scaling to Unity's surface buffer size (resetting to `100%` worked because `2400x1080 == 2400x1080`).
     - Installed `mUnityPlayer.setOnTouchListener` plus `onTouchEvent`/`onGenericMotionEvent` fallback (and `sendMouseButton`) calling `dispatchScaledEventToUnity()`, which reads `SurfaceHolder.getSurfaceFrame()` (falling back to `unityRenderW`/`unityRenderH`), scales a copied `MotionEvent` by `(bw/vw, bh/vh)` via `Matrix` + `copy.transform(...)` before `mUnityPlayer.injectEvent(copy)`, leaves 1:1 untouched, and logs throttled `[TOUCH_SCALE]` diagnostics.
+  - **Kept `moveStyleProps`/VFX visible, preserved prop offsets, cutout fallback & Animator sync layer guard (`4d0d6ec`, `brc_overlay.c`)**:
+    - Preserves `moveStyleProps`, `boostMesh`, `sparkMesh`, `ParticleIdle`, `ParticleSparks`, `boostpackTrail(Clone)`, `phoneInHand(Clone)`, `spraycan(Clone)`, `Bmx*`, and `skateboard(Clone)` during original-renderer hiding.
+    - Cutout shader lookup chains `Reptile/celShaderAlphaCutoff` -> `Reptile/Ambient Environment Cutout` -> `Reptile/Ambient Environment Cutout No Lightmap` -> `ambient` fallback.
+    - `sync_custom_animator()` skips `Play()` on inactive or Unity Synchronized layers (`is_sync_or_off`).
+  - **Fixed instant black-screen `SIGSEGV` on skin selection + auto-saved crash logs to `Download` (`3a420d2`, `brc_overlay.c`, `BrcTouchActivity.java`)**:
+    - Confirmed root cause: `CharacterVisual.moveStyleProps` is a struct/plain class, NOT a `UnityEngine.Object` (`msp=0x0 msp_ref=0` verified on-device). Reading it blindly via `s_field_get` and invoking `Component.get_transform()` crashed immediately.
+    - Added `is_field_unity_obj_ref()` (`il2cpp_field_get_type` -> `il2cpp_class_from_type` -> `!il2cpp_class_is_valuetype` && subclass of `UnityEngine.Object`) before reading `characterObject`/`mainRenderer`/`moveStyleProps`.
+    - Added `set_crash_step()` breadcrumbs, async-signal-safe native crash handler (writes `brc-crash-last.log` + `/sdcard/Download/brc-crash-last.log`), and Java `UncaughtExceptionHandler` + `nativeDumpRingBuffer()` exported via `MediaStore.Downloads` to `Download/brc-crash-YYYYMMDD-HHmmss.log` (API 29+ scoped storage friendly).
+  - **Fixed `jetpack -> jetpackPos` dynamic prop theft, finger-bone stealing & inline-skate hiding (`b4188c3`, `brc_overlay.c`) — pending CI build & on-device test**:
+    - Proven by `brc-diag-20261218-211050.log` + screenshots: Loop 1 moved `jetpack` from `orig.jetpackPos` to `custom.jetpackPos`, then Loop 2 read `CharacterVisual.boostpackBone` (which IS `jetpack`!) and ripped `boostPos` out of `jetpack` (`21:10:46.082`, `lpos=(-0.12,-0.00,-0.01)`) AND hooked `jetpack -> jetpackPos`. At `21:11:55.071` BRC attached `skateboard(Clone)` to `jetpack`, and `sync_dynamic_props()` ripped `skateboard(Clone)` onto `custom.jetpackPos` (`lpos=(-0.04,0.00,-0.02)`), breaking its parent/orientation (vertical 90° skateboard on idle/jump screenshots `21:12:18`/`21:12:23`).
+    - Added `is_tf_descendant_or_same()` guards in `move_prop_children()`, `record_prop_hook()`, `attach_props_to_inst()` (`cv_bones[0..4]` skips any bone already under `inst_tf`), and `sync_dynamic_props()` (checked only when `cnt != last_cnt`, zero extra per-frame IL2CPP calls).
+    - Added `is_brc_finger_bone()` (`f<1-2 digits>[lr]`) to `is_skeleton_child_name()` so BRC's `f1l/f4l/f7l/f10l/f1r/f4r/f7r/f10r` aren't stolen onto custom hands.
+    - Added `"skateleft"` / `"skateright"` to `is_prop_or_vfx_name()` so `skateLeft(Clone)`/`skateRight(Clone)` are never hidden even transiently.
+    - Extended `[PROP]` log (cap 32) to include `lrot=(x,y,z,w)` and `lscale=(x,y,z)`.
+
+## Verified BRC / CrewBoom Runtime Facts (Device: Xiaomi M2007J3SG, Android 12, SDK 31)
+- **`CharacterVisual.moveStyleProps`** is NOT a `UnityEngine.Object` (`msp_ref=0`). Always gate `s_field_get` + `Component`/`GameObject` calls with `is_field_unity_obj_ref()`.
+- **`CharacterVisual.boostpackBone` IS `jetpack`**, which lives under `jetpackPos`. `boostPos` (with `boostMesh`, `sparkMesh`, `ParticleIdle`, `ParticleSparks`) and temporarily stowed `skateboard(Clone)` are children of `jetpack`. Never hook or flatten an ancestor/descendant pair (`is_tf_descendant_or_same`).
+- **Boostpack visuals**: stock BRC (`metalHead`) has NO bulky backpack mesh—the boostpack is compact thrusters/VFX (`boostMesh`/`sparkMesh`/`ParticleIdle`/`ParticleSparks` + `boostpackTrail(Clone)`) at `boostPos`.
+- **`inf_boost` cheat (`g_mod_inf_boost`)**: only sets `player.boostCharge = player.maxBoostCharge` each tick; it does not touch moveStyle, skateboard, rig, or boostpack meshes.
+- **Shaders on `brc-android-v1.1.0.apk`**: log showed `shaders ambient=0x... cutoff=0x...` with identical pointers — `Shader.Find("Reptile/celShaderAlphaCutoff")` and the two cutout fallbacks fell back to `Reptile/Ambient Character`. Check this if a skin needs real alpha-cutout hair/clothes.
+- **Harmless logcat noise to ignore**: `Tayx.Graphy` `ArgumentNullException: shader` on resume, `Desired shader compiler platform 18 is not available in shader blob` (PC shaders prior to cloning), and `The referenced script (CrewBoomMono.*) on this Behaviour is missing!` warnings on prefab load.
+- **How to read diagnostic logs**:
+  - Live log: `Android/data/red.cyberhead.brc/files/Mods/logs/brc-diag-YYYYMMDD-HHmmss.log` (via `REC`).
+  - Auto crash logs: `Download/brc-crash-YYYYMMDD-HHmmss.log` (Java + ring buffer) and `Download/brc-crash-last.log` (native signal handler).
+  - Key tags: `[SKIN]`, `[KEEP]`, `[HIDE]`, `[PROP]`, `[PROP_SKIP]`, `[MAT]`, `[PREFAB]`, `[CBB]`, `[DISP]`, `[TOUCH_SCALE]`.
+
+## Open Items & Next Steps (after `b4188c3`)
+1. Test `b4188c3` APK on device (with `REC` on):
+   - Confirm `[PROP_SKIP] cv_bone 'jetpack' already under custom inst` appears, `boostPos` and `skateboard(Clone)` are NOT moved onto `jetpackPos`, and `f1l..f10r` are NOT moved onto `handl`/`handr`.
+   - Test riding skateboard, jumping, grinding, boosting (with & without infinite boost), and toggling `BRD` / other moveStyles (inline skates, BMX).
+   - If the skateboard or any prop is STILL rotated 90° or misplaced, inspect `[PROP] ... lrot=(...) lscale=(...)` in the new `brc-diag-*.log` to see whether a specific socket's local axes on the custom `.cbb` rig differ from BRC's `metalHead` rig (potential fix: compute relative rotation offset from `orig` bone or keep stowed/active `skateboard` parented cleanly to its animated bone).
+2. If the user asks about alpha-cutout hair/edges looking solid, inspect which cutout shader actually exists inside `brc-android-v1.1.0.apk` rather than guessing `Shader.Find` names.
+3. If the user reports the giant yellow horizontal beam from rail grinding again (seen in `21:11:40` screenshot), capture a `REC` log right when it happens and check whether `boostpackTrail(Clone)` / `sparkMesh` / `boostMesh` is stretching when `boostPos` stays inside `jetpack`.
+
+## Local Verification Recipe (before sending Termux patch)
+- **Strict C syntax check** (no NDK needed, catches warnings/typos/type bugs):
+  - Create a temp `/tmp/jni_stub/jni.h` with `typedef const struct JNINativeInterface* JNIEnv;`, `jchar`, `JNI_TRUE`/`JNI_FALSE`, `NewString`, etc. (include `_GNU_SOURCE` if checking `dladdr` in standalone snippets).
+  - Run `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only -I/tmp/jni_stub tools/brc-overlay/jni/brc_overlay.c`.
+- **Clean compilation flags in CI** (`.github/workflows/build-brc-overlay-apk.yml`):
+  - `aarch64-linux-android24-clang -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra tools/brc-overlay/jni/brc_overlay.c tools/brc-overlay/jni/cbb_convert.c -ldl -lm -Wl,--no-undefined` (NO `-llog`).
+  - `javac -source 1.8 -target 1.8` + `d8 --min-api 24`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
