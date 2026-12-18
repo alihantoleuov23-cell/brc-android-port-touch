@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
@@ -182,6 +184,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     protected void onCreate(Bundle savedInstanceState) {
         createdAtMs = SystemClock.uptimeMillis();
         super.onCreate(savedInstanceState);
+        installUnityTouchScaler();
         touchOverlay = new TouchControlsView(this);
         getWindow().addContentView(
             touchOverlay,
@@ -554,10 +557,104 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     private ViewGroup.LayoutParams origUnityLayoutParams = null;
     private boolean displayModeCustomized = false;
+    private boolean unityTouchScalerInstalled = false;
+    private int unityRenderW = 0;
+    private int unityRenderH = 0;
+    private final Matrix unityTouchMatrix = new Matrix();
+    private final int[] unityLocTmp = new int[2];
+    private String lastTouchLogKey = "";
+    private int touchLogCount = 0;
+
+    private void installUnityTouchScaler() {
+        if (mUnityPlayer == null || unityTouchScalerInstalled) return;
+        unityTouchScalerInstalled = true;
+        mUnityPlayer.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                return dispatchScaledEventToUnity(event, false);
+            }
+        });
+    }
+
+    private boolean dispatchScaledEventToUnity(MotionEvent event, boolean fromActivity) {
+        if (mUnityPlayer == null || event == null) return false;
+        SurfaceView sv = findSurfaceView(mUnityPlayer);
+        int vw = (sv != null && sv.getWidth() > 0) ? sv.getWidth() : mUnityPlayer.getWidth();
+        int vh = (sv != null && sv.getHeight() > 0) ? sv.getHeight() : mUnityPlayer.getHeight();
+        int bw = 0, bh = 0;
+        if (sv != null) {
+            SurfaceHolder holder = sv.getHolder();
+            if (holder != null) {
+                Rect sf = holder.getSurfaceFrame();
+                if (sf != null && sf.width() > 0 && sf.height() > 0) {
+                    bw = sf.width();
+                    bh = sf.height();
+                }
+            }
+        }
+        if (bw <= 0 || bh <= 0) {
+            bw = unityRenderW;
+            bh = unityRenderH;
+        }
+        if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return false;
+        if (Math.abs(bw - vw) <= 1 && Math.abs(bh - vh) <= 1) return false;
+        float sx = (float) bw / (float) vw;
+        float sy = (float) bh / (float) vh;
+        if (sx < 0.1f || sx > 4.0f || sy < 0.1f || sy > 4.0f) return false;
+        MotionEvent copy = MotionEvent.obtain(event);
+        try {
+            if (fromActivity) {
+                mUnityPlayer.getLocationInWindow(unityLocTmp);
+                unityTouchMatrix.setTranslate(-unityLocTmp[0], -unityLocTmp[1]);
+                unityTouchMatrix.postScale(sx, sy);
+            } else {
+                unityTouchMatrix.setScale(sx, sy);
+            }
+            copy.transform(unityTouchMatrix);
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                String key = vw + "x" + vh + "->" + bw + "x" + bh;
+                if (!key.equals(lastTouchLogKey)) {
+                    lastTouchLogKey = key;
+                    touchLogCount = 0;
+                }
+                if (touchLogCount < 3) {
+                    touchLogCount++;
+                    diagLog("TOUCH_SCALE", key
+                        + " in=" + Math.round(event.getX()) + "," + Math.round(event.getY())
+                        + " out=" + Math.round(copy.getX()) + "," + Math.round(copy.getY())
+                        + " act=" + fromActivity);
+                }
+            }
+            mUnityPlayer.injectEvent(copy);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            copy.recycle();
+        }
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (event != null && dispatchScaledEventToUnity(event, true)) {
+            return true;
+        }
+        return super.onTouchEvent(event);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if (event != null && (event.getSource() & InputDevice.SOURCE_CLASS_POINTER) != 0
+                && dispatchScaledEventToUnity(event, true)) {
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
 
     void applyDisplayMode(int screenW, int screenH, int aspectIdx, int scalePct, boolean stretch) {
         try {
             if (mUnityPlayer == null || screenW <= 0 || screenH <= 0) return;
+            installUnityTouchScaler();
             if (origUnityLayoutParams == null) {
                 ViewGroup.LayoutParams curLp = mUnityPlayer.getLayoutParams();
                 if (curLp != null) {
@@ -613,9 +710,14 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 if (holder != null) {
                     if (isDefault || (aspectIdx == 0 && scalePct >= 100)) {
                         holder.setSizeFromLayout();
+                        unityRenderW = 0;
+                        unityRenderH = 0;
                     } else {
                         holder.setFixedSize(renderW, renderH);
+                        unityRenderW = renderW;
+                        unityRenderH = renderH;
                     }
+                    lastTouchLogKey = "";
                 }
                 sv.requestLayout();
             }
@@ -2306,7 +2408,9 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 0, down ? button : 0, 1f, 1f, 0, 0,
                 InputDevice.SOURCE_MOUSE, 0
             );
-            mUnityPlayer.injectEvent(ev);
+            if (!dispatchScaledEventToUnity(ev, false)) {
+                mUnityPlayer.injectEvent(ev);
+            }
             ev.recycle();
         } catch (Throwable ignored) { }
     }
