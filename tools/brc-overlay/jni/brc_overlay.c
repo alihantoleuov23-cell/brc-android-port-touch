@@ -626,8 +626,10 @@ static void* g_m_mat_get_tscale = NULL;
 static void* g_m_mat_set_tscale = NULL;
 static void* g_m_mat_get_toff = NULL;
 static void* g_m_mat_set_toff = NULL;
+static void* g_t_shader = NULL;
 static void* g_m_sh_find = NULL;
 static void* g_m_sh_get_name = NULL;
+static void* g_m_res_find_all = NULL;
 
 /* Music injection classes/methods */
 static int g_music_syms_resolved = 0;
@@ -1242,8 +1244,13 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     }
     void* k_sh = find_class_any(asms, count, "UnityEngine", "Shader");
     if (k_sh) {
+        g_t_shader = get_refl_type(k_sh);
         g_m_sh_find = find_method_sig(k_sh, "Find", 1, "String", NULL);
         g_m_sh_get_name = s_class_get_method(k_sh, "get_name", 0);
+    }
+    void* k_res = find_class_any(asms, count, "UnityEngine", "Resources");
+    if (k_res) {
+        g_m_res_find_all = find_method_sig(k_res, "FindObjectsOfTypeAll", 1, "Type", NULL);
     }
     void* k_ab = find_class_any(asms, count, "UnityEngine", "AssetBundle");
     if (k_ab) {
@@ -2023,12 +2030,53 @@ static void* find_fallback_shader(void* cv_go) {
     return find_shader_by_name("Mobile/Diffuse");
 }
 
+static void get_shader_name_safe(void* sh, char* out, int cap) {
+    if (!out || cap <= 0) return;
+    out[0] = '\0';
+    if (!is_unity_obj_alive(sh)) return;
+    void* fn = g_m_uobj_get_name ? g_m_uobj_get_name : g_m_sh_get_name;
+    if (!fn) return;
+    void* exc = NULL;
+    void* ns = s_runtime_invoke(fn, sh, NULL, &exc);
+    if (!exc && ns) read_il2cpp_str_utf8(ns, out, cap);
+}
+
 static void* find_cutout_shader(void* sh_ambient) {
-    void* sh = find_shader_by_name("Reptile/celShaderAlphaCutoff");
-    if (!is_unity_obj_alive(sh)) sh = find_shader_by_name("Reptile/Ambient Environment Cutout");
-    if (!is_unity_obj_alive(sh)) sh = find_shader_by_name("Reptile/Ambient Environment Cutout No Lightmap");
-    if (!is_unity_obj_alive(sh)) sh = sh_ambient;
-    return sh;
+    static const char* const cands[] = {
+        "Reptile/celShaderAlphaCutoff",
+        "Reptile/Ambient Environment Cutout",
+        "Reptile/Ambient Environment Cutout No Lightmap",
+        "Legacy Shaders/Transparent/Cutout/Diffuse",
+        "Unlit/Transparent Cutout",
+        NULL
+    };
+    for (int i = 0; cands[i]; i++) {
+        void* sh = find_shader_by_name(cands[i]);
+        if (is_unity_obj_alive(sh)) return sh;
+    }
+    if (g_m_res_find_all && g_t_shader) {
+        void* a[1] = { g_t_shader };
+        void* exc = NULL;
+        void* arr = s_runtime_invoke(g_m_res_find_all, NULL, a, &exc);
+        if (!exc && arr) {
+            int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+            void** items = (void**)((uint8_t*)arr + 0x20);
+            if (len > 0 && len <= 4096) {
+                for (int ci = 0; cands[ci]; ci++) {
+                    for (int32_t i = 0; i < len; i++) {
+                        if (!is_unity_obj_alive(items[i])) continue;
+                        char sn[128];
+                        get_shader_name_safe(items[i], sn, sizeof(sn));
+                        if (sn[0] && strcasecmp(sn, cands[ci]) == 0) {
+                            diag_log("SKIN", "cutout_res_hit='%s'", sn);
+                            return items[i];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return sh_ambient;
 }
 
 static void* get_mat_tex_by_name(void* mat, const char* name) {
@@ -2660,17 +2708,14 @@ static int name_in_pipe_list(const char* name, const char* pipe_list) {
     return 0;
 }
 
-/* Prop reparenting with full restoration before Destroy(inst) */
-#define MAX_MOVED_PROPS 64
-typedef struct {
-    void* child;
-    void* orig_parent;
-    Vec3 orig_lpos;
-    Quat orig_lrot;
-    Vec3 orig_lscale;
-} MovedPropEntry;
-static MovedPropEntry g_moved_props[MAX_MOVED_PROPS];
+/* Keep all BRC props natively on the live hidden-mesh orig rig (exact BRC scale/axes/IK).
+ * Reparenting onto arbitrary CrewBoom rigs double-rotates/scales props when local axes or
+ * rig scales (e.g. 0.32x) differ from BRC's skate(Clone) rig. */
 static int g_moved_prop_count = 0;
+#define MAX_PROP_WATCH 8
+typedef struct { void* tf; char name[32]; int32_t last_cnt; int logs_left; } PropWatch;
+static PropWatch g_prop_watch[MAX_PROP_WATCH];
+static int g_prop_watch_count = 0;
 
 static void* find_tf_by_name_ci(void* root_tf, void* skip_tf, const char* target, int depth) {
     if (!is_unity_obj_alive(root_tf) || root_tf == skip_tf || depth > 40) return NULL;
@@ -2785,160 +2830,11 @@ static int is_tf_under_prop_or_vfx(void* tf, void* stop_tf, void* msp_tf) {
     }
     return 0;
 }
-static int is_pure_vfx_subtree(void* tf) {
-    if (!is_unity_obj_alive(tf) || !g_m_comp_get_go || !g_t_renderer || !g_m_go_get_comps_children) return 0;
-    void* ego = NULL;
-    void* go = s_runtime_invoke(g_m_comp_get_go, tf, NULL, &ego);
-    if (ego || !is_unity_obj_alive(go)) return 0;
-    uint8_t inc = 1;
-    void* ra[2] = { g_t_renderer, &inc };
-    void* er = NULL;
-    void* rarr = s_runtime_invoke(g_m_go_get_comps_children, go, ra, &er);
-    if (er || !rarr) return 0;
-    int32_t len = *(const int32_t*)((const uint8_t*)rarr + 0x18);
-    if (len <= 0) return 0;
-    void** items = (void**)((uint8_t*)rarr + 0x20);
-    int has_vfx = 0, has_solid = 0;
-    for (int32_t i = 0; i < len && i < 64; i++) {
-        if (!is_unity_obj_alive(items[i])) continue;
-        if (is_vfx_renderer(items[i])) has_vfx = 1;
-        else has_solid = 1;
-    }
-    return (has_vfx && !has_solid) ? 1 : 0;
-}
-static void unhide_moved_prop_renderers(void) {
-    if (g_orig_rend_count <= 0 || g_moved_prop_count <= 0 || !g_m_comp_get_go || !g_t_renderer || !g_m_go_get_comps_children) return;
-    for (int i = 0; i < g_moved_prop_count; i++) {
-        void* ch = g_moved_props[i].child;
-        if (!is_unity_obj_alive(ch)) continue;
-        void* eg = NULL;
-        void* go = s_runtime_invoke(g_m_comp_get_go, ch, NULL, &eg);
-        if (eg || !is_unity_obj_alive(go)) continue;
-        uint8_t inc = 1;
-        void* ra[2] = { g_t_renderer, &inc };
-        void* er = NULL;
-        void* rarr = s_runtime_invoke(g_m_go_get_comps_children, go, ra, &er);
-        if (er || !rarr) continue;
-        int32_t len = *(const int32_t*)((const uint8_t*)rarr + 0x18);
-        void** items = (void**)((uint8_t*)rarr + 0x20);
-        for (int32_t j = 0; j < len && j < 64; j++) {
-            void* r = items[j];
-            if (!is_unity_obj_alive(r)) continue;
-            for (int k = 0; k < g_orig_rend_count; k++) {
-                if (g_orig_rends[k] == r) {
-                    if (g_m_rend_set_en) {
-                        uint8_t en = g_orig_rend_en[k];
-                        void* ea[1] = { &en }; void* e2 = NULL;
-                        s_runtime_invoke(g_m_rend_set_en, r, ea, &e2);
-                    }
-                    g_orig_rend_count--;
-                    g_orig_rends[k] = g_orig_rends[g_orig_rend_count];
-                    g_orig_rend_en[k] = g_orig_rend_en[g_orig_rend_count];
-                    break;
-                }
-            }
-        }
-    }
-}
-static int is_brc_finger_bone(const char* nm) {
-    if (!nm || (nm[0] != 'f' && nm[0] != 'F')) return 0;
-    if (!isdigit((unsigned char)nm[1])) return 0;
-    int k = 1;
-    while (isdigit((unsigned char)nm[k])) k++;
-    if (k > 3) return 0;
-    char side = (char)tolower((unsigned char)nm[k]);
-    return ((side == 'l' || side == 'r') && nm[k + 1] == '\0') ? 1 : 0;
-}
-static int is_skeleton_child_name(const char* nm) {
-    if (!nm || !nm[0]) return 0;
-    if (is_brc_finger_bone(nm)) return 1;
-    static const char* const skip_exact[] = {
-        "propl", "propr", "footl", "footr", "handl", "handr",
-        "jetpackpos", "skateoffsetl", "skateoffsetr", "toel", "toer",
-        "lefttoes", "righttoes", "heel", "ball", "ankle", "wrist", NULL
-    };
-    for (int i = 0; skip_exact[i]; i++) {
-        if (strcasecmp(nm, skip_exact[i]) == 0) return 1;
-    }
-    char low[64];
-    int j = 0;
-    for (int i = 0; nm[i] && j < 63; i++) low[j++] = (char)tolower((unsigned char)nm[i]);
-    low[j] = '\0';
-    static const char* const skip_sub[] = {
-        "finger", "thumb", "index", "middle", "ring", "pinky", "toe",
-        "calf", "shin", "knee", "thigh", "hip", "pelvis", "spine", "chest",
-        "neck", "head", "eye", "jaw", "shoulder", "clavicle", "elbow",
-        "forearm", "twist", "ik_", "_ik", "armature", "mixamo", "bip0",
-        "def_", "j_bip", "_end", "_nub", "collider", "hitbox", NULL
-    };
-    for (int i = 0; skip_sub[i]; i++) {
-        if (strstr(low, skip_sub[i])) return 1;
-    }
-    return 0;
-}
-
-static void* get_anim_human_bone(void* anim, int32_t hb) {
-    if (!is_unity_obj_alive(anim) || !g_m_anim_get_bone) return NULL;
-    void* a[1] = { &hb };
-    void* exc = NULL;
-    void* btf = s_runtime_invoke(g_m_anim_get_bone, anim, a, &exc);
-    return (!exc && is_unity_obj_alive(btf)) ? btf : NULL;
-}
-
-static int is_tf_descendant_or_same(void* tf, void* ancestor) {
-    if (!is_unity_obj_alive(tf) || !is_unity_obj_alive(ancestor)) return 0;
-    if (tf == ancestor) return 1;
-    if (!g_m_tf_get_parent) return 0;
-    void* cur = tf;
-    for (int depth = 0; depth < 32; depth++) {
-        void* ep = NULL;
-        void* par = s_runtime_invoke(g_m_tf_get_parent, cur, NULL, &ep);
-        if (ep || !is_unity_obj_alive(par) || par == cur) break;
-        if (par == ancestor) return 1;
-        cur = par;
-    }
-    return 0;
-}
-
-static Quat quat_conj(Quat q) {
-    return (Quat){ -q.x, -q.y, -q.z, q.w };
-}
 static Quat quat_normalize(Quat q) {
     float n = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
     if (n < 1e-6f || !isfinite(n)) return (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
     float inv = 1.0f / n;
     return (Quat){ q.x * inv, q.y * inv, q.z * inv, q.w * inv };
-}
-static Quat quat_mul(Quat a, Quat b) {
-    return (Quat){
-        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
-    };
-}
-static Vec3 quat_rotate_vec(Quat q, Vec3 v) {
-    float tx = 2.0f * (q.y * v.z - q.z * v.y);
-    float ty = 2.0f * (q.z * v.x - q.x * v.z);
-    float tz = 2.0f * (q.x * v.y - q.y * v.x);
-    return (Vec3){
-        v.x + q.w * tx + (q.y * tz - q.z * ty),
-        v.y + q.w * ty + (q.z * tx - q.x * tz),
-        v.z + q.w * tz + (q.x * ty - q.y * tx)
-    };
-}
-static float quat_angle_deg(Quat a, Quat b) {
-    float d = fabsf(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
-    if (d > 1.0f) d = 1.0f;
-    return 2.0f * acosf(d) * 57.2957795f;
-}
-static float safe_scale_ratio(float num, float den) {
-    float an = fabsf(num), ad = fabsf(den);
-    if (!isfinite(an) || !isfinite(ad) || an < 1e-4f || ad < 1e-4f) return 1.0f;
-    float r = an / ad;
-    if (r < 0.001f) r = 0.001f;
-    if (r > 1000.0f) r = 1000.0f;
-    return r;
 }
 static int tf_get_vec3(void* method, void* tf, Vec3* out) {
     if (!method || !is_unity_obj_alive(tf) || !out) return 0;
@@ -2977,6 +2873,22 @@ static void get_tf_parent_chain(void* tf, char* out, size_t cap) {
         cur = par;
     }
 }
+static void log_tf_state(const char* tag, void* tf) {
+    if (!is_unity_obj_alive(tf)) return;
+    char nm[64], chain[192];
+    get_obj_name_safe(tf, nm, sizeof(nm));
+    get_tf_parent_chain(tf, chain, sizeof(chain));
+    Vec3 lp = {0.0f, 0.0f, 0.0f}, ls = {1.0f, 1.0f, 1.0f}, ws = {1.0f, 1.0f, 1.0f};
+    Quat lr = {0.0f, 0.0f, 0.0f, 1.0f}, wr = {0.0f, 0.0f, 0.0f, 1.0f};
+    tf_get_vec3(g_m_tf_get_lpos, tf, &lp);
+    tf_get_quat(g_m_tf_get_lrot, tf, &lr);
+    tf_get_vec3(g_m_tf_get_lscale, tf, &ls);
+    tf_get_quat(g_m_tf_get_rot, tf, &wr);
+    tf_get_vec3(g_m_tf_get_lossy_scale, tf, &ws);
+    diag_log(tag, "'%s' par=[%s] lpos=(%.2f,%.2f,%.2f) lrot=(%.2f,%.2f,%.2f,%.2f) lscale=(%.2f,%.2f,%.2f) wrot=(%.2f,%.2f,%.2f,%.2f) ws=(%.2f,%.2f,%.2f)",
+             nm, chain, lp.x, lp.y, lp.z, lr.x, lr.y, lr.z, lr.w, ls.x, ls.y, ls.z,
+             wr.x, wr.y, wr.z, wr.w, ws.x, ws.y, ws.z);
+}
 static int g_key_props_dumped_flags = 0;
 static void dump_key_prop_tf(void* root_tf, const char* target, int depth, int* logged, int max_log) {
     if (!is_unity_obj_alive(root_tf) || depth > 40 || *logged >= max_log) return;
@@ -2993,18 +2905,7 @@ static void dump_key_prop_tf(void* root_tf, const char* target, int depth, int* 
         if (strstr(low, tlow)) matched = 1;
     }
     if (matched) {
-        char chain[192];
-        get_tf_parent_chain(root_tf, chain, sizeof(chain));
-        Vec3 lp = {0.0f, 0.0f, 0.0f}, ls = {1.0f, 1.0f, 1.0f}, ws = {1.0f, 1.0f, 1.0f};
-        Quat lr = {0.0f, 0.0f, 0.0f, 1.0f}, wr = {0.0f, 0.0f, 0.0f, 1.0f};
-        tf_get_vec3(g_m_tf_get_lpos, root_tf, &lp);
-        tf_get_quat(g_m_tf_get_lrot, root_tf, &lr);
-        tf_get_vec3(g_m_tf_get_lscale, root_tf, &ls);
-        tf_get_quat(g_m_tf_get_rot, root_tf, &wr);
-        tf_get_vec3(g_m_tf_get_lossy_scale, root_tf, &ws);
-        diag_log("PROP_TF", "'%s' par=[%s] lpos=(%.2f,%.2f,%.2f) lrot=(%.2f,%.2f,%.2f,%.2f) lscale=(%.2f,%.2f,%.2f) wrot=(%.2f,%.2f,%.2f,%.2f) ws=(%.2f,%.2f,%.2f)",
-                 nm, chain, lp.x, lp.y, lp.z, lr.x, lr.y, lr.z, lr.w, ls.x, ls.y, ls.z,
-                 wr.x, wr.y, wr.z, wr.w, ws.x, ws.y, ws.z);
+        log_tf_state("PROP_TF", root_tf);
         (*logged)++;
     }
     if (!g_m_tf_child_cnt || !g_m_tf_get_child) return;
@@ -3027,209 +2928,50 @@ static void dump_key_props_once(void* root_tf, int bit, const char* const* targe
     }
     if (total > 0) g_key_props_dumped_flags |= bit;
 }
-static void move_prop_children(void* orig_tf, void* dst_tf) {
-    if (!is_unity_obj_alive(orig_tf) || !is_unity_obj_alive(dst_tf) || orig_tf == dst_tf) return;
-    if (is_tf_descendant_or_same(orig_tf, dst_tf) || is_tf_descendant_or_same(dst_tf, orig_tf)) return;
-    if (!g_m_tf_child_cnt || !g_m_tf_get_child || !g_m_tf_set_parent) return;
-    void* exc = NULL;
-    void* cbox = s_runtime_invoke(g_m_tf_child_cnt, orig_tf, NULL, &exc);
-    if (exc || !cbox) return;
-    int32_t n = *(const int32_t*)((const uint8_t*)cbox + 0x10);
-    if (n <= 0 || n > 64) return;
-    void* chs[64];
-    int32_t cnt = 0;
-    for (int32_t i = 0; i < n && cnt < 64; i++) {
-        void* a[1] = { &i };
-        void* exc2 = NULL;
-        void* ch = s_runtime_invoke(g_m_tf_get_child, orig_tf, a, &exc2);
-        if (!exc2 && is_unity_obj_alive(ch)) chs[cnt++] = ch;
-    }
-    char dnm[64]; get_obj_name_safe(dst_tf, dnm, sizeof(dnm));
-    char snm[64]; get_obj_name_safe(orig_tf, snm, sizeof(snm));
-    for (int32_t i = 0; i < cnt; i++) {
-        if (g_moved_prop_count >= MAX_MOVED_PROPS) break;
-        void* ch = chs[i];
-        int already = 0;
-        for (int k = 0; k < g_moved_prop_count; k++) {
-            if (g_moved_props[k].child == ch) { already = 1; break; }
-        }
-        if (already) continue;
-        char cnm[64]; get_obj_name_safe(ch, cnm, sizeof(cnm));
-        if (is_skeleton_child_name(cnm)) {
-            if (g_moved_prop_count < 16) diag_log("PROP_SKIP", "skel '%s' under '%s'", cnm, snm);
-            continue;
-        }
-        if (is_pure_vfx_subtree(ch)) {
-            diag_log("PROP_SKIP", "vfx '%s' stays under '%s'", cnm, snm);
-            continue;
-        }
-        Vec3 lp = {0.0f, 0.0f, 0.0f};
-        Quat lr = {0.0f, 0.0f, 0.0f, 1.0f};
-        Vec3 ls = {1.0f, 1.0f, 1.0f};
-        tf_get_vec3(g_m_tf_get_lpos, ch, &lp);
-        tf_get_quat(g_m_tf_get_lrot, ch, &lr);
-        tf_get_vec3(g_m_tf_get_lscale, ch, &ls);
-
-        Quat orig_wr = {0.0f, 0.0f, 0.0f, 1.0f}, dst_wr = {0.0f, 0.0f, 0.0f, 1.0f};
-        Vec3 orig_ws = {1.0f, 1.0f, 1.0f}, dst_ws = {1.0f, 1.0f, 1.0f};
-        int has_wr = tf_get_quat(g_m_tf_get_rot, orig_tf, &orig_wr) && tf_get_quat(g_m_tf_get_rot, dst_tf, &dst_wr);
-        int has_ws = tf_get_vec3(g_m_tf_get_lossy_scale, orig_tf, &orig_ws) && tf_get_vec3(g_m_tf_get_lossy_scale, dst_tf, &dst_ws);
-        float ang_deg = has_wr ? quat_angle_deg(orig_wr, dst_wr) : 0.0f;
-        float sx = has_ws ? safe_scale_ratio(orig_ws.x, dst_ws.x) : 1.0f;
-        float sy = has_ws ? safe_scale_ratio(orig_ws.y, dst_ws.y) : 1.0f;
-        float sz = has_ws ? safe_scale_ratio(orig_ws.z, dst_ws.z) : 1.0f;
-        int need_rot_fix = (has_wr && ang_deg > 0.5f);
-        int need_scale_fix = (has_ws && (fabsf(sx - 1.0f) > 0.01f || fabsf(sy - 1.0f) > 0.01f || fabsf(sz - 1.0f) > 0.01f));
-
-        Quat q_delta = need_rot_fix ? quat_normalize(quat_mul(quat_conj(dst_wr), orig_wr)) : (Quat){0.0f, 0.0f, 0.0f, 1.0f};
-        Vec3 scaled_lp = { lp.x * sx, lp.y * sy, lp.z * sz };
-        Vec3 new_lp = need_rot_fix ? quat_rotate_vec(q_delta, scaled_lp) : scaled_lp;
-        Quat new_lr = need_rot_fix ? quat_normalize(quat_mul(q_delta, lr)) : lr;
-        Vec3 new_ls = { ls.x * sx, ls.y * sy, ls.z * sz };
-
-        g_moved_props[g_moved_prop_count].child = ch;
-        g_moved_props[g_moved_prop_count].orig_parent = orig_tf;
-        g_moved_props[g_moved_prop_count].orig_lpos = lp;
-        g_moved_props[g_moved_prop_count].orig_lrot = lr;
-        g_moved_props[g_moved_prop_count].orig_lscale = ls;
-        g_moved_prop_count++;
-
-        /* Reparent to custom socket and compensate bone rest-pose rotation/scale mismatch vs BRC rig. */
-        uint8_t wps = 0;
-        void* pa[2] = { dst_tf, &wps };
-        void* e2 = NULL;
-        s_runtime_invoke(g_m_tf_set_parent, ch, pa, &e2);
-        if ((need_rot_fix || need_scale_fix) && g_m_tf_set_lpos) {
-            void* a1[1] = { &new_lp }; void* e3 = NULL;
-            s_runtime_invoke(g_m_tf_set_lpos, ch, a1, &e3);
-        }
-        if (need_rot_fix && g_m_tf_set_lrot) {
-            void* a1[1] = { &new_lr }; void* e3 = NULL;
-            s_runtime_invoke(g_m_tf_set_lrot, ch, a1, &e3);
-        }
-        if (need_scale_fix && g_m_tf_set_lscale) {
-            void* a1[1] = { &new_ls }; void* e3 = NULL;
-            s_runtime_invoke(g_m_tf_set_lscale, ch, a1, &e3);
-        }
-        if (g_moved_prop_count <= 32) {
-            char spar[64], dpar[64];
-            get_tf_parent_chain(orig_tf, spar, sizeof(spar));
-            get_tf_parent_chain(dst_tf, dpar, sizeof(dpar));
-            diag_log("PROP", "move '%s' %s[%s]->%s[%s] ang=%.1f fix=%d%d s=(%.2f,%.2f,%.2f) nlr=(%.2f,%.2f,%.2f,%.2f)",
-                     cnm, snm, spar, dnm, dpar, ang_deg, need_rot_fix, need_scale_fix,
-                     sx, sy, sz, new_lr.x, new_lr.y, new_lr.z, new_lr.w);
-            if (need_rot_fix || need_scale_fix) {
-                diag_log("PROP_Q", "'%s' owr=(%.2f,%.2f,%.2f,%.2f) dwr=(%.2f,%.2f,%.2f,%.2f) ows=(%.2f,%.2f,%.2f) dws=(%.2f,%.2f,%.2f)",
-                         cnm, orig_wr.x, orig_wr.y, orig_wr.z, orig_wr.w,
-                         dst_wr.x, dst_wr.y, dst_wr.z, dst_wr.w,
-                         orig_ws.x, orig_ws.y, orig_ws.z, dst_ws.x, dst_ws.y, dst_ws.z);
-            }
-        }
-        __atomic_fetch_or(&g_skin_diag, 1u << 7, __ATOMIC_RELAXED);
-    }
-}
-
-#define MAX_PROP_HOOKS 16
-typedef struct { void* src; void* dst; int32_t last_cnt; } PropHook;
-static PropHook g_prop_hooks[MAX_PROP_HOOKS];
-static int g_prop_hook_count = 0;
 static int32_t get_tf_child_count_safe(void* tf) {
     if (!is_unity_obj_alive(tf) || !g_m_tf_child_cnt) return 0;
     void* exc = NULL;
     void* cbox = s_runtime_invoke(g_m_tf_child_cnt, tf, NULL, &exc);
     return (!exc && cbox) ? *(const int32_t*)((const uint8_t*)cbox + 0x10) : 0;
 }
-static void record_prop_hook(void* src, void* dst) {
-    if (!is_unity_obj_alive(src) || !is_unity_obj_alive(dst) || src == dst) return;
-    if (is_tf_descendant_or_same(src, dst) || is_tf_descendant_or_same(dst, src)) return;
-    int32_t cnt = get_tf_child_count_safe(src);
-    for (int i = 0; i < g_prop_hook_count; i++) {
-        if (g_prop_hooks[i].src == src) { g_prop_hooks[i].dst = dst; g_prop_hooks[i].last_cnt = cnt; return; }
-    }
-    if (g_prop_hook_count < MAX_PROP_HOOKS) {
-        g_prop_hooks[g_prop_hook_count++] = (PropHook){ src, dst, cnt };
-    }
-}
 static void restore_moved_props(void) {
-    g_prop_hook_count = 0;
+    g_moved_prop_count = 0;
+    g_prop_watch_count = 0;
     g_key_props_dumped_flags = 0;
-    if (!g_m_tf_set_parent) { g_moved_prop_count = 0; return; }
-    for (int i = 0; i < g_moved_prop_count; i++) {
-        void* ch = g_moved_props[i].child;
-        void* op = g_moved_props[i].orig_parent;
-        if (is_unity_obj_alive(ch) && is_unity_obj_alive(op)) {
-            uint8_t wps = 0;
-            void* pa[2] = { op, &wps };
-            void* exc = NULL;
-            s_runtime_invoke(g_m_tf_set_parent, ch, pa, &exc);
-            if (g_m_tf_set_lpos) { void* a1[1] = { &g_moved_props[i].orig_lpos }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lpos, ch, a1, &e2); }
-            if (g_m_tf_set_lrot) { void* a1[1] = { &g_moved_props[i].orig_lrot }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lrot, ch, a1, &e2); }
-            if (g_m_tf_set_lscale) { void* a1[1] = { &g_moved_props[i].orig_lscale }; void* e2 = NULL; s_runtime_invoke(g_m_tf_set_lscale, ch, a1, &e2); }
-        }
-    }
-    g_moved_prop_count = 0;
 }
-
-static void attach_props_to_inst(void* cv, void* cv_tf, void* inst_tf, void* inst_anim, int is_human) {
+static void add_prop_watch(void* tf, const char* label) {
+    if (!is_unity_obj_alive(tf) || g_prop_watch_count >= MAX_PROP_WATCH) return;
+    for (int i = 0; i < g_prop_watch_count; i++) {
+        if (g_prop_watch[i].tf == tf) return;
+    }
+    PropWatch* w = &g_prop_watch[g_prop_watch_count++];
+    w->tf = tf;
+    snprintf(w->name, sizeof(w->name), "%s", (label && label[0]) ? label : "prop");
+    w->last_cnt = get_tf_child_count_safe(tf);
+    w->logs_left = 4;
+}
+static void register_orig_prop_watch(void* cv, void* cv_tf, void* inst_tf) {
     g_moved_prop_count = 0;
+    g_prop_watch_count = 0;
     void* char_obj = NULL;
     void* search_root = cv_tf;
-    if (g_f_cv_char_obj) s_field_get(cv, g_f_cv_char_obj, &char_obj);
+    if (g_f_cv_char_obj && (!s_field_get_type || is_field_unity_obj_ref(g_f_cv_char_obj))) {
+        s_field_get(cv, g_f_cv_char_obj, &char_obj);
+    }
     if (is_unity_obj_alive(char_obj) && g_m_go_get_tf) {
         void* exc = NULL;
         void* cotf = s_runtime_invoke(g_m_go_get_tf, char_obj, NULL, &exc);
         if (!exc && is_unity_obj_alive(cotf)) search_root = cotf;
     }
-
-    static const char* const prop_names[] = {
-        "skateOffsetL", "skateOffsetR", "propl", "propr", "jetpackPos",
-        "footl", "footr", "handl", "handr", NULL
+    static const char* const watch_names[] = {
+        "skateboard", "jetpack", "jetpackPos", "footl", "footr", NULL
     };
-    for (int i = 0; prop_names[i]; i++) {
-        const char* pn = prop_names[i];
-        void* src = find_tf_by_name_ci(search_root, inst_tf, pn, 0);
-        if (!src && search_root != cv_tf) src = find_tf_by_name_ci(cv_tf, inst_tf, pn, 0);
-        if (!src) continue;
-
-        void* dst = find_tf_by_name_ci(inst_tf, NULL, pn, 0);
-        if (!dst && is_human && is_unity_obj_alive(inst_anim)) {
-            if (strcasecmp(pn, "propl") == 0 || strcasecmp(pn, "handl") == 0) dst = get_anim_human_bone(inst_anim, 18);
-            else if (strcasecmp(pn, "propr") == 0 || strcasecmp(pn, "handr") == 0) dst = get_anim_human_bone(inst_anim, 19);
-            else if (strcasecmp(pn, "skateOffsetL") == 0 || strcasecmp(pn, "footl") == 0) dst = get_anim_human_bone(inst_anim, 5);
-            else if (strcasecmp(pn, "skateOffsetR") == 0 || strcasecmp(pn, "footr") == 0) dst = get_anim_human_bone(inst_anim, 6);
-            else if (strcasecmp(pn, "jetpackPos") == 0) dst = get_anim_human_bone(inst_anim, 8);
-        }
-        if (is_unity_obj_alive(dst)) {
-            move_prop_children(src, dst);
-            record_prop_hook(src, dst);
-        }
+    for (int i = 0; watch_names[i]; i++) {
+        void* tf = find_tf_by_name_ci(search_root, inst_tf, watch_names[i], 0);
+        if (!tf && search_root != cv_tf) tf = find_tf_by_name_ci(cv_tf, inst_tf, watch_names[i], 0);
+        if (is_unity_obj_alive(tf)) add_prop_watch(tf, watch_names[i]);
     }
-
-    /* Also check CharacterVisual direct bone fields (handL/handR/footL/footR/boostpackBone) if not already moved */
-    if (is_human && is_unity_obj_alive(inst_anim)) {
-        void* cv_bones[5] = {NULL, NULL, NULL, NULL, NULL};
-        const char* dst_names[5] = {"handl", "handr", "footl", "footr", "jetpackPos"};
-        int32_t hb[5] = {18, 19, 5, 6, 8};
-        if (g_f_cv_handl) s_field_get(cv, g_f_cv_handl, &cv_bones[0]);
-        if (g_f_cv_handr) s_field_get(cv, g_f_cv_handr, &cv_bones[1]);
-        if (g_f_cv_footl) s_field_get(cv, g_f_cv_footl, &cv_bones[2]);
-        if (g_f_cv_footr) s_field_get(cv, g_f_cv_footr, &cv_bones[3]);
-        if (g_f_cv_boostbone) s_field_get(cv, g_f_cv_boostbone, &cv_bones[4]);
-        for (int i = 0; i < 5; i++) {
-            if (!is_unity_obj_alive(cv_bones[i])) continue;
-            if (is_tf_descendant_or_same(cv_bones[i], inst_tf)) {
-                char bnm[64]; get_obj_name_safe(cv_bones[i], bnm, sizeof(bnm));
-                diag_log("PROP_SKIP", "cv_bone '%s' already under custom inst", bnm);
-                continue;
-            }
-            void* dst = find_tf_by_name_ci(inst_tf, NULL, dst_names[i], 0);
-            if (!dst) dst = get_anim_human_bone(inst_anim, hb[i]);
-            if (is_unity_obj_alive(dst) && !is_tf_descendant_or_same(cv_bones[i], dst) && !is_tf_descendant_or_same(dst, cv_bones[i])) {
-                move_prop_children(cv_bones[i], dst);
-                record_prop_hook(cv_bones[i], dst);
-            }
-        }
-    }
+    diag_log("PROP", "native_mode=1 watching=%d (no reparenting onto custom rig)", g_prop_watch_count);
 }
 
 static void init_anim_param_hashes(void* pl) {
@@ -3419,20 +3161,27 @@ static void sync_custom_animator(void* pl, void* cv) {
     }
 }
 
-static void sync_dynamic_props(void) {
-    if (!is_unity_obj_alive(g_custom_prefab_go) || g_prop_hook_count <= 0) return;
-    for (int i = 0; i < g_prop_hook_count; i++) {
-        void* s = g_prop_hooks[i].src; void* d = g_prop_hooks[i].dst;
-        if (!is_unity_obj_alive(s) || !is_unity_obj_alive(d)) continue;
-        int32_t cnt = get_tf_child_count_safe(s);
-        if (cnt != g_prop_hooks[i].last_cnt) {
-            if (cnt > 0 && !is_tf_descendant_or_same(s, d) && !is_tf_descendant_or_same(d, s)) {
-                move_prop_children(s, d);
-                unhide_moved_prop_renderers();
-                static const char* const dyn_t[] = { "skateboard", "boostPos", "boostpackTrail", NULL };
-                dump_key_props_once(d, 2, dyn_t);
+static void watch_orig_props_diag(void) {
+    if (!is_unity_obj_alive(g_custom_prefab_go) || g_prop_watch_count <= 0) return;
+    for (int i = 0; i < g_prop_watch_count; i++) {
+        PropWatch* w = &g_prop_watch[i];
+        if (!is_unity_obj_alive(w->tf)) continue;
+        int32_t cnt = get_tf_child_count_safe(w->tf);
+        if (cnt != w->last_cnt) {
+            if (w->logs_left > 0) {
+                w->logs_left--;
+                diag_log("PROP_WATCH", "'%s' children %d->%d", w->name, (int)w->last_cnt, (int)cnt);
+                log_tf_state("PROP_WATCH_P", w->tf);
+                if (g_m_tf_get_child) {
+                    for (int32_t j = 0; j < cnt && j < 8; j++) {
+                        void* a[1] = { &j };
+                        void* exc = NULL;
+                        void* ch = s_runtime_invoke(g_m_tf_get_child, w->tf, a, &exc);
+                        if (!exc && is_unity_obj_alive(ch)) log_tf_state("PROP_WATCH_C", ch);
+                    }
+                }
             }
-            g_prop_hooks[i].last_cnt = get_tf_child_count_safe(s);
+            w->last_cnt = cnt;
         }
     }
 }
@@ -3709,10 +3458,8 @@ static void setup_prefab_on_cv(void* pl, void* cv, void* inst, void* cv_tf, int3
     if (is_unity_obj_alive(itf)) {
         set_crash_step("setup_prefab_sync_anim");
         sync_custom_animator(pl, cv);
-        set_crash_step("setup_prefab_attach_props");
-        attach_props_to_inst(cv, cv_tf, itf, inst_anim, is_human);
-        set_crash_step("setup_prefab_unhide_props");
-        unhide_moved_prop_renderers();
+        set_crash_step("setup_prefab_watch_props");
+        register_orig_prop_watch(cv, cv_tf, itf);
         static const char* const init_t[] = { "skateboard", "jetpack", "boostPos", "boostpackTrail", NULL };
         dump_key_props_once(cv_tf, 1, init_t);
     }
@@ -3780,7 +3527,12 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
     build_bone_map(cv, &g_bone_map_buf);
     void* sh_ambient = find_fallback_shader(cv_go);
     void* sh_cutoff = find_cutout_shader(sh_ambient);
-    diag_log("SKIN", "shaders ambient=%p cutoff=%p", sh_ambient, sh_cutoff);
+    {
+        char sh_an[96], sh_cn[96];
+        get_shader_name_safe(sh_ambient, sh_an, sizeof(sh_an));
+        get_shader_name_safe(sh_cutoff, sh_cn, sizeof(sh_cn));
+        diag_log("SKIN", "shaders ambient=%p('%s') cutoff=%p('%s')", sh_ambient, sh_an, sh_cutoff, sh_cn);
+    }
 
     int32_t cv_layer = 15;
     if (g_m_go_get_layer) {
@@ -3912,7 +3664,7 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
     diag_log("SKIN", "inst=%p layer=%d orig_rends=%d human=%d", inst, (int)cv_layer, g_orig_rend_count, g_anim_is_human);
     setup_prefab_on_cv(pl, cv, inst, cv_tf, cv_layer, ab, man, outfit_idx, sh_ambient, sh_cutoff, active_rends);
     __atomic_fetch_or(&g_skin_diag, 1u << 2, __ATOMIC_RELAXED);
-    diag_log("SKIN", "apply ok diag=0x%x human=%d mats=%d props=%d", __atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED), g_anim_is_human, g_custom_mat_count, g_moved_prop_count);
+    diag_log("SKIN", "apply ok diag=0x%x human=%d mats=%d props=%d(native)", __atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED), g_anim_is_human, g_custom_mat_count, g_moved_prop_count);
 }
 
 static void* load_prefab_asset(void* ab, const char* key) {
@@ -4669,7 +4421,7 @@ static void tick_character_and_skin_on_main_thread(void) {
 
     if (is_unity_obj_alive(g_custom_prefab_go)) {
         keep_orig_renderers_hidden();
-        sync_dynamic_props();
+        watch_orig_props_diag();
         sync_custom_animator(pl, cv);
     }
 

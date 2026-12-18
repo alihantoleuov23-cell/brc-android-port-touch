@@ -97,6 +97,16 @@
     - Added `"skateleft"` / `"skateright"` to `is_prop_or_vfx_name()` so `skateLeft(Clone)`/`skateRight(Clone)` are never hidden even transiently.
     - Extended `[PROP]` log (cap 32) to include `lrot=(x,y,z,w)` and `lscale=(x,y,z)`.
 
+  - **Switched props to native `orig` rig, added `CharacterDefinition` structural scanner & `Resources` cutout shader fallback (`brc_overlay.c`, `cbb_convert.c`) — pending CI build & on-device test**:
+    - Proven by `brc-diag-20261218-234558.log` + 5 screenshots (and comparing real CrewBoom `Patches/ConstructorPatches.cs` / `Utility/CharUtil.cs`):
+      1. `attach_props_to_inst()`/`move_prop_children()` reparented `jetpack`, `skateLeft(Clone)`, `skateRight(Clone)`, `spraycan(Clone)`, `phoneInHand(Clone)`, and `PlayerCuff(Clone)` onto `C.C`'s `0.32x`-scale / axis-mismatched rig, baking `q_delta` (`ang=117.1°` on `jetpack`, `159–164°` on skates/spraycan/cuffs) and `lscale=(3.16,3.16,3.16)` while the custom `Animator` later drove `spine middle`—double-rotating `jetpack` so `boostpackTrail(Clone)`/`boostMesh`/`sparkMesh` fired sideways from her left shoulder and corrupting stowed `skateboard(Clone)` offsets.
+      2. Real CrewBoom replaces `CharacterConstructor.CreateNewCharacterVisual` via Harmony so BRC initializes `CharacterVisual` directly on the custom prefab; without Harmony, keeping ALL BRC props natively on the live, hidden-mesh `orig` (`skate(Clone)`) rig preserves exact `1.0x` scale, BRC bone axes, and animations.
+      3. `cbb_convert.c` missed `C.C`'s `CharacterDefinition` (`cb=0 rends=0 outfits=0`), and all 6 `cd_cand` slots were drowned out by `sz=68` `CharacterOutfit`s (`Autumn`/`Spring`/`Summer`/`Winter`).
+      4. `find_cutout_shader()` returned `sh_ambient` (`Reptile/Ambient Character`) even though `Reptile/celShaderAlphaCutoff` exists in `common_game_shaders`.
+    - Removed prop reparenting (`move_prop_children`/`attach_props_to_inst`/`sync_dynamic_props`); added read-only `register_orig_prop_watch()`/`watch_orig_props_diag()` (`[PROP_WATCH]` on `skateboard`, `jetpack`, `jetpackPos`, `footl`, `footr`) to verify `skateboard(Clone)` parent/rot/scale on-device during `SKATEBOARD` mode.
+    - Added `is_valid_outfit_obj()` + structural fallback scanner in `cbb_convert.c` (`[CBB] cd_scan_hit`), `mfid==0` checks in `try_parse_chardef_body()`, and `obz >= 100` preference for `cd_cand` fallback logging.
+    - Added `Resources.FindObjectsOfTypeAll(typeof(Shader))` fallback + extra cutout shader candidates in `find_cutout_shader()` and logged resolved shader names in `[SKIN] shaders ambient=...('%s') cutoff=...('%s')`.
+
 ## Verified BRC / CrewBoom Runtime Facts (Device: Xiaomi M2007J3SG, Android 12, SDK 31)
 - **`CharacterVisual.moveStyleProps`** is NOT a `UnityEngine.Object` (`msp_ref=0`). Always gate `s_field_get` + `Component`/`GameObject` calls with `is_field_unity_obj_ref()`.
 - **`CharacterVisual.boostpackBone` IS `jetpack`**, which lives under `jetpackPos`. `boostPos` (with `boostMesh`, `sparkMesh`, `ParticleIdle`, `ParticleSparks`) and temporarily stowed `skateboard(Clone)` are children of `jetpack`. Never hook or flatten an ancestor/descendant pair (`is_tf_descendant_or_same`).

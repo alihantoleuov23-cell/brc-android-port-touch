@@ -836,6 +836,35 @@ static void inspect_material_obj(const uint8_t* o,uint32_t oz,char* out_name,siz
  }
 }
 
+static int is_valid_outfit_obj(
+  const uint8_t* d, size_t df, const CabEnt* ents, int32_t oc, CabObj* objs, int64_t opid){
+ int oi=find_obj_idx(objs,oc,opid);
+ if(oi<0||objs[oi].cid!=114)return 0;
+ const uint8_t* oo=d+df+ents[oi].obs;uint32_t ooz=ents[oi].obz;
+ if(ooz<44u)return 0;
+ size_t q=28u;
+ if(rd_unity_str(oo,ooz,&q,NULL,0)!=0)return 0;
+ char oname[96]="";
+ if(rd_unity_str(oo,ooz,&q,oname,sizeof(oname))!=0||!oname[0])return 0;
+ for(size_t k=0;oname[k];k++)if((unsigned char)oname[k]<32)return 0;
+ if(q+4u>ooz)return 0;
+ uint32_t ecnt=rd32l(oo+q);q+=4u;
+ if(ecnt<1u||ecnt>CB_MAX_RENDS||q+aln4(ecnt)+4u>ooz)return 0;
+ q+=aln4(ecnt);
+ uint32_t mcnt=rd32l(oo+q);q+=4u;
+ if(mcnt<1u||mcnt>CB_MAX_RENDS||q+(size_t)mcnt*12u>ooz)return 0;
+ int ok_ref=0;
+ for(uint32_t r=0;r<mcnt;r++){
+  int32_t rfid=rdi32l(oo+q+(size_t)r*12u);
+  int64_t rpid=rdi64l(oo+q+(size_t)r*12u+4u);
+  if(rfid==0&&rpid!=0){
+   int ri=find_obj_idx(objs,oc,rpid);
+   if(ri>=0&&objs[ri].cid==114)ok_ref=1;
+  }
+ }
+ return ok_ref;
+}
+
 static int try_parse_chardef_body(
   const uint8_t* d, size_t df, const CabEnt* ents, int32_t oc, CabObj* objs,
   const uint8_t* obj, uint32_t obz, size_t p_rcnt, int64_t go_pid,
@@ -846,7 +875,9 @@ static int try_parse_chardef_body(
  size_t p=p_rcnt+4u;
  if(rcnt<1u||rcnt>CB_MAX_RENDS||p+(size_t)rcnt*12u+4u>obz)return 0;
  for(uint32_t r=0;r<rcnt;r++){
+  int32_t rfid=rdi32l(obj+p+(size_t)r*12u);
   int64_t rpid=rdi64l(obj+p+(size_t)r*12u+4u);
+  if(rfid!=0)return 0;
   int ri=find_obj_idx(objs,oc,rpid);
   if(ri<0||(objs[ri].cid!=137&&objs[ri].cid!=23))return 0;
  }
@@ -854,8 +885,10 @@ static int try_parse_chardef_body(
  uint32_t ocnt=rd32l(obj+p);p+=4u;
  if(ocnt>16u||p+(size_t)ocnt*12u>obz)return 0;
  for(uint32_t o=0;o<ocnt;o++){
+  int32_t ofid=rdi32l(obj+p+(size_t)o*12u);
   int64_t opid=rdi64l(obj+p+(size_t)o*12u+4u);
   if(opid!=0){
+   if(ofid!=0)return 0;
    int oi=find_obj_idx(objs,oc,opid);
    if(oi<0||objs[oi].cid!=114)return 0;
   }
@@ -1045,21 +1078,83 @@ static void parse_crewboom_cab(
   }
   try_parse_chardef_body(d,df,ents,oc,objs,obj,obz,p+8u,go_pid,cname,free_a,bnc_a,-1,cb,out_extras,out_extra_cnt);
  }
+ /* Structural fallback scan: find [rcnt][PPtr<SMR/MR>*rcnt][ocnt][PPtr<CharacterOutfit>*ocnt] in any cid==114 >=80 bytes */
  if(!cb->valid){
-  int logged=0;
-  for(int32_t i=0;i<oc&&logged<6;i++){
-   if(ents[i].cid!=114||ents[i].obz<64u)continue;
+  for(int32_t i=0;i<oc&&!cb->valid;i++){
+   if(ents[i].cid!=114||ents[i].obz<80u)continue;
    const uint8_t* obj=d+df+ents[i].obs;uint32_t obz=ents[i].obz;
    int64_t go_pid=rdi64l(obj+4u);
-   size_t op=28u;char mn[64]="",s1[64]="";
-   if(rd_unity_str(obj,obz,&op,mn,sizeof(mn))!=0)continue;
-   size_t p=op;
-   int s1ok=(rd_unity_str(obj,obz,&p,s1,sizeof(s1))==0);
-   int32_t v0=0,v1=0,v2=0,v3=0;
-   if(s1ok&&p+16u<=obz){v0=rdi32l(obj+p);v1=rdi32l(obj+p+4u);v2=rdi32l(obj+p+8u);v3=rdi32l(obj+p+12u);}
-   cbb_log("cd_cand pid=%lld go=%lld sz=%u mn='%s' s1='%s'(%d) i=[%d,%d,%d,%d]",
-           (long long)ents[i].pid,(long long)go_pid,obz,mn,s1,s1ok,v0,v1,v2,v3);
-   logged++;
+   size_t body=28u;
+   if(rd_unity_str(obj,obz,&body,NULL,0)!=0)continue;
+   for(size_t pos=aln4(body);pos+24u<=obz;pos+=4u){
+    uint32_t rcnt=rd32l(obj+pos);
+    if(rcnt<1u||rcnt>CB_MAX_RENDS)continue;
+    size_t rp=pos+4u;
+    if(rp+(size_t)rcnt*12u+4u>obz)continue;
+    int r_ok=1;
+    for(uint32_t r=0;r<rcnt;r++){
+     int32_t rfid=rdi32l(obj+rp+(size_t)r*12u);
+     int64_t rpid=rdi64l(obj+rp+(size_t)r*12u+4u);
+     if(rfid!=0){r_ok=0;break;}
+     int ri=find_obj_idx(objs,oc,rpid);
+     if(ri<0||(objs[ri].cid!=137&&objs[ri].cid!=23)){r_ok=0;break;}
+    }
+    if(!r_ok)continue;
+    size_t op_off=rp+(size_t)rcnt*12u;
+    uint32_t ocnt=rd32l(obj+op_off);
+    if(ocnt<1u||ocnt>16u||op_off+4u+(size_t)ocnt*12u>obz)continue;
+    int o_ok=1,valid_outfits=0;
+    for(uint32_t o=0;o<ocnt;o++){
+     int32_t ofid=rdi32l(obj+op_off+4u+(size_t)o*12u);
+     int64_t opid=rdi64l(obj+op_off+4u+(size_t)o*12u+4u);
+     if(opid!=0){
+      if(ofid!=0){o_ok=0;break;}
+      int oi=find_obj_idx(objs,oc,opid);
+      if(oi<0||objs[oi].cid!=114){o_ok=0;break;}
+      if(is_valid_outfit_obj(d,df,ents,oc,objs,opid))valid_outfits++;
+     }
+    }
+    if(!o_ok||valid_outfits<1)continue;
+    char cname[128]="";
+    size_t sp=body;
+    if(sp+4u<=pos){
+     char tmp[128]="";
+     if(rd_unity_str(obj,pos,&sp,tmp,sizeof(tmp))==0&&tmp[0]){
+      int bad=0;for(size_t k=0;tmp[k];k++)if((unsigned char)tmp[k]<32){bad=1;break;}
+      if(!bad)snprintf(cname,sizeof(cname),"%s",tmp);
+     }
+    }
+    if(!cname[0]&&go_pid!=0){
+     int gi=find_obj_idx(objs,oc,go_pid);
+     if(gi>=0&&objs[gi].name[0])snprintf(cname,sizeof(cname),"%s",objs[gi].name);
+    }
+    if(!cname[0]&&sfi&&sfi->has_stream&&sfi->name[0])snprintf(cname,sizeof(cname),"%s",sfi->name);
+    if(try_parse_chardef_body(d,df,ents,oc,objs,obj,obz,pos,go_pid,cname,-1,-1,-1,cb,out_extras,out_extra_cnt)){
+     cbb_log("cd_scan_hit pid=%lld go=%lld sz=%u pos=%zu cname='%s' rends=%d outfits=%d",
+             (long long)ents[i].pid,(long long)go_pid,obz,pos,cb->char_name,cb->renderer_count,cb->outfit_count);
+     break;
+    }
+   }
+  }
+ }
+ if(!cb->valid){
+  int logged=0;
+  for(int pass=0;pass<2&&logged==0;pass++){
+   uint32_t min_sz=(pass==0)?100u:64u;
+   for(int32_t i=0;i<oc&&logged<6;i++){
+    if(ents[i].cid!=114||ents[i].obz<min_sz)continue;
+    const uint8_t* obj=d+df+ents[i].obs;uint32_t obz=ents[i].obz;
+    int64_t go_pid=rdi64l(obj+4u);
+    size_t op=28u;char mn[64]="",s1[64]="";
+    if(rd_unity_str(obj,obz,&op,mn,sizeof(mn))!=0)continue;
+    size_t p=op;
+    int s1ok=(rd_unity_str(obj,obz,&p,s1,sizeof(s1))==0);
+    int32_t v0=0,v1=0,v2=0,v3=0;
+    if(s1ok&&p+16u<=obz){v0=rdi32l(obj+p);v1=rdi32l(obj+p+4u);v2=rdi32l(obj+p+8u);v3=rdi32l(obj+p+12u);}
+    cbb_log("cd_cand pid=%lld go=%lld sz=%u mn='%s' s1='%s'(%d) i=[%d,%d,%d,%d]",
+            (long long)ents[i].pid,(long long)go_pid,obz,mn,s1,s1ok,v0,v1,v2,v3);
+    logged++;
+   }
   }
  }
  /* Resolve exact character prefab from CharacterDefinition root_go_pid (injecting into m_Container if needed) */
