@@ -1,5 +1,12 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <jni.h>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
+#include <ucontext.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -66,6 +73,213 @@ static void diag_log_cb(const char* tag, const char* msg) {
     diag_emit_raw(tag, msg);
 }
 
+/* --- Async-signal-safe crash dump recorder --- */
+static volatile const char* g_last_crash_step = "init";
+static char g_crash_log_path[1024] = {0};
+static int g_crash_handler_installed = 0;
+static uint8_t g_crash_sigstack[32768];
+static struct sigaction g_prev_sa[32];
+static const int g_crash_sigs[] = { SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGTRAP };
+static volatile sig_atomic_t g_in_crash_handler = 0;
+
+static void set_crash_step(const char* step) {
+    g_last_crash_step = step ? step : "unknown";
+}
+
+static size_t crash_strlen(const char* s) {
+    size_t n = 0;
+    if (s) { while (s[n]) n++; }
+    return n;
+}
+
+static void crash_write_all(int fd, const char* buf, size_t len) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, buf + off, len - off);
+        if (w <= 0) break;
+        off += (size_t)w;
+    }
+}
+
+static void crash_ws(int fd, const char* s) {
+    if (fd >= 0 && s) crash_write_all(fd, s, crash_strlen(s));
+}
+
+static void crash_wu64_hex(int fd, uint64_t v) {
+    char buf[18];
+    buf[0] = '0'; buf[1] = 'x';
+    for (int i = 0; i < 16; i++) {
+        uint64_t nib = (v >> ((15 - i) * 4)) & 0xfu;
+        buf[2 + i] = (char)(nib < 10 ? ('0' + nib) : ('a' + nib - 10));
+    }
+    crash_write_all(fd, buf, 18);
+}
+
+static void crash_wi64_dec(int fd, int64_t v) {
+    char buf[32];
+    int pos = 0;
+    uint64_t u;
+    if (v < 0) { buf[pos++] = '-'; u = (uint64_t)(-(v + 1)) + 1u; } else { u = (uint64_t)v; }
+    char tmp[24];
+    int tn = 0;
+    if (u == 0) tmp[tn++] = '0';
+    while (u > 0 && tn < 24) { tmp[tn++] = (char)('0' + (u % 10u)); u /= 10u; }
+    while (tn > 0) buf[pos++] = tmp[--tn];
+    crash_write_all(fd, buf, (size_t)pos);
+}
+
+static const char* crash_sig_name(int sig) {
+    switch (sig) {
+        case SIGSEGV: return "SIGSEGV";
+        case SIGABRT: return "SIGABRT";
+        case SIGBUS:  return "SIGBUS";
+        case SIGFPE:  return "SIGFPE";
+        case SIGILL:  return "SIGILL";
+        case SIGTRAP: return "SIGTRAP";
+        default:      return "SIG?";
+    }
+}
+
+static void crash_write_addr_sym(int fd, const char* label, uintptr_t addr) {
+    crash_ws(fd, label);
+    crash_wu64_hex(fd, (uint64_t)addr);
+#if defined(__aarch64__) || defined(__x86_64__)
+    Dl_info di;
+    if (addr != 0 && dladdr((void*)addr, &di) != 0) {
+        crash_ws(fd, " (");
+        crash_ws(fd, di.dli_fname ? di.dli_fname : "?");
+        if (di.dli_fbase) {
+            crash_ws(fd, "+");
+            crash_wu64_hex(fd, (uint64_t)(addr - (uintptr_t)di.dli_fbase));
+        }
+        if (di.dli_sname) {
+            crash_ws(fd, " ");
+            crash_ws(fd, di.dli_sname);
+        }
+        crash_ws(fd, ")");
+    }
+#endif
+    crash_ws(fd, "\n");
+}
+
+static uint32_t g_skin_diag_shadow = 0;
+static char g_skin_err_shadow[256] = {0};
+static char g_skin_path_shadow[512] = {0};
+
+static void crash_dump_to_fd(int fd, int sig, const siginfo_t* si, const void* uctx) {
+    if (fd < 0) return;
+    crash_ws(fd, "=== BRC NATIVE CRASH ===\n");
+    crash_ws(fd, "signal="); crash_ws(fd, crash_sig_name(sig));
+    crash_ws(fd, " ("); crash_wi64_dec(fd, sig); crash_ws(fd, ") code=");
+    crash_wi64_dec(fd, si ? si->si_code : 0);
+    crash_ws(fd, " fault_addr=");
+    crash_wu64_hex(fd, si ? (uint64_t)(uintptr_t)si->si_addr : 0);
+    crash_ws(fd, " pid="); crash_wi64_dec(fd, (int64_t)getpid());
+    crash_ws(fd, "\n");
+#if defined(__aarch64__)
+    if (uctx) {
+        const ucontext_t* uc = (const ucontext_t*)uctx;
+        crash_write_addr_sym(fd, "pc=", (uintptr_t)uc->uc_mcontext.pc);
+        crash_write_addr_sym(fd, "lr=", (uintptr_t)uc->uc_mcontext.regs[30]);
+        crash_ws(fd, "sp="); crash_wu64_hex(fd, (uint64_t)uc->uc_mcontext.sp);
+        crash_ws(fd, " fp="); crash_wu64_hex(fd, (uint64_t)uc->uc_mcontext.regs[29]);
+        crash_ws(fd, "\n");
+    }
+#else
+    (void)uctx;
+#endif
+    const char* step = (const char*)g_last_crash_step;
+    crash_ws(fd, "step="); crash_ws(fd, step ? step : "?");
+    crash_ws(fd, " skin_diag="); crash_wu64_hex(fd, (uint64_t)g_skin_diag_shadow);
+    crash_ws(fd, "\nskin_err="); crash_ws(fd, g_skin_err_shadow);
+    crash_ws(fd, "\nskin_path="); crash_ws(fd, g_skin_path_shadow);
+    crash_ws(fd, "\n=== RING BUFFER ===\n");
+    int cnt = g_diag_ring_count;
+    if (cnt < 0) cnt = 0;
+    if (cnt > DIAG_RING_LINES) cnt = DIAG_RING_LINES;
+    int head = g_diag_ring_head;
+    if (head < 0 || head >= DIAG_RING_LINES) head = 0;
+    int start = (head - cnt + DIAG_RING_LINES) % DIAG_RING_LINES;
+    for (int i = 0; i < cnt; i++) {
+        int idx = (start + i) % DIAG_RING_LINES;
+        size_t len = 0;
+        while (len < DIAG_LINE_CAP - 1 && g_diag_ring[idx][len]) len++;
+        if (len > 0) {
+            crash_write_all(fd, g_diag_ring[idx], len);
+            crash_ws(fd, "\n");
+        }
+    }
+    crash_ws(fd, "=== END NATIVE CRASH ===\n");
+}
+
+static void brc_crash_signal_handler(int sig, siginfo_t* si, void* uctx) {
+    if (g_in_crash_handler) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    g_in_crash_handler = 1;
+    if (g_crash_log_path[0]) {
+        int fd = open(g_crash_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            crash_dump_to_fd(fd, sig, si, uctx);
+            fsync(fd);
+            close(fd);
+        }
+    }
+    /* Best-effort direct write to Download too (app-private copy above is always migrated on next launch) */
+    {
+        int dfd = open("/sdcard/Download/brc-crash-last.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (dfd >= 0) {
+            crash_dump_to_fd(dfd, sig, si, uctx);
+            fsync(dfd);
+            close(dfd);
+        }
+    }
+    if (g_diag_fp) {
+        int rfd = fileno(g_diag_fp);
+        if (rfd >= 0) crash_dump_to_fd(rfd, sig, si, uctx);
+    }
+    if (sig >= 0 && sig < 32) {
+        struct sigaction* prev = &g_prev_sa[sig];
+        sigaction(sig, prev, NULL);
+        if ((prev->sa_flags & SA_SIGINFO) && prev->sa_sigaction) {
+            prev->sa_sigaction(sig, si, uctx);
+            return;
+        }
+        if (prev->sa_handler != SIG_DFL && prev->sa_handler != SIG_IGN && prev->sa_handler != NULL) {
+            prev->sa_handler(sig);
+            return;
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void install_native_crash_handler(const char* path) {
+    if (path && path[0]) {
+        snprintf(g_crash_log_path, sizeof(g_crash_log_path), "%s", path);
+    }
+    if (g_crash_handler_installed) return;
+    stack_t ss;
+    memset(&ss, 0, sizeof(ss));
+    ss.ss_sp = g_crash_sigstack;
+    ss.ss_size = sizeof(g_crash_sigstack);
+    sigaltstack(&ss, NULL);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = brc_crash_signal_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    for (size_t i = 0; i < sizeof(g_crash_sigs) / sizeof(g_crash_sigs[0]); i++) {
+        int sig = g_crash_sigs[i];
+        if (sig >= 0 && sig < 32) {
+            sigaction(sig, &sa, &g_prev_sa[sig]);
+        }
+    }
+    g_crash_handler_installed = 1;
+}
+
 typedef void* (*fn_domain_get)(void);
 typedef void* (*fn_thread_current)(void);
 typedef void* (*fn_thread_attach)(void* domain);
@@ -95,6 +309,9 @@ typedef void  (*fn_free)(void* ptr);
 typedef void* (*fn_object_get_class)(void* obj);
 typedef uint8_t (*fn_class_is_subclass_of)(void* klass, void* klassc, uint8_t check_interfaces);
 typedef void* (*fn_object_unbox)(void* obj);
+typedef void* (*fn_field_get_type)(void* field);
+typedef void* (*fn_class_from_type)(void* type);
+typedef uint8_t (*fn_class_is_valuetype)(void* klass);
 
 typedef float (*fn_get_axis_raw)(void* il2cpp_str);
 typedef uint8_t (*fn_get_mouse_present)(void);
@@ -137,6 +354,9 @@ static fn_free s_il2cpp_free = NULL;
 static fn_object_get_class s_object_get_class = NULL;
 static fn_class_is_subclass_of s_class_is_subclass_of = NULL;
 static fn_object_unbox s_object_unbox = NULL;
+static fn_field_get_type s_field_get_type = NULL;
+static fn_class_from_type s_class_from_type = NULL;
+static fn_class_is_valuetype s_class_is_valuetype = NULL;
 
 enum {
     UI_STATE_UNKNOWN = 0,
@@ -294,6 +514,7 @@ static void* g_m_ab_load_asset = NULL;
 static void* g_m_ab_load_all = NULL;
 static void* g_m_ab_load_all0 = NULL;
 static fn_ab_get_names g_icall_ab_get_names = NULL;
+static void* g_k_component = NULL;
 static void* g_k_gameobject = NULL;
 static void* g_m_ats_get_mode = NULL;
 static void* g_m_ats_set_mode = NULL;
@@ -568,6 +789,7 @@ static void set_skin_err(const char* fmt, ...) {
     }
     pthread_mutex_lock(&g_skin_err_lock);
     snprintf(g_skin_err_detail, sizeof(g_skin_err_detail), "%s", tmp);
+    snprintf(g_skin_err_shadow, sizeof(g_skin_err_shadow), "%s", tmp);
     pthread_mutex_unlock(&g_skin_err_lock);
     if (tmp[0]) diag_emit_raw("SKIN_ERR", tmp);
 }
@@ -898,6 +1120,7 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     if (k_imgc) g_m_img_load = find_method_sig(k_imgc, "LoadImage", 2, "Texture2D", "Byte");
     void* k_comp = find_class_any(asms, count, "UnityEngine", "Component");
     if (k_comp) {
+        g_k_component = k_comp;
         g_m_comp_get_go = s_class_get_method(k_comp, "get_gameObject", 0);
         g_m_comp_get_tf = s_class_get_method(k_comp, "get_transform", 0);
     }
@@ -1913,13 +2136,14 @@ static void* get_or_create_solid_tex(UnityColor col) {
 
 typedef struct { float x, y; } Vec2;
 static void* clone_mat_android_ex(void* old_mat, int cutout, int use_shader, void* sh_ambient, void* sh_cutoff) {
+    set_crash_step("clone_mat_enter");
     if (!is_unity_obj_alive(old_mat)) return old_mat;
     if (!use_shader && g_m_mat_get_sh) {
         void* es = NULL;
         void* osh = s_runtime_invoke(g_m_mat_get_sh, old_mat, NULL, &es);
         if (!es && is_unity_obj_alive(osh)) {
             int ok_sh = 1;
-            void* fn_sh_name = g_m_sh_get_name ? g_m_sh_get_name : g_m_uobj_get_name;
+            void* fn_sh_name = g_m_uobj_get_name ? g_m_uobj_get_name : g_m_sh_get_name;
             if (fn_sh_name) {
                 void* en = NULL;
                 void* ns = s_runtime_invoke(fn_sh_name, osh, NULL, &en);
@@ -1969,14 +2193,26 @@ static void* clone_mat_android_ex(void* old_mat, int cutout, int use_shader, voi
     if (!tex) tex = get_mat_tex_by_name(old_mat, "_Tex");
 
     if (g_m_mat_get_tscale && g_m_mat_set_tscale) {
+        set_crash_step("clone_mat_tscale");
         void* e2 = NULL;
         void* sb = s_runtime_invoke(g_m_mat_get_tscale, old_mat, NULL, &e2);
-        if (!e2 && sb) { Vec2 sv = *(const Vec2*)((const uint8_t*)sb + 0x10); void* sa[1] = { &sv }; void* e3 = NULL; s_runtime_invoke(g_m_mat_set_tscale, nm, sa, &e3); }
+        if (!e2 && sb) {
+            const void* su = s_object_unbox ? s_object_unbox(sb) : (const void*)((const uint8_t*)sb + 0x10);
+            Vec2 sv = *(const Vec2*)su;
+            void* sa[1] = { &sv }; void* e3 = NULL;
+            s_runtime_invoke(g_m_mat_set_tscale, nm, sa, &e3);
+        }
     }
     if (g_m_mat_get_toff && g_m_mat_set_toff) {
+        set_crash_step("clone_mat_toff");
         void* e2 = NULL;
         void* ob = s_runtime_invoke(g_m_mat_get_toff, old_mat, NULL, &e2);
-        if (!e2 && ob) { Vec2 ov = *(const Vec2*)((const uint8_t*)ob + 0x10); void* oa[1] = { &ov }; void* e3 = NULL; s_runtime_invoke(g_m_mat_set_toff, nm, oa, &e3); }
+        if (!e2 && ob) {
+            const void* ou = s_object_unbox ? s_object_unbox(ob) : (const void*)((const uint8_t*)ob + 0x10);
+            Vec2 ov = *(const Vec2*)ou;
+            void* oa[1] = { &ov }; void* e3 = NULL;
+            s_runtime_invoke(g_m_mat_set_toff, nm, oa, &e3);
+        }
     }
 
     UnityColor col = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -2457,6 +2693,16 @@ static void* find_tf_by_name_ci(void* root_tf, void* skip_tf, const char* target
     return NULL;
 }
 
+static int is_field_unity_obj_ref(void* field) {
+    if (!field || !g_k_unity_obj || !s_field_get_type || !s_class_from_type || !s_class_is_valuetype) return 0;
+    void* ft = s_field_get_type(field);
+    if (!ft) return 0;
+    void* fc = s_class_from_type(ft);
+    if (!fc) return 0;
+    if (s_class_is_valuetype(fc)) return 0;
+    if (fc == g_k_unity_obj) return 1;
+    return (s_class_is_subclass_of && s_class_is_subclass_of(fc, g_k_unity_obj, 0)) ? 1 : 0;
+}
 static int is_obj_instance_of(void* obj, void* klass) {
     if (!obj || !klass || !s_object_get_class) return 0;
     void* ok = s_object_get_class(obj);
@@ -2823,6 +3069,7 @@ static void sync_custom_animator(void* pl, void* cv) {
     if (!is_unity_obj_alive(cv_anim)) return;
 
     /* 1. Sync runtimeAnimatorController */
+    set_crash_step("sync_anim_enable");
     if (g_m_behav_set_en) {
         uint8_t on = 1; void* ea[1] = { &on }; void* e0 = NULL;
         s_runtime_invoke(g_m_behav_set_en, g_custom_anim, ea, &e0);
@@ -3253,9 +3500,12 @@ static void setup_prefab_on_cv(void* cv, void* inst, void* cv_tf, int32_t cv_lay
     apply_outfit_and_mats_to_inst(inst, ab, man, outfit_idx, sh_ambient, sh_cutoff, active_rends);
 
     if (is_unity_obj_alive(itf)) {
+        set_crash_step("setup_prefab_attach_props");
         attach_props_to_inst(cv, cv_tf, itf, inst_anim, is_human);
+        set_crash_step("setup_prefab_unhide_props");
         unhide_moved_prop_renderers();
     }
+    set_crash_step("setup_prefab_done");
 }
 
 static void format_il2cpp_exc(void* exc, char* out, int cap) {
@@ -3329,18 +3579,27 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
     }
 
     /* Hide ONLY original character body renderers (NEVER hide moveStyleProps, skateboard/BMX/inline, boostpack, spraycan, phone, or VFX!) */
+    set_crash_step("apply_prefab_cv_fields");
     void* char_obj_go = NULL;
     void* main_rend = NULL;
     void* msp_obj = NULL;
-    if (g_f_cv_char_obj) s_field_get(cv, g_f_cv_char_obj, &char_obj_go);
-    if (g_f_cv_main_rend) s_field_get(cv, g_f_cv_main_rend, &main_rend);
-    if (g_f_cv_move_style_props) s_field_get(cv, g_f_cv_move_style_props, &msp_obj);
+    if (g_f_cv_char_obj && (!s_field_get_type || is_field_unity_obj_ref(g_f_cv_char_obj))) {
+        s_field_get(cv, g_f_cv_char_obj, &char_obj_go);
+    }
+    if (g_f_cv_main_rend && is_field_unity_obj_ref(g_f_cv_main_rend)) {
+        s_field_get(cv, g_f_cv_main_rend, &main_rend);
+    }
+    /* moveStyleProps is typically a struct/plain class in BRC, NOT a UnityEngine.Object! */
+    if (g_f_cv_move_style_props && is_field_unity_obj_ref(g_f_cv_move_style_props)) {
+        s_field_get(cv, g_f_cv_move_style_props, &msp_obj);
+    }
     void* msp_tf = NULL;
     if (is_unity_obj_alive(msp_obj)) {
-        if (g_m_go_get_tf && is_obj_instance_of(msp_obj, g_k_gameobject)) {
+        set_crash_step("apply_prefab_msp_tf");
+        if (g_m_go_get_tf && g_k_gameobject && is_obj_instance_of(msp_obj, g_k_gameobject)) {
             void* et = NULL; msp_tf = s_runtime_invoke(g_m_go_get_tf, msp_obj, NULL, &et);
             if (et) msp_tf = NULL;
-        } else if (g_m_comp_get_tf) {
+        } else if (g_m_comp_get_tf && g_k_component && is_obj_instance_of(msp_obj, g_k_component)) {
             void* et = NULL; msp_tf = s_runtime_invoke(g_m_comp_get_tf, msp_obj, NULL, &et);
             if (et) msp_tf = NULL;
         }
@@ -3348,14 +3607,16 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
     int has_char_obj = is_unity_obj_alive(char_obj_go);
     void* hide_root_go = has_char_obj ? char_obj_go : cv_go;
     void* hide_root_tf = NULL;
-    if (g_m_go_get_tf) {
+    if (g_m_go_get_tf && g_k_gameobject && is_obj_instance_of(hide_root_go, g_k_gameobject)) {
         void* et = NULL; hide_root_tf = s_runtime_invoke(g_m_go_get_tf, hide_root_go, NULL, &et);
         if (et) hide_root_tf = NULL;
     }
+    set_crash_step("apply_prefab_cv_names");
     char co_nm[64], mr_nm[64];
     get_obj_name_safe(char_obj_go, co_nm, sizeof(co_nm));
     get_obj_name_safe(main_rend, mr_nm, sizeof(mr_nm));
-    diag_log("SKIN", "cv char_obj='%s'(%p) main_rend='%s'(%p) msp=%p", co_nm, char_obj_go, mr_nm, main_rend, msp_obj);
+    diag_log("SKIN", "cv char_obj='%s'(%p) main_rend='%s'(%p) msp=%p msp_ref=%d", co_nm, char_obj_go, mr_nm, main_rend, msp_obj, g_f_cv_move_style_props ? is_field_unity_obj_ref(g_f_cv_move_style_props) : 0);
+    set_crash_step("apply_prefab_hide_loop");
 
     g_orig_rend_count = 0;
     int kept_rend_count = 0;
@@ -3414,6 +3675,7 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
     }
     diag_log("SKIN", "hide_summary hidden=%d kept=%d", g_orig_rend_count, kept_rend_count);
 
+    set_crash_step("apply_prefab_instantiate");
     void* ia[1] = { prefab_asset };
     exc = NULL;
     void* inst = s_runtime_invoke(g_m_uobj_inst1, NULL, ia, &exc);
@@ -3746,6 +4008,8 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
         char rep_info[224];
         rep_info[0] = '\0';
         int rep_rc = brc_repair_bundle_file(path, rep_info, (int)sizeof(rep_info));
+        set_crash_step("apply_skin_load");
+        snprintf(g_skin_path_shadow, sizeof(g_skin_path_shadow), "%s", path);
         diag_log("SKIN", "apply path=%s sz=%lld outfit=%d repair_rc=%d (%s)",
                  path, (long long)st_b.st_size, outfit_idx, rep_rc, rep_info);
         if (stat(path, &st_b) != 0) st_b.st_size = -1;
@@ -3763,17 +4027,23 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
         {
             void* args[1] = { pstr };
             void* exc = NULL;
+            set_crash_step("apply_skin_LoadFromFile");
             void* ab = s_runtime_invoke(g_m_ab_load_file, NULL, args, &exc);
+            g_skin_diag_shadow = __atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED);
             diag_log("SKIN", "LoadFromFile -> ab=%p exc=%p sz=%lld", ab, exc, (long long)st_b.st_size);
             if (!exc && is_unity_obj_alive(ab)) {
                 __atomic_fetch_or(&g_skin_diag, 1u << 1, __ATOMIC_RELAXED);
                 if (s_gchandle_free && g_active_bundle_gc) { s_gchandle_free(g_active_bundle_gc); g_active_bundle_gc = 0; }
                 g_active_bundle = ab;
                 if (s_gchandle_new) g_active_bundle_gc = s_gchandle_new(ab, 0);
+                set_crash_step("apply_skin_find_prefab");
                 void* loaded_go = find_prefab_in_bundle(ab, prefab_n, &g_active_manifest);
                 diag_log("SKIN", "find_prefab -> go=%p prefab_n='%s'", loaded_go, prefab_n ? prefab_n : "");
                 if (is_unity_obj_alive(loaded_go)) {
+                    set_crash_step("apply_skin_apply_prefab");
                     apply_prefab_to_player_visual(pl, ab, loaded_go, &g_active_manifest, outfit_idx, rends_n);
+                    g_skin_diag_shadow = __atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED);
+                    set_crash_step("apply_skin_done");
                     diag_log("SKIN", "apply_prefab done diag=0x%x",
                              __atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED));
                 } else {
@@ -4975,6 +5245,9 @@ static int resolve_symbols(void) {
     s_object_get_class = (fn_object_get_class)dlsym(lib, "il2cpp_object_get_class");
     s_class_is_subclass_of = (fn_class_is_subclass_of)dlsym(lib, "il2cpp_class_is_subclass_of");
     s_object_unbox = (fn_object_unbox)dlsym(lib, "il2cpp_object_unbox");
+    s_field_get_type = (fn_field_get_type)dlsym(lib, "il2cpp_field_get_type");
+    s_class_from_type = (fn_class_from_type)dlsym(lib, "il2cpp_class_from_type");
+    s_class_is_valuetype = (fn_class_is_valuetype)dlsym(lib, "il2cpp_class_is_valuetype");
 
     g_syms_ok = (s_domain_get && s_thread_current && s_thread_attach && s_get_assemblies &&
                  s_asm_get_image && s_class_from_name && s_class_get_method &&
@@ -5638,4 +5911,42 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeRepairSkinBundle(
         (*env)->ReleaseStringUTFChars(env, bundlePath, cp);
     }
     return (jint)rc;
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeInstallCrashHandler(
+        JNIEnv* env, jclass cls, jstring crashPath) {
+    (void)cls;
+    const char* cp = crashPath ? (*env)->GetStringUTFChars(env, crashPath, NULL) : NULL;
+    install_native_crash_handler(cp);
+    if (cp) (*env)->ReleaseStringUTFChars(env, crashPath, cp);
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeDumpRingBuffer(
+        JNIEnv* env, jclass cls, jstring outPath) {
+    (void)cls;
+    if (!outPath) return;
+    const char* cp = (*env)->GetStringUTFChars(env, outPath, NULL);
+    if (!cp) return;
+    int fd = open(cp, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        crash_ws(fd, "\n=== NATIVE RING BUFFER ===\n");
+        crash_ws(fd, "step="); crash_ws(fd, (const char*)g_last_crash_step);
+        crash_ws(fd, " skin_diag="); crash_wu64_hex(fd, (uint64_t)g_skin_diag_shadow);
+        crash_ws(fd, "\nskin_err="); crash_ws(fd, g_skin_err_shadow);
+        crash_ws(fd, "\nskin_path="); crash_ws(fd, g_skin_path_shadow);
+        crash_ws(fd, "\n");
+        pthread_mutex_lock(&g_diag_lock);
+        int start = (g_diag_ring_head - g_diag_ring_count + DIAG_RING_LINES) % DIAG_RING_LINES;
+        for (int i = 0; i < g_diag_ring_count; i++) {
+            int idx = (start + i) % DIAG_RING_LINES;
+            crash_ws(fd, g_diag_ring[idx]);
+            crash_ws(fd, "\n");
+        }
+        pthread_mutex_unlock(&g_diag_lock);
+        fsync(fd);
+        close(fd);
+    }
+    (*env)->ReleaseStringUTFChars(env, outPath, cp);
 }

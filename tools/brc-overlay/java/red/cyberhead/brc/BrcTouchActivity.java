@@ -2,6 +2,7 @@ package red.cyberhead.brc;
 
 import android.content.DialogInterface;
 import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.Intent;
@@ -11,8 +12,10 @@ import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Process;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.InputDevice;
@@ -38,6 +41,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -147,6 +152,8 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native boolean nativeIsDiagRecording();
     private static native void nativeLogDiagEvent(String tag, String msg);
     private static native int nativeRepairSkinBundle(String bundlePath);
+    private static native void nativeInstallCrashHandler(String crashPath);
+    private static native void nativeDumpRingBuffer(String outPath);
 
     private TouchControlsView touchOverlay;
 
@@ -184,6 +191,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     protected void onCreate(Bundle savedInstanceState) {
         createdAtMs = SystemClock.uptimeMillis();
         super.onCreate(savedInstanceState);
+        installCrashHandlers();
         installUnityTouchScaler();
         touchOverlay = new TouchControlsView(this);
         getWindow().addContentView(
@@ -1162,10 +1170,124 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private Thread diagLogcatThread = null;
     private OutputStreamWriter diagFallbackWriter = null;
 
+    private static boolean crashHandlerInstalled = false;
+
     File getDiagLogsDir() {
         File d = new File(getModsRoot(), "logs");
         if (!d.exists()) d.mkdirs();
         return d;
+    }
+
+    private File getPendingCrashFile() {
+        return new File(getDiagLogsDir(), "brc-crash-last.log");
+    }
+
+    private boolean saveFileToDownloads(File src, String displayName) {
+        if (src == null || !src.isFile() || src.length() <= 0L) return false;
+        if (Build.VERSION.SDK_INT >= 29) {
+            Uri inserted = null;
+            try {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                inserted = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (inserted != null) {
+                    try (InputStream is = new FileInputStream(src);
+                         OutputStream os = getContentResolver().openOutputStream(inserted)) {
+                        if (os == null) throw new RuntimeException("os null");
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                        os.flush();
+                    }
+                    cv.clear();
+                    cv.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    getContentResolver().update(inserted, cv, null, null);
+                    return true;
+                }
+            } catch (Throwable ignored) {
+                if (inserted != null) {
+                    try { getContentResolver().delete(inserted, null, null); } catch (Throwable ignored2) { }
+                }
+            }
+        }
+        try {
+            File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (!dl.exists()) dl.mkdirs();
+            File dst = new File(dl, displayName);
+            try (InputStream is = new FileInputStream(src);
+                 OutputStream os = new FileOutputStream(dst)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                os.flush();
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void installCrashHandlers() {
+        final File pending = getPendingCrashFile();
+        if (pending.isFile() && pending.length() > 0L) {
+            String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date(pending.lastModified() > 0L ? pending.lastModified() : System.currentTimeMillis()));
+            final String outName = "brc-crash-" + ts + ".log";
+            File archived = new File(getDiagLogsDir(), outName);
+            boolean savedDl = saveFileToDownloads(pending, outName);
+            if (savedDl) {
+                try {
+                    if (archived.exists()) archived.delete();
+                    pending.renameTo(archived);
+                    lastDiagLogFile = archived;
+                } catch (Throwable ignored) {
+                    lastDiagLogFile = pending;
+                }
+                final String msg = tr("Лог вылета сохранён в Download: ", "Crash log saved to Download: ") + outName;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        try { Toast.makeText(BrcTouchActivity.this, msg, Toast.LENGTH_LONG).show(); } catch (Throwable ignored) { }
+                    }
+                });
+            } else {
+                lastDiagLogFile = pending;
+            }
+        }
+        if (nativeLoaded) {
+            try { nativeInstallCrashHandler(pending.getAbsolutePath()); } catch (Throwable ignored) { }
+        }
+        if (crashHandlerInstalled) return;
+        crashHandlerInstalled = true;
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override public void uncaughtException(Thread t, Throwable e) {
+                try {
+                    String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+                    String outName = "brc-crash-" + ts + ".log";
+                    File f = getPendingCrashFile();
+                    StringWriter sw = new StringWriter();
+                    PrintWriter pw = new PrintWriter(sw);
+                    pw.println("=== BRC JAVA CRASH ===");
+                    pw.println("thread=" + (t != null ? t.getName() : "?"));
+                    pw.println("device=" + Build.MANUFACTURER + " " + Build.MODEL + " android=" + Build.VERSION.RELEASE + " sdk=" + Build.VERSION.SDK_INT);
+                    pw.println("activeSkin=" + getActiveSkinPath());
+                    pw.println("skinDiag=" + getSkinDiag() + " skinErr=" + getSkinError());
+                    if (e != null) e.printStackTrace(pw);
+                    pw.flush();
+                    try (OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(f, false), "UTF-8")) {
+                        w.write(sw.toString());
+                        w.flush();
+                    }
+                    if (nativeLoaded) {
+                        try { nativeDumpRingBuffer(f.getAbsolutePath()); } catch (Throwable ignored2) { }
+                    }
+                    saveFileToDownloads(f, outName);
+                } catch (Throwable ignored) { }
+                if (prev != null) prev.uncaughtException(t, e);
+            }
+        });
     }
 
     boolean isDiagRecording() { return diagRecording; }
