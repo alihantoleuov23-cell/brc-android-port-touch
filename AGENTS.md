@@ -112,6 +112,9 @@
       - Upstream keeps `boostpackTrail(Clone)` and `boostPos` inside `jetpack <- jetpackPos` on the spine bone — verified on-device that skateboard orientation/grinding and back VFX position now match original BRC/CrewBoom (`[PROP_WATCH]` native at `ws=(1.00,1.00,1.00)`).
       - `cbb_convert.c`'s `CharacterOutfitRenderer` layout (`Material[]`, `bool[]`) matches upstream CrewBoom (`cd_scan_hit ... outfits=4` works universally).
     - Fixed `clone_mat_android_ex()` in `brc_overlay.c` universally for all CrewBoom skins: resolve `Shader.get_isSupported`, keep `old_mat` verbatim ONLY when `osh` is literally BRC's pre-resolved `sh_ambient`/`sh_cutoff` pointer and supported, fix `use_cutoff_branch` when `sh_cutoff == sh_ambient` so `Reptile/Ambient Character` properties (`Light=1`, `_Emission`, solid-tex fallback) are always applied, and log `[MAT_CLONE]` (capped at 16 per outfit apply).
+  - **2026-12-19 (incremental CrewBoom parity on top of `5f052aa`)**:
+    - Added `is_shader_supported_safe()` + one-time `[SHADERS]` dump + automatic supported `cutoff`/`cutout`/`alphatest` shader discovery in `find_cutout_shader()`.
+    - Added `canBlink` / `freestyleAnim` / `bounceAnim` parsing to `SkinManifest`, applied & restored `CharacterVisual.canBlink` (`BlinkPatch`), implemented `skateOffsetL` / `skateOffsetR` onto `skateLeft(Clone)` / `skateRight(Clone)` (`InlineSkatesTransformPatch`), and added one-time `[CB_API]` probe for `GetCharacterFreestyleAnim`, `GetCharacterBounceAnim`, `GraffitiArt`, `AudioManager`, and `SfxCollection`.
 
 ## Verified BRC / CrewBoom Runtime Facts (Device: Xiaomi M2007J3SG, Android 12, SDK 31)
 - **`CharacterVisual.moveStyleProps`** is NOT a `UnityEngine.Object` (`msp_ref=0`). Always gate `s_field_get` + `Component`/`GameObject` calls with `is_field_unity_obj_ref()`.
