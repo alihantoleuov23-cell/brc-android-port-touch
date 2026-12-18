@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
@@ -27,6 +28,9 @@ import android.widget.Toast;
 import com.unity3d.player.UnityPlayerActivity;
 
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -86,6 +90,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static final int REQ_MOD_IMPORT = 0x5A03;
     private static final int REQ_MUSIC_IMPORT = 0x5A04;
     private static final int REQ_SKIN_IMPORT = 0x5A05;
+    private static final int REQ_DIAG_EXPORT = 0x5A06;
     private static final boolean DEFAULT_EXTERNAL_FILES = false;
 
     static boolean nativeLoaded = false;
@@ -136,6 +141,10 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native String nativeGetSkinError();
     private static native String nativeConvertCbb(String inPath, String outDir);
     private static native void nativeClearSkin();
+    private static native void nativeSetDiagRecording(boolean enabled, String logPath);
+    private static native boolean nativeIsDiagRecording();
+    private static native void nativeLogDiagEvent(String tag, String msg);
+    private static native int nativeRepairSkinBundle(String bundlePath);
 
     private TouchControlsView touchOverlay;
 
@@ -355,6 +364,12 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             }
             return;
         }
+        if (requestCode == REQ_DIAG_EXPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                handleDiagExport(data.getData());
+            }
+            return;
+        }
         super.onActivityResult(requestCode, resultCode, data);
     }
 
@@ -482,6 +497,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     }
 
     void restartGame() {
+        stopDiagRecording(false);
         try {
             Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (launch != null) {
@@ -828,6 +844,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         si.selectedOutfit = oi;
         saveOutfitToManifest(si, oi);
         setActiveSkinPath(si.file.getAbsolutePath());
+        diagLog("SKIN_UI", "activate label=" + si.label + " path=" + si.file.getAbsolutePath() + " sz=" + si.file.length() + " char=" + si.targetChar + " outfit=" + oi + " style=" + applyDefaultStyle + " pf=" + si.prefabName + " ready=" + isBridgeReady());
         if (!isBridgeReady()) return;
         try {
             int ms = (applyDefaultStyle && si.defaultMovestyle >= 0 && si.defaultMovestyle <= 4) ? si.defaultMovestyle : -1;
@@ -862,6 +879,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     void clearCustomSkin() {
         setActiveSkinPath("");
+        diagLog("SKIN_UI", "clearCustomSkin");
         if (!isBridgeReady()) return;
         try {
             nativeClearSkin();
@@ -991,6 +1009,222 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         File d = new File(getModsRoot(), "packs");
         if (!d.exists()) d.mkdirs();
         return d;
+    }
+
+    // --- Blackbox Diagnostic Recorder (logcat + native IL2CPP + CBB + UI events) ---
+    private final Object diagLock = new Object();
+    private volatile boolean diagRecording = false;
+    private File diagLogFile = null;
+    private File lastDiagLogFile = null;
+    private java.lang.Process diagLogcatProc = null;
+    private Thread diagLogcatThread = null;
+    private OutputStreamWriter diagFallbackWriter = null;
+
+    File getDiagLogsDir() {
+        File d = new File(getModsRoot(), "logs");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    boolean isDiagRecording() { return diagRecording; }
+
+    File getLastDiagLogFile() {
+        return (diagRecording && diagLogFile != null) ? diagLogFile : lastDiagLogFile;
+    }
+
+    void diagLog(String tag, String msg) {
+        if (nativeLoaded) {
+            try {
+                nativeLogDiagEvent(tag == null ? "UI" : tag, msg == null ? "" : msg);
+                return;
+            } catch (Throwable ignored) { }
+        }
+        synchronized (diagLock) {
+            if (diagFallbackWriter != null) {
+                try {
+                    String ts = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date());
+                    diagFallbackWriter.write("[" + ts + "] [" + (tag == null ? "UI" : tag) + "] " + (msg == null ? "" : msg) + "\n");
+                    diagFallbackWriter.flush();
+                } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    void toggleDiagRecording() {
+        if (diagRecording) stopDiagRecording(true);
+        else startDiagRecording();
+        if (touchOverlay != null) touchOverlay.invalidate();
+    }
+
+    void startDiagRecording() {
+        synchronized (diagLock) {
+            if (diagRecording) return;
+            String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+            File f = new File(getDiagLogsDir(), "brc-diag-" + ts + ".log");
+            diagLogFile = f;
+            lastDiagLogFile = f;
+            diagRecording = true;
+            if (nativeLoaded) {
+                try { nativeSetDiagRecording(true, f.getAbsolutePath()); }
+                catch (Throwable t) { nativeLoadError = String.valueOf(t); }
+            } else {
+                try { diagFallbackWriter = new OutputStreamWriter(new FileOutputStream(f, true), "UTF-8"); }
+                catch (Throwable ignored) { }
+            }
+        }
+        final int pid = Process.myPid();
+        diagLog("SYS", "device=" + Build.MANUFACTURER + " " + Build.MODEL
+            + " android=" + Build.VERSION.RELEASE + " sdk=" + Build.VERSION.SDK_INT
+            + " pid=" + pid + " nativeLoaded=" + nativeLoaded
+            + " nativeErr=" + (nativeLoadError == null ? "" : nativeLoadError)
+            + " bridgeReady=" + isBridgeReady()
+            + " activeSkin=" + getActiveSkinPath());
+        try {
+            List<SkinItem> sk = listSkinItems();
+            diagLog("SYS", "skinsCount=" + sk.size() + " skinDiag=" + getSkinDiag() + " skinErr=" + getSkinError());
+            for (int i = 0; i < sk.size() && i < 20; i++) {
+                SkinItem s = sk.get(i);
+                diagLog("SKIN_LIST", "#" + i + " label=" + s.label
+                    + " file=" + (s.file != null ? s.file.getAbsolutePath() : "null")
+                    + " sz=" + (s.file != null ? s.file.length() : -1)
+                    + " targetChar=" + s.targetChar + " outfit=" + s.selectedOutfit
+                    + " pf=" + s.prefabName + " ver=" + s.manifestVer);
+            }
+        } catch (Throwable t) {
+            diagLog("SYS", "skin list err=" + t.getMessage());
+        }
+        final Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    java.lang.Process dump = Runtime.getRuntime().exec(new String[] { "logcat", "-d", "-v", "threadtime", "--pid=" + pid });
+                    BufferedReader br = new BufferedReader(new InputStreamReader(dump.getInputStream()));
+                    ArrayList<String> tail = new ArrayList<>();
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        tail.add(line);
+                        if (tail.size() > 220) tail.remove(0);
+                    }
+                    br.close();
+                    dump.destroy();
+                    for (int i = 0; i < tail.size() && diagRecording; i++) diagLog("LOGCAT_PRE", tail.get(i));
+                } catch (Throwable ignored) { }
+
+                String[][] cmds = new String[][] {
+                    new String[] { "logcat", "-v", "threadtime", "--pid=" + pid },
+                    new String[] { "logcat", "-v", "threadtime", "-s", "Unity:V", "brcoverlay:V", "AndroidRuntime:V", "DEBUG:V", "CRASHDUMP:V" }
+                };
+                for (int ci = 0; ci < cmds.length && diagRecording; ci++) {
+                    java.lang.Process p = null;
+                    int readCount = 0;
+                    try {
+                        p = Runtime.getRuntime().exec(cmds[ci]);
+                        synchronized (diagLock) {
+                            if (!diagRecording) { p.destroy(); return; }
+                            diagLogcatProc = p;
+                        }
+                        BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                        String line;
+                        while (diagRecording && (line = br.readLine()) != null) {
+                            readCount++;
+                            diagLog("LOGCAT", line);
+                        }
+                        br.close();
+                    } catch (Throwable ex) {
+                        if (diagRecording) diagLog("REC", "logcat err: " + ex.getMessage());
+                    } finally {
+                        if (p != null) { try { p.destroy(); } catch (Throwable ignored) { } }
+                        synchronized (diagLock) { if (diagLogcatProc == p) diagLogcatProc = null; }
+                    }
+                    if (readCount > 0 || !diagRecording) break;
+                }
+            }
+        }, "brc-diag-logcat");
+        t.setDaemon(true);
+        diagLogcatThread = t;
+        t.start();
+        Toast.makeText(this, tr("● Запись лога начата", "● Diagnostic recording started"), Toast.LENGTH_SHORT).show();
+    }
+
+    void stopDiagRecording(final boolean offerExport) {
+        final File saved;
+        java.lang.Process p;
+        synchronized (diagLock) {
+            if (!diagRecording) return;
+            diagRecording = false;
+            p = diagLogcatProc;
+            diagLogcatProc = null;
+            saved = diagLogFile;
+        }
+        if (p != null) { try { p.destroy(); } catch (Throwable ignored) { } }
+        if (nativeLoaded) {
+            try {
+                diagLog("REC", "stopped by user; skinDiag=" + getSkinDiag() + " skinErr=" + getSkinError());
+                nativeSetDiagRecording(false, null);
+            } catch (Throwable ignored) { }
+        }
+        synchronized (diagLock) {
+            if (diagFallbackWriter != null) {
+                try { diagFallbackWriter.flush(); diagFallbackWriter.close(); } catch (Throwable ignored) { }
+                diagFallbackWriter = null;
+            }
+        }
+        if (offerExport && saved != null) {
+            final long szKb = Math.max(1L, saved.length() / 1024L);
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    if (touchOverlay != null) touchOverlay.invalidate();
+                    new M3Ui.M3DialogBuilder(BrcTouchActivity.this)
+                        .setTitle(tr("Запись лога остановлена", "Diagnostic Log Saved"))
+                        .setMessage(tr(
+                            "Файл записан (" + szKb + " КБ):\n" + saved.getAbsolutePath() + "\n\nСохранить копию в выбранную папку?",
+                            "Saved (" + szKb + " KB):\n" + saved.getAbsolutePath() + "\n\nExport a copy to share?"
+                        ))
+                        .setPositiveButton(tr("Сохранить .log", "Export .log"), new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) { launchDiagExport(); }
+                        })
+                        .setNegativeButton(tr("Закрыть", "Close"), null)
+                        .show();
+                }
+            });
+        }
+    }
+
+    void launchDiagExport() {
+        File f = getLastDiagLogFile();
+        if (f == null || !f.isFile()) {
+            Toast.makeText(this, tr("Лог ещё не записан. Нажмите REC для записи.", "No diagnostic log yet. Tap REC to record."), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, f.getName());
+        try { startActivityForResult(intent, REQ_DIAG_EXPORT); }
+        catch (Throwable t) { Toast.makeText(this, tr("Не удалось открыть сохранение: ", "Export picker failed: ") + t.getMessage(), Toast.LENGTH_LONG).show(); }
+    }
+
+    private void handleDiagExport(Uri uri) {
+        File src = getLastDiagLogFile();
+        if (src == null || !src.isFile()) {
+            Toast.makeText(this, tr("Файл лога не найден", "Log file not found"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try (InputStream is = new FileInputStream(src); OutputStream os = getContentResolver().openOutputStream(uri)) {
+            if (os == null) throw new RuntimeException("output stream null");
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+            os.flush();
+            Toast.makeText(this, tr("Лог сохранён: ", "Log exported: ") + src.getName(), Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, tr("Ошибка сохранения лога: ", "Log export failed: ") + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopDiagRecording(false);
+        super.onDestroy();
     }
 
     private File getSkinsDir() {
@@ -1588,6 +1822,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                                 File packDir = new File(skinsDir, cStem);
                                 packDir.mkdirs();
                                 String err = nativeLoaded ? nativeConvertCbb(cf.getAbsolutePath(), packDir.getAbsolutePath()) : "native library not loaded";
+                                diagLog("SKIN_UI", "convert zip cbb=" + cName + " err=" + (err == null ? "OK" : err));
                                 if (err == null) {
                                     saveTargetCharToManifest(packDir, charToReplace);
                                     SkinItem si = buildSkinItemFromPackDir(packDir);
@@ -1609,6 +1844,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                                 writeStreamAtomic(is, tmpCbb);
                             }
                             String err = nativeLoaded ? nativeConvertCbb(tmpCbb.getAbsolutePath(), packDir.getAbsolutePath()) : "native library not loaded";
+                            diagLog("SKIN_UI", "convert cbb=" + base + " err=" + (err == null ? "OK" : err));
                             tmpCbb.delete();
                             if (err == null) {
                                 String rawStem = base.substring(0, base.length() - 4).toLowerCase(Locale.US);

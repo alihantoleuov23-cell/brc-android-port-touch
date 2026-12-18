@@ -197,6 +197,10 @@ private final Paint btnBgPaint=new Paint(Paint.ANTI_ALIAS_FLAG),btnActivePaint=n
 private final Paint badgeBgPaint=new Paint(Paint.ANTI_ALIAS_FLAG),badgeTextPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF padToggleRect = new RectF();
+    private final RectF recBtnRect = new RectF();
+    private final Paint recBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint recStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint recTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF skipBtnRect = new RectF();
     private final RectF editToggleRect = new RectF();
     private final RectF addBtnRect = new RectF();
@@ -459,6 +463,13 @@ private String cachedFpsStr="-- FPS",cachedRamStr=" | RAM --";
         padTextPaint.setColor(0x7AF3EFF8);
         padTextPaint.setTypeface(M3Ui.TF_BOLD);
         padTextPaint.setTextAlign(Paint.Align.CENTER);
+        recBgPaint.setColor(0xCC54262B);
+        recBgPaint.setStyle(Paint.Style.FILL);
+        recStrokePaint.setColor(0xFFFF6B6B);
+        recStrokePaint.setStyle(Paint.Style.STROKE);
+        recTextPaint.setColor(0xFFFFD6D6);
+        recTextPaint.setTypeface(M3Ui.TF_BOLD);
+        recTextPaint.setTextAlign(Paint.Align.CENTER);
         initBtnPaints();
     }
 private void initBtnPaints(){
@@ -641,6 +652,8 @@ btnStrokePaint.setStrokeWidth(strokePaint.getStrokeWidth());btnKnobRingPaint.set
         textPaint.setTextSize(unit * 0.23f);
         topTextActivePaint.setTextSize(unit * 0.23f);
         padTextPaint.setTextSize(unit * 0.22f);
+        recTextPaint.setTextSize(unit * 0.22f);
+        recStrokePaint.setStrokeWidth(Math.max(2f, unit * 0.028f));
         hudTextPaint.setTextSize(unit * 0.22f);
         hudFpsPaint.setTextSize(unit * 0.22f);
 Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hfm.descent)*0.5f;applyBtnStyle();updateHudCache(true);
@@ -649,6 +662,7 @@ Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hf
         float cx = w * 0.5f;
         float padLeft = unit * 0.18f;
         padToggleRect.set(padLeft, top, padLeft + bw, top + bh);
+        recBtnRect.set(padToggleRect.right + gap, top, padToggleRect.right + gap + unit * 0.88f, top + bh);
         editToggleRect.set(cx - bw * 0.5f, top, cx + bw * 0.5f, top + bh);
 
         resBtnRect.set(editToggleRect.left - bw - gap, top, editToggleRect.left - gap, top + bh);
@@ -1020,6 +1034,14 @@ Paint.FontMetrics hfm=hudTextPaint.getFontMetrics();cachedHudOff=-(hfm.ascent+hf
         String padLabel = !controlsVisible ? "PAD OFF" : (gamepadAutoHidden ? "PAD GP" : "PAD");
         drawCenteredText(canvas, padLabel, padToggleRect.centerX(), padToggleRect.centerY(), padTextPaint);
 
+        if (!editMode) {
+            boolean recOn = activity.isDiagRecording();
+            float recR = recBtnRect.height() * 0.5f;
+            canvas.drawRoundRect(recBtnRect, recR, recR, recOn ? recBgPaint : bgPaint);
+            canvas.drawRoundRect(recBtnRect, recR, recR, recOn ? recStrokePaint : strokePaint);
+            drawCenteredText(canvas, recOn ? "● REC" : "REC", recBtnRect.centerX(), recBtnRect.centerY(), recOn ? recTextPaint : textPaint);
+        }
+
         if (editMode || (controlsVisible || uiState == BrcTouchActivity.UI_STATE_MENU)) {
             drawTopPill(canvas, editToggleRect, editMode ? "DONE" : "EDIT", editMode, editMode);
         }
@@ -1192,6 +1214,15 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                     }
                     syncVirtualMode();
                     updateFpsLoop();
+                    invalidate();
+                }
+                return true;
+            }
+
+            if (!editMode && recBtnRect.contains(x, y)) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    vibrateBtn(vibeStrength);
+                    activity.toggleDiagRecording();
                     invalidate();
                 }
                 return true;
@@ -1645,6 +1676,37 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         topBtns.addView(rstSkinBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         layout.addView(topBtns);
 
+        LinearLayout diagRow = new LinearLayout(activity);
+        diagRow.setOrientation(LinearLayout.HORIZONTAL);
+        diagRow.setLayoutParams(M3Ui.matchWrap(0, M3Ui.dp(activity, 10)));
+        final boolean recNow = activity.isDiagRecording();
+        TextView recToggleBtn = M3Ui.pillButton(
+            activity,
+            recNow ? tr("■ Стоп лог (идёт запись)", "■ Stop Log (recording)") : tr("● Запись лога (REC)", "● Record Log (REC)"),
+            recNow ? M3Ui.BTN_DANGER : M3Ui.BTN_TONAL,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    activity.toggleDiagRecording();
+                    if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                    showCharacterSkinDialog();
+                }
+            }
+        );
+        LinearLayout.LayoutParams dl1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f);
+        dl1.setMargins(0, 0, M3Ui.dp(activity, 8), 0);
+        diagRow.addView(recToggleBtn, dl1);
+
+        TextView expLogBtn = M3Ui.pillButton(
+            activity,
+            tr("Экспорт .log", "Export .log"),
+            M3Ui.BTN_OUTLINED,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { activity.launchDiagExport(); }
+            }
+        );
+        diagRow.addView(expLogBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        layout.addView(diagRow);
+
         if (skins.isEmpty()) {
             LinearLayout emptyCard = M3Ui.card(activity);
             emptyCard.addView(M3Ui.captionText(activity, tr("Нет импортированных CrewBoom-скинов. Нажмите «+ Импорт (.cbb/.zip)».", "No CrewBoom skins imported. Tap \"+ Import (.cbb/.zip)\".")));
@@ -1894,6 +1956,17 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             ".cbb / 3D / PNG",
             String.valueOf(sCount),
             new View.OnClickListener() { @Override public void onClick(View v) { showCharacterSkinDialog(); } }
+        ));
+
+        boolean recTileOn = activity.isDiagRecording();
+        layout.addView(M3Ui.categoryTile(
+            activity,
+            tr("Чёрный ящик (запись лога)", "Blackbox Diagnostic Log"),
+            tr("logcat + IL2CPP + конвертер + скины", "logcat + IL2CPP + converter + skins"),
+            recTileOn ? "REC" : "OFF",
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { activity.toggleDiagRecording(); }
+            }
         ));
 
         layout.addView(M3Ui.sectionHeader(activity, tr("Живые моды (без перезапуска)", "Live Mods (no restart needed)")));

@@ -8,6 +8,22 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <stdarg.h>
+
+#define BRC_UNITY_VERSION "2021.3.27f1"
+#define BRC_TARGET_PLATFORM 13u
+
+static brc_diag_log_fn g_cbb_diag_fn = NULL;
+void brc_cbb_set_diag_logger(brc_diag_log_fn fn){ g_cbb_diag_fn = fn; }
+static void cbb_log(const char* fmt, ...){
+ if(!g_cbb_diag_fn) return;
+ char buf[512];
+ va_list ap;
+ va_start(ap, fmt);
+ vsnprintf(buf, sizeof(buf), fmt, ap);
+ va_end(ap);
+ g_cbb_diag_fn("CBB", buf);
+}
 
 static inline uint16_t rd16b(const uint8_t* p){return (uint16_t)((p[0]<<8)|p[1]);}
 static inline uint16_t rd16l(const uint8_t* p){return (uint16_t)(p[0]|(p[1]<<8));}
@@ -475,7 +491,7 @@ static int pack_unityfs(const char* opath,const char* uv,UfsNode* ns,size_t ncnt
  size_t bc=bi.len+256u;uint8_t* bco=malloc(bc);size_t bcz=bco?lz4_enc(bi.d,bi.len,bco,bc):0;
  uint32_t fl=0x43u;const uint8_t* bo=bco;if(!bcz||bcz>=bi.len){bo=bi.d;bcz=bi.len;fl=0x40u;}
  BB hd={0};bb_add(&hd,"UnityFS\0",8);bb32b(&hd,6u);bb_add(&hd,"5.x.x\0",6);
- const char* v=uv[0]?uv:"2021.3.27f1";bb_add(&hd,v,strlen(v)+1u);size_t hm=hd.len;
+ const char* v=BRC_UNITY_VERSION;(void)uv;bb_add(&hd,v,strlen(v)+1u);size_t hm=hd.len;
  bb64b(&hd,0);bb32b(&hd,(uint32_t)bcz);bb32b(&hd,(uint32_t)bi.len);bb32b(&hd,fl);
  wr64b(hd.d+hm,(uint64_t)hd.len+(uint64_t)bcz+(uint64_t)blk.len);
  FILE* fp=fopen(opath,"wb");if(!fp){free(hd.d);free(bi.d);free(bco);free(blk.d);return -1;}
@@ -497,35 +513,167 @@ static const uint8_t* find_ress(UfsNode* ns,size_t n,size_t* sz){
  *sz=0;return NULL;
 }
 
-static int cab_meta(uint8_t* d,size_t sz,uint64_t* doff,int32_t** tcls,int32_t* ocnt,size_t* otoff){
- if(sz<64u||rd32b(d+8)<22u||d[16]!=0)return -1;
- uint64_t df=rd64b(d+32);if(df>=sz)return -1;
- size_t p=48u;while(p<df&&d[p])p++;p++;if(p+5u>df)return -1;
- wr32l(d+p,13u);p+=4u;uint8_t tt=d[p++];if(p+4u>df)return -1;
- int32_t tc=rdi32l(d+p);p+=4u;if(tc<=0||tc>20000)return -1;
+typedef struct{
+ uint32_t ver;
+ char sf_uv[64];
+ uint32_t tp;
+ uint8_t tt;
+ int32_t tc;
+ int32_t oc;
+ uint64_t df;
+ size_t meta_end;
+ size_t types_off;
+ size_t ot;
+ int ot_aligned;
+}CabInfo;
+
+static int cab_inspect_info(const uint8_t* d,size_t sz,CabInfo* ci,int32_t** out_tcls){
+ memset(ci,0,sizeof(*ci));
+ if(out_tcls)*out_tcls=NULL;
+ if(sz<64u||d[16]!=0)return -1;
+ uint32_t ver=rd32b(d+8u);
+ if(ver<22u)return -1;
+ uint32_t msz=rd32b(d+20u);
+ uint64_t df=rd64b(d+32u);
+ if(df<48u||df>=sz)return -1;
+ size_t meta_end=(size_t)df;
+ if(msz>0u&&48u+(size_t)msz<=df)meta_end=48u+(size_t)msz;
+ size_t p=48u,us=p;
+ while(p<df&&d[p])p++;
+ if(p>=df)return -1;
+ size_t ul=p-us;if(ul>=sizeof(ci->sf_uv))ul=sizeof(ci->sf_uv)-1u;
+ memcpy(ci->sf_uv,d+us,ul);ci->sf_uv[ul]='\0';
+ p++;
+ if(p+5u>df)return -1;
+ uint32_t tp=rd32l(d+p);p+=4u;
+ uint8_t tt=d[p++];
+ if(p+4u>df)return -1;
+ int32_t tc=rdi32l(d+p);p+=4u;
+ if(tc<=0||tc>20000)return -1;
+ size_t types_off=p;
  int32_t* cl=calloc((size_t)tc,4);if(!cl)return -1;
  for(int32_t i=0;i<tc;i++){
   if(p+7u>df){free(cl);return -1;}
-  int32_t cid=rdi32l(d+p);p+=5u;int16_t si=(int16_t)rd16l(d+p);p+=2u;cl[i]=cid;
+  int32_t cid=rdi32l(d+p);p+=5u;
+  int16_t si=(int16_t)rd16l(d+p);p+=2u;
+  cl[i]=cid;
   if(si>=0||cid==114)p+=16u;
   p+=16u;
-  if(tt){if(p+8u>df){free(cl);return -1;}p+=8u+(size_t)rd32l(d+p)*32u+(size_t)rd32l(d+p+4u);if(p+4u>df){free(cl);return -1;}p+=4u+(size_t)rd32l(d+p)*4u;}
+  if(tt){
+   if(p+8u>df){free(cl);return -1;}
+   uint32_t nc=rd32l(d+p),sbs=rd32l(d+p+4u);
+   p+=8u+(size_t)nc*32u+(size_t)sbs;
+   if(p+4u>df){free(cl);return -1;}
+   uint32_t dc=rd32l(d+p);
+   p+=4u+(size_t)dc*4u;
+  }
   if(p>df){free(cl);return -1;}
  }
  if(p+4u>df){free(cl);return -1;}
- int32_t oc=rdi32l(d+p);p+=4u;if(oc<=0||oc>500000){free(cl);return -1;}
- size_t cd[2]={p,aln4(p)},ot=(size_t)-1;
+ int32_t oc=rdi32l(d+p);p+=4u;
+ if(oc<=0||oc>500000){free(cl);return -1;}
+ size_t cd[2]={aln4(p),p},ot=(size_t)-1;
+ int ot_al=1;
  for(int c=0;c<2;c++){
   size_t q=cd[c];if(q+(size_t)oc*24u>df)continue;
   int ok=1,ck=oc<8?oc:8;
   for(int k=0;k<ck;k++){
-   int64_t bs=rdi64l(d+q+(size_t)k*24u+8u);uint32_t bz=rd32l(d+q+(size_t)k*24u+16u);int32_t ti=rdi32l(d+q+(size_t)k*24u+20u);
+   int64_t bs=rdi64l(d+q+(size_t)k*24u+8u);
+   uint32_t bz=rd32l(d+q+(size_t)k*24u+16u);
+   int32_t ti=rdi32l(d+q+(size_t)k*24u+20u);
    if(bs<0||!bz||ti<0||ti>=tc||df+(uint64_t)bs+bz>sz){ok=0;break;}
   }
-  if(ok){ot=q;break;}
+  if(ok){ot=q;ot_al=(q==aln4(p));break;}
  }
  if(ot==(size_t)-1){free(cl);return -1;}
- *doff=df;*tcls=cl;*ocnt=oc;*otoff=ot;return 0;
+ if(meta_end<ot+(size_t)oc*24u)meta_end=(size_t)df;
+ ci->ver=ver;ci->tp=tp;ci->tt=tt;ci->tc=tc;ci->oc=oc;
+ ci->df=df;ci->meta_end=meta_end;ci->types_off=types_off;ci->ot=ot;ci->ot_aligned=ot_al;
+ if(out_tcls)*out_tcls=cl;else free(cl);
+ return 0;
+}
+
+static int cab_needs_android_rewrite(const uint8_t* d,size_t sz,CabInfo* out_ci){
+ CabInfo ci;
+ if(cab_inspect_info(d,sz,&ci,NULL)!=0)return -1;
+ if(out_ci)*out_ci=ci;
+ if(strcmp(ci.sf_uv,BRC_UNITY_VERSION)!=0)return 1;
+ if(ci.tp!=BRC_TARGET_PLATFORM)return 1;
+ if(ci.tt==0)return 1;
+ return 0;
+}
+
+static void bb_emit_dummy_typetree(BB* m){
+ static const char strbuf[12]="Object\0Base\0";
+ bb32l(m,1u);
+ bb32l(m,(uint32_t)sizeof(strbuf));
+ uint8_t node[32];
+ memset(node,0,sizeof(node));
+ wr16l(node+0u,2u);
+ wr32l(node+4u,0u);
+ wr32l(node+8u,7u);
+ wr32l(node+12u,0xFFFFFFFFu);
+ bb_add(m,node,sizeof(node));
+ bb_add(m,strbuf,sizeof(strbuf));
+ bb32l(m,0u);
+}
+
+static int cab_rebuild_for_android(const uint8_t* orig_d,size_t orig_sz,const CabInfo* ci,
+                                   const uint8_t* new_objs_table,const uint8_t* data_ptr,size_t data_len,
+                                   uint8_t** out_buf,size_t* out_sz){
+ BB m={0};
+ if(bb_add(&m,orig_d,48u)!=0)return -1;
+ bb_add(&m,BRC_UNITY_VERSION,strlen(BRC_UNITY_VERSION)+1u);
+ bb32l(&m,BRC_TARGET_PLATFORM);
+ bb8(&m,1u);
+ bb32l(&m,(uint32_t)ci->tc);
+ size_t p=ci->types_off;
+ for(int32_t i=0;i<ci->tc;i++){
+  size_t tstart=p;
+  if(p+7u>ci->df){free(m.d);return -1;}
+  int32_t cid=rdi32l(orig_d+p);p+=5u;
+  int16_t si=(int16_t)rd16l(orig_d+p);p+=2u;
+  if(si>=0||cid==114)p+=16u;
+  p+=16u;
+  if(ci->tt){
+   if(p+8u>ci->df){free(m.d);return -1;}
+   uint32_t nc=rd32l(orig_d+p),sbs=rd32l(orig_d+p+4u);
+   p+=8u+(size_t)nc*32u+(size_t)sbs;
+   if(p+4u>ci->df){free(m.d);return -1;}
+   uint32_t dc=rd32l(orig_d+p);
+   p+=4u+(size_t)dc*4u;
+   if(p>ci->df){free(m.d);return -1;}
+   bb_add(&m,orig_d+tstart,p-tstart);
+  }else{
+   if(p>ci->df){free(m.d);return -1;}
+   bb_add(&m,orig_d+tstart,p-tstart);
+   bb_emit_dummy_typetree(&m);
+  }
+ }
+ bb32l(&m,(uint32_t)ci->oc);
+ if(ci->ot_aligned){
+  size_t ap=aln4(m.len);
+  if(ap>m.len)bb_add(&m,NULL,ap-m.len);
+ }
+ bb_add(&m,new_objs_table,(size_t)ci->oc*24u);
+ size_t tail_off=ci->ot+(size_t)ci->oc*24u;
+ if(ci->meta_end>tail_off&&ci->meta_end<=orig_sz){
+  bb_add(&m,orig_d+tail_off,ci->meta_end-tail_off);
+ }
+ size_t new_df=aln16(m.len);
+ if(new_df>m.len)bb_add(&m,NULL,new_df-m.len);
+ size_t fcs=new_df+data_len;
+ uint8_t* fc=malloc(fcs);
+ if(!fc){free(m.d);return -1;}
+ memcpy(fc,m.d,new_df);
+ free(m.d);
+ if(data_len)memcpy(fc+new_df,data_ptr,data_len);
+ wr32b(fc+0u,0u);wr32b(fc+4u,0u);wr32b(fc+8u,ci->ver);wr32b(fc+12u,0u);
+ wr32b(fc+20u,(uint32_t)(new_df-48u));
+ wr64b(fc+24u,(uint64_t)fcs);
+ wr64b(fc+32u,(uint64_t)new_df);
+ *out_buf=fc;*out_sz=fcs;
+ return 0;
 }
 
 /* CrewBoom structured extraction */
@@ -1003,8 +1151,12 @@ static int cab_patch_tex(const uint8_t* o,uint32_t osz,const uint8_t* ress,size_
 static int process_cab(UfsNode* cab,UfsNode* ns,size_t ncnt,const StreamFooterInfo* sfi,
                        StrList* pf,StrList* ms,StrList* tx,CbDef* cb_out,
                        int* tex_ok,int* tex_fail){
- uint64_t df=0;int32_t* cl=NULL,oc=0;size_t ot=0;
- if(cab_meta(cab->data,cab->size,&df,&cl,&oc,&ot)!=0)return -1;
+ CabInfo ci;int32_t* cl=NULL;
+ if(cab_inspect_info(cab->data,cab->size,&ci,&cl)!=0){
+  cbb_log("cab_inspect fail: name=%s sz=%zu",cab->name?cab->name:"?",cab->size);
+  return -1;
+ }
+ uint64_t df=ci.df;int32_t oc=ci.oc;size_t ot=ci.ot;
  uint8_t* d=cab->data;size_t sz=cab->size,rsz=0;const uint8_t* ress=find_ress(ns,ncnt,&rsz);
  CabEnt* ents=calloc((size_t)oc,sizeof(CabEnt));if(!ents){free(cl);return -1;}
  for(int32_t i=0;i<oc;i++){
@@ -1018,22 +1170,33 @@ static int process_cab(UfsNode* cab,UfsNode* ns,size_t ncnt,const StreamFooterIn
  if(!cb_cur){free(ents);free(cl);return -1;}
  parse_crewboom_cab(d,(size_t)df,ents,oc,sfi,cb_cur,&extras,&n_extra,pf,ms,&has_cont);
  if(cb_cur->valid||(!cb_out->valid&&cb_cur->char_name[0]))*cb_out=*cb_cur;
+ int cur_valid=cb_cur->valid,cur_outfits=cb_cur->outfit_count,cur_rends=cb_cur->renderer_count;
+ char cur_name[128];snprintf(cur_name,sizeof(cur_name),"%s",cb_cur->char_name);
  free(cb_cur);
+ uint8_t* new_ot=malloc((size_t)oc*24u);
+ if(!new_ot){free(extras);free(ents);free(cl);return -1;}
+ memcpy(new_ot,d+ot,(size_t)oc*24u);
  BB nd={0};
+ int prev_tok=tex_ok?*tex_ok:0,prev_tfail=tex_fail?*tex_fail:0,ab_patched=0;
  for(int32_t i=0;i<oc;i++){
-  uint8_t* ent=d+ot+(size_t)i*24u;
+  uint8_t* ent=new_ot+(size_t)i*24u;
   const uint8_t* obj=d+(size_t)df+ents[i].obs;uint32_t obz=ents[i].obz;int32_t cid=ents[i].cid;
   while(nd.len&7u)bb8(&nd,0);
   uint64_t nbs=(uint64_t)nd.len;uint32_t nbz=obz;
   if(cid==28){if(!cab_patch_tex(obj,obz,ress,rsz,tx,&nd,&nbz,tex_ok,tex_fail))bb_add(&nd,obj,obz);}
-  else if(cid==142&&n_extra>0){if(!patch_assetbundle_container(obj,obz,extras,n_extra,&nd,&nbz))bb_add(&nd,obj,obz);}
+  else if(cid==142&&n_extra>0){if(patch_assetbundle_container(obj,obz,extras,n_extra,&nd,&nbz))ab_patched=1;else bb_add(&nd,obj,obz);}
   else bb_add(&nd,obj,obz);
   wr32l(ent+8u,(uint32_t)nbs);wr32l(ent+12u,(uint32_t)(nbs>>32));wr32l(ent+16u,nbz);
  }
- free(extras);free(ents);free(cl);
- size_t fcs=(size_t)df+nd.len;uint8_t* fc=malloc(fcs);if(!fc){free(nd.d);return -1;}
- memcpy(fc,d,(size_t)df);if(nd.len)memcpy(fc+df,nd.d,nd.len);wr64b(fc+24u,(uint64_t)fcs);
- free(d);cab->data=fc;cab->size=fcs;free(nd.d);return 0;
+ uint8_t* fc=NULL;size_t fcs=0;
+ int rrc=cab_rebuild_for_android(d,sz,&ci,new_ot,nd.d,nd.len,&fc,&fcs);
+ free(new_ot);free(extras);free(ents);free(cl);free(nd.d);
+ if(rrc!=0)return -1;
+ cbb_log("cab=%s ver=%u uv=%s->%s tp=%u->%u tt=%u->1 tc=%d oc=%d cont=%d ab_patch=%d ex=%d cb=%d name='%s' rends=%d outfits=%d tex=%d/%d sz=%zu->%zu",
+         cab->name?cab->name:"?",ci.ver,ci.sf_uv,BRC_UNITY_VERSION,ci.tp,BRC_TARGET_PLATFORM,ci.tt,
+         ci.tc,ci.oc,has_cont,ab_patched,n_extra,cur_valid,cur_name,cur_rends,cur_outfits,
+         (tex_ok?*tex_ok:0)-prev_tok,(tex_fail?*tex_fail:0)-prev_tfail,sz,fcs);
+ free(d);cab->data=fc;cab->size=fcs;return 0;
 }
 
 static int is_garbage_tex_name(const char* s){
@@ -1056,6 +1219,7 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
  StreamFooterInfo sfi;parse_stream_footer(fb,fl,&sfi);
  UfsNode* ns=NULL;size_t nc=0;char uv[64]={0};
  int rc=parse_unityfs(fb,fl,&ns,&nc,uv,sizeof(uv));free(fb);
+ cbb_log("convert start: in=%s sz=%zu rc=%d uv=%s nodes=%zu sfi=%d",in_path,fl,rc,uv,nc,sfi.has_stream);
  if(rc!=0){if(err_buf&&err_cap>0)snprintf(err_buf,(size_t)err_cap,"ufs=%d",rc);return -5;}
  StrList pf={0},ms={0},tx={0};
  CbDef* cb=calloc(1,sizeof(CbDef));
@@ -1154,5 +1318,91 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
   fprintf(mf,",\n  \"primaryTexture\": ");json_esc(mf,ptx);
   fprintf(mf,"\n}\n");fclose(mf);
  }
+ cbb_log("convert done: out=%s ppf='%s' outfits=%d rends=%d tex=%d/%d pf=%zu ms=%zu",obp,ppf,cb->outfit_count,cb->renderer_count,tex_ok,tex_fail,pf.count,ms.count);
  free(cb);sl_free(&pf);sl_free(&ms);sl_free(&tx);sl_free(&ar);return 0;
+}
+
+int brc_repair_bundle_file(const char* bundle_path,char* info_buf,int info_cap){
+ if(info_buf&&info_cap>0)info_buf[0]='\0';
+ if(!bundle_path||!bundle_path[0]){
+  if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"null");
+  return -1;
+ }
+ FILE* fp=fopen(bundle_path,"rb");
+ if(!fp){
+  if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"open:%s",strerror(errno));
+  return -2;
+ }
+ fseek(fp,0,SEEK_END);long fsl=ftell(fp);fseek(fp,0,SEEK_SET);
+ if(fsl<64||fsl>256L*1024L*1024L){
+  fclose(fp);
+  if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"bad_sz:%ld",fsl);
+  return -3;
+ }
+ size_t fl=(size_t)fsl;uint8_t* fb=malloc(fl);
+ if(!fb||fread(fb,1,fl,fp)!=fl){
+  fclose(fp);free(fb);
+  if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"read_fail");
+  return -4;
+ }
+ fclose(fp);
+ UfsNode* ns=NULL;size_t nc=0;char uv[64]={0};
+ int rc=parse_unityfs(fb,fl,&ns,&nc,uv,sizeof(uv));free(fb);
+ if(rc!=0){
+  if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"ufs=%d",rc);
+  return -5;
+ }
+ int need_uv=(strcmp(uv,BRC_UNITY_VERSION)!=0);
+ int fixed_cabs=0,cab_cnt=0,cab_err=0;
+ char first_desc[192]="";
+ for(size_t i=0;i<nc;i++){
+  if(ends_with_ci(ns[i].name,".resS")||ends_with_ci(ns[i].name,".resource"))continue;
+  cab_cnt++;
+  CabInfo ci;
+  int need=cab_needs_android_rewrite(ns[i].data,ns[i].size,&ci);
+  if(need<0){cab_err++;continue;}
+  if(!first_desc[0]){
+   snprintf(first_desc,sizeof(first_desc),"uv=%s sf_uv=%s tp=%u tt=%u tc=%d oc=%d",
+            uv,ci.sf_uv,ci.tp,ci.tt,ci.tc,ci.oc);
+  }
+  if(need>0){
+   uint8_t* fc=NULL;size_t fcs=0;
+   size_t data_len=(ci.df<ns[i].size)?(ns[i].size-(size_t)ci.df):0u;
+   if(cab_rebuild_for_android(ns[i].data,ns[i].size,&ci,ns[i].data+ci.ot,
+                              ns[i].data+ci.df,data_len,&fc,&fcs)==0){
+    free(ns[i].data);ns[i].data=fc;ns[i].size=fcs;
+    fixed_cabs++;
+    cbb_log("repair cab=%s: sf_uv=%s->%s tp=%u->%u tt=%u->1 sz=%zu",
+            ns[i].name?ns[i].name:"?",ci.sf_uv,BRC_UNITY_VERSION,ci.tp,BRC_TARGET_PLATFORM,ci.tt,fcs);
+   }else{
+    cab_err++;
+   }
+  }
+ }
+ if(!need_uv&&fixed_cabs==0){
+  for(size_t i=0;i<nc;i++){free(ns[i].name);free(ns[i].data);}free(ns);
+  if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"ok %s",first_desc);
+  cbb_log("repair skip (already ok): %s (%s)",bundle_path,first_desc);
+  return 0;
+ }
+ char tmp_path[1080];
+ snprintf(tmp_path,sizeof(tmp_path),"%s.tmp",bundle_path);
+ rc=pack_unityfs(tmp_path,BRC_UNITY_VERSION,ns,nc);
+ for(size_t i=0;i<nc;i++){free(ns[i].name);free(ns[i].data);}free(ns);
+ if(rc!=0){
+  remove(tmp_path);
+  if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"repack=%d",rc);
+  return -6;
+ }
+ if(rename(tmp_path,bundle_path)!=0){
+  remove(tmp_path);
+  if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"rename:%s",strerror(errno));
+  return -7;
+ }
+ if(info_buf&&info_cap>0){
+  snprintf(info_buf,(size_t)info_cap,"fixed=%d/%d uv=%d (%s)",fixed_cabs,cab_cnt,need_uv,first_desc);
+ }
+ cbb_log("repair done: %s fixed=%d/%d need_uv=%d err=%d (%s)",
+         bundle_path,fixed_cabs,cab_cnt,need_uv,cab_err,first_desc);
+ return 1;
 }

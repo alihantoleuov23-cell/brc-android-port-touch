@@ -13,6 +13,59 @@
 #include <errno.h>
 #include "cbb_convert.h"
 
+typedef void* (*fn_ab_get_names)(void* ab_self);
+
+#define DIAG_RING_LINES 240
+#define DIAG_LINE_CAP 320
+static pthread_mutex_t g_diag_lock = PTHREAD_MUTEX_INITIALIZER;
+static FILE* g_diag_fp = NULL;
+static int g_diag_recording = 0;
+static char g_diag_path[1024] = {0};
+static char g_diag_ring[DIAG_RING_LINES][DIAG_LINE_CAP];
+static int g_diag_ring_head = 0;
+static int g_diag_ring_count = 0;
+
+static void diag_format_line(char* out, size_t cap, const char* tag, const char* msg) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm tmb;
+    localtime_r(&ts.tv_sec, &tmb);
+    snprintf(out, cap, "[%02d:%02d:%02d.%03ld] [%s] %s",
+             tmb.tm_hour, tmb.tm_min, tmb.tm_sec, (long)(ts.tv_nsec / 1000000L),
+             (tag && tag[0]) ? tag : "LOG", msg ? msg : "");
+}
+
+static void diag_emit_raw(const char* tag, const char* msg) {
+    char line[DIAG_LINE_CAP];
+    diag_format_line(line, sizeof(line), tag, msg);
+    pthread_mutex_lock(&g_diag_lock);
+    snprintf(g_diag_ring[g_diag_ring_head], DIAG_LINE_CAP, "%s", line);
+    g_diag_ring_head = (g_diag_ring_head + 1) % DIAG_RING_LINES;
+    if (g_diag_ring_count < DIAG_RING_LINES) g_diag_ring_count++;
+    if (g_diag_fp) {
+        fputs(line, g_diag_fp);
+        fputc('\n', g_diag_fp);
+        fflush(g_diag_fp);
+    }
+    pthread_mutex_unlock(&g_diag_lock);
+}
+
+static void diag_log(const char* tag, const char* fmt, ...) {
+    char msg[512];
+    msg[0] = '\0';
+    if (fmt && fmt[0]) {
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(msg, sizeof(msg), fmt, ap);
+        va_end(ap);
+    }
+    diag_emit_raw(tag, msg);
+}
+
+static void diag_log_cb(const char* tag, const char* msg) {
+    diag_emit_raw(tag, msg);
+}
+
 typedef void* (*fn_domain_get)(void);
 typedef void* (*fn_thread_current)(void);
 typedef void* (*fn_thread_attach)(void* domain);
@@ -235,6 +288,7 @@ static void* g_m_ab_load_file = NULL;
 static void* g_m_ab_load_asset = NULL;
 static void* g_m_ab_load_all = NULL;
 static void* g_m_ab_load_all0 = NULL;
+static fn_ab_get_names g_icall_ab_get_names = NULL;
 static void* g_k_gameobject = NULL;
 static void* g_m_ats_get_mode = NULL;
 static void* g_m_ats_set_mode = NULL;
@@ -503,6 +557,7 @@ static void set_skin_err(const char* fmt, ...) {
     pthread_mutex_lock(&g_skin_err_lock);
     snprintf(g_skin_err_detail, sizeof(g_skin_err_detail), "%s", tmp);
     pthread_mutex_unlock(&g_skin_err_lock);
+    if (tmp[0]) diag_emit_raw("SKIN_ERR", tmp);
 }
 static int g_skin_is_bound = 0;
 static void* g_applied_pl = NULL;
@@ -959,6 +1014,13 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_ab_load_all = find_method_sig(k_ab, "LoadAllAssets", 1, "Type", NULL);
         g_m_ab_load_all0 = find_method_sig(k_ab, "LoadAllAssets", 0, NULL, NULL);
     }
+    if (!g_icall_ab_get_names && s_resolve_icall) {
+        g_icall_ab_get_names = (fn_ab_get_names)s_resolve_icall("UnityEngine.AssetBundle::GetAllAssetNames");
+    }
+    brc_cbb_set_diag_logger(diag_log_cb);
+    diag_log("SYMS", "ab lf=%p la=%p ul=%p all=%p all0=%p ic_names=%p sh_find=%p cv_f=%p inst=%p",
+             g_m_ab_load_file, g_m_ab_load_asset, g_m_ab_unload, g_m_ab_load_all, g_m_ab_load_all0,
+             (void*)g_icall_ab_get_names, g_m_sh_find, g_f_pl_char_visual, g_m_uobj_inst1);
     void* k_ats = s_class_from_name(g_asm_csharp_img, "Reptile.AndroidPort", "AndroidTouchSettings");
     if (k_ats) {
         g_m_ats_get_mode = s_class_get_method(k_ats, "get_Mode", 0);
@@ -2853,6 +2915,7 @@ static void apply_outfit_and_mats_to_inst(void* inst, void* ab, const SkinManife
             s_runtime_invoke(g_m_rend_set_shmats, r, sa, &e4);
         }
     }
+    diag_log("MAT", "outfit=%d co=%p rlen=%d custom_mats=%d", outfit_idx, co, (int)rlen, g_custom_mat_count);
     if (co) __atomic_fetch_or(&g_skin_diag, 1u << 5, __ATOMIC_RELAXED);
 }
 
@@ -3024,6 +3087,7 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
     build_bone_map(cv, &g_bone_map_buf);
     void* sh_ambient = find_fallback_shader(cv_go);
     void* sh_cutoff = find_shader_by_name("Reptile/celShaderAlphaCutoff");
+    diag_log("SKIN", "shaders ambient=%p cutoff=%p", sh_ambient, sh_cutoff);
     if (!is_unity_obj_alive(sh_cutoff)) sh_cutoff = sh_ambient;
 
     int32_t cv_layer = 15;
@@ -3087,9 +3151,11 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
     }
     g_custom_prefab_go = inst;
     g_custom_prefab_gc = s_gchandle_new ? s_gchandle_new(inst, 0) : 0;
+    diag_log("SKIN", "inst=%p layer=%d orig_rends=%d human=%d", inst, (int)cv_layer, g_orig_rend_count, g_anim_is_human);
     setup_prefab_on_cv(cv, inst, cv_tf, cv_layer, ab, man, outfit_idx, sh_ambient, sh_cutoff, active_rends);
     sync_custom_animator(pl, cv);
     __atomic_fetch_or(&g_skin_diag, 1u << 2, __ATOMIC_RELAXED);
+    diag_log("SKIN", "apply ok diag=0x%x human=%d mats=%d props=%d", __atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED), g_anim_is_human, g_custom_mat_count, g_moved_prop_count);
 }
 
 static void* load_prefab_asset(void* ab, const char* key) {
@@ -3174,12 +3240,77 @@ static void* scan_go_array_for_prefab(void* arr, const char* prefab_n, const Ski
     return first_go;
 }
 
+static int str_has_ci(const char* h, const char* n) {
+    if (!h || !n || !n[0]) return 0;
+    size_t ln = strlen(n);
+    for (const char* p = h; *p; p++) {
+        size_t k = 0;
+        while (k < ln && p[k] && tolower((unsigned char)p[k]) == tolower((unsigned char)n[k])) k++;
+        if (k == ln) return 1;
+    }
+    return 0;
+}
+
+static int str_ends_with_ci(const char* s, const char* suf) {
+    if (!s || !suf) return 0;
+    size_t ls = strlen(s), lf = strlen(suf);
+    return (ls >= lf && strcasecmp(s + ls - lf, suf) == 0);
+}
+
 static void* find_prefab_in_bundle(void* ab, const char* prefab_n, const SkinManifest* man) {
+    diag_log("PREFAB", "search prefab_n='%s' man_valid=%d man_ppf='%s'",
+             prefab_n ? prefab_n : "", man ? man->valid : 0, (man && man->valid) ? man->primary_prefab : "");
     void* go = load_prefab_asset(ab, prefab_n);
-    if (is_unity_obj_alive(go)) return go;
+    if (is_unity_obj_alive(go)) {
+        diag_log("PREFAB", "hit direct prefab_n -> %p", go);
+        return go;
+    }
     if (man && man->valid && man->primary_prefab[0] && (!prefab_n || strcmp(man->primary_prefab, prefab_n) != 0)) {
         go = load_prefab_asset(ab, man->primary_prefab);
-        if (is_unity_obj_alive(go)) return go;
+        if (is_unity_obj_alive(go)) {
+            diag_log("PREFAB", "hit man.primary_prefab -> %p", go);
+            return go;
+        }
+    }
+    int ic_cnt = -1;
+    if (!g_icall_ab_get_names && s_resolve_icall) {
+        g_icall_ab_get_names = (fn_ab_get_names)s_resolve_icall("UnityEngine.AssetBundle::GetAllAssetNames");
+    }
+    if (g_icall_ab_get_names && is_unity_obj_alive(ab)) {
+        void* names_arr = g_icall_ab_get_names(ab);
+        if (names_arr) {
+            int32_t nlen = *(const int32_t*)((const uint8_t*)names_arr + 0x18);
+            if (nlen >= 0 && nlen < 4096) {
+                ic_cnt = (int)nlen;
+                void** nitems = (void**)((uint8_t*)names_arr + 0x20);
+                char first_pf[256] = {0}, best_pf[256] = {0}, match_pf[256] = {0};
+                for (int32_t i = 0; i < nlen; i++) {
+                    if (!nitems[i]) continue;
+                    char aname[256];
+                    read_il2cpp_str_utf8(nitems[i], aname, sizeof(aname));
+                    if (i < 40) diag_log("AB_ASSET", "[%d] %s", (int)i, aname);
+                    if (str_ends_with_ci(aname, ".prefab")) {
+                        if (!first_pf[0]) snprintf(first_pf, sizeof(first_pf), "%s", aname);
+                        if (!best_pf[0] && (str_has_ci(aname, "character") || str_has_ci(aname, "__brc_prefab"))) {
+                            snprintf(best_pf, sizeof(best_pf), "%s", aname);
+                        }
+                        if (!match_pf[0] && ((prefab_n && prefab_n[0] && strcasecmp(aname, prefab_n) == 0) ||
+                            (man && man->valid && man->primary_prefab[0] && strcasecmp(aname, man->primary_prefab) == 0))) {
+                            snprintf(match_pf, sizeof(match_pf), "%s", aname);
+                        }
+                    }
+                }
+                const char* cands[3] = { match_pf, best_pf, first_pf };
+                for (int c = 0; c < 3; c++) {
+                    if (!cands[c][0]) continue;
+                    go = load_prefab_asset(ab, cands[c]);
+                    if (is_unity_obj_alive(go)) {
+                        diag_log("PREFAB", "hit icall GetAllAssetNames cand[%d]='%s' -> %p", c, cands[c], go);
+                        return go;
+                    }
+                }
+            }
+        }
     }
     int len_t = -1, len_0 = -1;
     void* exc_t = NULL;
@@ -3189,17 +3320,23 @@ static void* find_prefab_in_bundle(void* ab, const char* prefab_n, const SkinMan
         void* arr = s_runtime_invoke(g_m_ab_load_all, ab, aa, &exc_t);
         if (!exc_t && arr) {
             go = scan_go_array_for_prefab(arr, prefab_n, man, 0, &len_t);
-            if (is_unity_obj_alive(go)) return go;
+            if (is_unity_obj_alive(go)) {
+                diag_log("PREFAB", "hit LoadAllAssets(Type) -> %p", go);
+                return go;
+            }
         }
     }
     if (g_m_ab_load_all0) {
         void* arr0 = s_runtime_invoke(g_m_ab_load_all0, ab, NULL, &exc_0);
         if (!exc_0 && arr0) {
             go = scan_go_array_for_prefab(arr0, prefab_n, man, 1, &len_0);
-            if (is_unity_obj_alive(go)) return go;
+            if (is_unity_obj_alive(go)) {
+                diag_log("PREFAB", "hit LoadAllAssets() -> %p", go);
+                return go;
+            }
         }
     }
-    set_skin_err("no prefab all=%d(e=%p) all0=%d(e=%p)", len_t, exc_t, len_0, exc_0);
+    set_skin_err("no prefab ic=%d all=%d all0=%d", ic_cnt, len_t, len_0);
     return NULL;
 }
 
@@ -3320,8 +3457,17 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
             __atomic_fetch_or(&g_skin_diag, 1u << 9, __ATOMIC_RELAXED);
             return;
         }
+        brc_cbb_set_diag_logger(diag_log_cb);
+        char rep_info[224];
+        rep_info[0] = '\0';
+        int rep_rc = brc_repair_bundle_file(path, rep_info, (int)sizeof(rep_info));
+        diag_log("SKIN", "apply path=%s sz=%lld outfit=%d repair_rc=%d (%s)",
+                 path, (long long)st_b.st_size, outfit_idx, rep_rc, rep_info);
+        if (stat(path, &st_b) != 0) st_b.st_size = -1;
         load_skin_manifest_for_bundle(path, &g_active_manifest);
         g_active_manifest_valid = g_active_manifest.valid;
+        diag_log("SKIN", "manifest valid=%d ppf='%s' outfits=%d",
+                 g_active_manifest.valid, g_active_manifest.primary_prefab, g_active_manifest.outfit_count);
         snprintf(g_applied_skin_path, sizeof(g_applied_skin_path), "%s", path);
         void* pstr = s_string_new(path);
         if (!pstr) {
@@ -3333,6 +3479,7 @@ static void apply_skin_from_args(void* pl, const char* path, const char* prefab_
             void* args[1] = { pstr };
             void* exc = NULL;
             void* ab = s_runtime_invoke(g_m_ab_load_file, NULL, args, &exc);
+            diag_log("SKIN", "LoadFromFile -> ab=%p exc=%p sz=%lld", ab, exc, (long long)st_b.st_size);
             if (!exc && is_unity_obj_alive(ab)) {
                 __atomic_fetch_or(&g_skin_diag, 1u << 1, __ATOMIC_RELAXED);
                 if (s_gchandle_free && g_active_bundle_gc) { s_gchandle_free(g_active_bundle_gc); g_active_bundle_gc = 0; }
@@ -3600,6 +3747,7 @@ static void tick_character_and_skin_on_main_thread(void) {
     if (g_f_pl_char) s_field_get(pl, g_f_pl_char, &cc);
 
     if (do_skin && path) {
+        diag_log("TICK", "do_skin cc=%d outfit=%d gen=%u path=%s", (int)cc, req_outfit, cur_gen, path);
         if (!do_clear) clear_custom_skin_on_player();
         pthread_mutex_lock(&g_skin_lock);
         if (g_manual_skin_path) free(g_manual_skin_path);
@@ -4550,6 +4698,7 @@ static int resolve_symbols(void) {
         __atomic_fetch_or(&g_diag_flags, 1 << 0, __ATOMIC_RELAXED);
         if (s_resolve_icall) __atomic_fetch_or(&g_diag_flags, 1 << 1, __ATOMIC_RELAXED);
     }
+    brc_cbb_set_diag_logger(diag_log_cb);
     return g_syms_ok;
 }
 
@@ -4866,7 +5015,9 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeConvertCbb(
     char err[256];
     err[0] = '\0';
     int rc = -1;
+    brc_cbb_set_diag_logger(diag_log_cb);
     if (cin && cout) rc = brc_convert_cbb_file(cin, cout, err, (int)sizeof(err));
+    diag_log("CONVERT", "rc=%d in=%s out=%s err=%s", rc, cin ? cin : "", cout ? cout : "", err);
     if (cin) (*env)->ReleaseStringUTFChars(env, inPath, cin);
     if (cout) (*env)->ReleaseStringUTFChars(env, outDir, cout);
     if (rc == 0) return NULL;
@@ -5120,4 +5271,86 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeLoadModLibrary(JNIEnv* env, jclass
         if (!dup) g_plugin_updates[g_plugin_count++] = upd_fn;
     }
     return NULL;
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeSetDiagRecording(
+        JNIEnv* env, jclass cls, jboolean enabled, jstring logPath) {
+    (void)cls;
+    brc_cbb_set_diag_logger(diag_log_cb);
+    if (enabled) {
+        const char* cp = logPath ? (*env)->GetStringUTFChars(env, logPath, NULL) : NULL;
+        pthread_mutex_lock(&g_diag_lock);
+        if (g_diag_fp) { fclose(g_diag_fp); g_diag_fp = NULL; }
+        if (cp && cp[0]) {
+            snprintf(g_diag_path, sizeof(g_diag_path), "%s", cp);
+            g_diag_fp = fopen(g_diag_path, "a");
+            if (g_diag_fp) {
+                g_diag_recording = 1;
+                fprintf(g_diag_fp, "\n=== BRC BLACKBOX SESSION START (syms=%d flags=0x%x skin_diag=0x%x) ===\n",
+                        g_syms_ok, (unsigned)__atomic_load_n(&g_diag_flags, __ATOMIC_RELAXED),
+                        (unsigned)__atomic_load_n(&g_skin_diag, __ATOMIC_RELAXED));
+                fprintf(g_diag_fp, "=== RECENT RING BUFFER (%d lines) ===\n", g_diag_ring_count);
+                int start = (g_diag_ring_head - g_diag_ring_count + DIAG_RING_LINES) % DIAG_RING_LINES;
+                for (int i = 0; i < g_diag_ring_count; i++) {
+                    int idx = (start + i) % DIAG_RING_LINES;
+                    fputs(g_diag_ring[idx], g_diag_fp);
+                    fputc('\n', g_diag_fp);
+                }
+                fprintf(g_diag_fp, "=== LIVE STREAM ===\n");
+                fflush(g_diag_fp);
+            }
+        }
+        pthread_mutex_unlock(&g_diag_lock);
+        if (cp) (*env)->ReleaseStringUTFChars(env, logPath, cp);
+        diag_log("REC", "started native diag path=%s", g_diag_path);
+    } else {
+        diag_log("REC", "stopping native diag");
+        pthread_mutex_lock(&g_diag_lock);
+        if (g_diag_fp) {
+            fprintf(g_diag_fp, "=== BRC BLACKBOX SESSION END ===\n");
+            fflush(g_diag_fp);
+            fclose(g_diag_fp);
+            g_diag_fp = NULL;
+        }
+        g_diag_recording = 0;
+        pthread_mutex_unlock(&g_diag_lock);
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeIsDiagRecording(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_diag_lock);
+    int r = g_diag_recording;
+    pthread_mutex_unlock(&g_diag_lock);
+    return r ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeLogDiagEvent(
+        JNIEnv* env, jclass cls, jstring tag, jstring msg) {
+    (void)cls;
+    const char* ct = tag ? (*env)->GetStringUTFChars(env, tag, NULL) : NULL;
+    const char* cm = msg ? (*env)->GetStringUTFChars(env, msg, NULL) : NULL;
+    diag_emit_raw(ct ? ct : "UI", cm ? cm : "");
+    if (ct) (*env)->ReleaseStringUTFChars(env, tag, ct);
+    if (cm) (*env)->ReleaseStringUTFChars(env, msg, cm);
+}
+
+JNIEXPORT jint JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeRepairSkinBundle(
+        JNIEnv* env, jclass cls, jstring bundlePath) {
+    (void)cls;
+    if (!bundlePath) return -1;
+    brc_cbb_set_diag_logger(diag_log_cb);
+    const char* cp = (*env)->GetStringUTFChars(env, bundlePath, NULL);
+    int rc = -1;
+    char info[224]; info[0] = '\0';
+    if (cp) {
+        rc = brc_repair_bundle_file(cp, info, (int)sizeof(info));
+        diag_log("REPAIR", "rc=%d path=%s info=%s", rc, cp, info);
+        (*env)->ReleaseStringUTFChars(env, bundlePath, cp);
+    }
+    return (jint)rc;
 }
