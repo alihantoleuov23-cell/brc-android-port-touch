@@ -2729,7 +2729,7 @@ static int is_prop_or_vfx_name(const char* nm) {
     for (int i = 0; nm[i] && j < 95; i++) low[j++] = (char)tolower((unsigned char)nm[i]);
     low[j] = '\0';
     static const char* const subs[] = {
-        "skateboard", "inlineskate", "movestyle", "bmx", "bike", "wheel",
+        "skateboard", "inlineskate", "skateleft", "skateright", "movestyle", "bmx", "bike", "wheel",
         "boostpack", "jetpack", "spraycan", "spray", "phone", "graffiti",
         "vfx", "particle", "spark", "flame", "fire", "trail", "dust", "smoke",
         "effect", "flare", "glow", "speedline", "fx_", "_fx", "boost_", NULL
@@ -2833,8 +2833,18 @@ static void unhide_moved_prop_renderers(void) {
         }
     }
 }
+static int is_brc_finger_bone(const char* nm) {
+    if (!nm || (nm[0] != 'f' && nm[0] != 'F')) return 0;
+    if (!isdigit((unsigned char)nm[1])) return 0;
+    int k = 1;
+    while (isdigit((unsigned char)nm[k])) k++;
+    if (k > 3) return 0;
+    char side = (char)tolower((unsigned char)nm[k]);
+    return ((side == 'l' || side == 'r') && nm[k + 1] == '\0') ? 1 : 0;
+}
 static int is_skeleton_child_name(const char* nm) {
     if (!nm || !nm[0]) return 0;
+    if (is_brc_finger_bone(nm)) return 1;
     static const char* const skip_exact[] = {
         "propl", "propr", "footl", "footr", "handl", "handr",
         "jetpackpos", "skateoffsetl", "skateoffsetr", "toel", "toer",
@@ -2868,8 +2878,24 @@ static void* get_anim_human_bone(void* anim, int32_t hb) {
     return (!exc && is_unity_obj_alive(btf)) ? btf : NULL;
 }
 
+static int is_tf_descendant_or_same(void* tf, void* ancestor) {
+    if (!is_unity_obj_alive(tf) || !is_unity_obj_alive(ancestor)) return 0;
+    if (tf == ancestor) return 1;
+    if (!g_m_tf_get_parent) return 0;
+    void* cur = tf;
+    for (int depth = 0; depth < 32; depth++) {
+        void* ep = NULL;
+        void* par = s_runtime_invoke(g_m_tf_get_parent, cur, NULL, &ep);
+        if (ep || !is_unity_obj_alive(par) || par == cur) break;
+        if (par == ancestor) return 1;
+        cur = par;
+    }
+    return 0;
+}
+
 static void move_prop_children(void* orig_tf, void* dst_tf) {
     if (!is_unity_obj_alive(orig_tf) || !is_unity_obj_alive(dst_tf) || orig_tf == dst_tf) return;
+    if (is_tf_descendant_or_same(orig_tf, dst_tf) || is_tf_descendant_or_same(dst_tf, orig_tf)) return;
     if (!g_m_tf_child_cnt || !g_m_tf_get_child || !g_m_tf_set_parent) return;
     void* exc = NULL;
     void* cbox = s_runtime_invoke(g_m_tf_child_cnt, orig_tf, NULL, &exc);
@@ -2930,8 +2956,9 @@ static void move_prop_children(void* orig_tf, void* dst_tf) {
         void* pa[2] = { dst_tf, &wps };
         void* e2 = NULL;
         s_runtime_invoke(g_m_tf_set_parent, ch, pa, &e2);
-        if (g_moved_prop_count <= 24) {
-            diag_log("PROP", "move '%s' (%s -> %s) lpos=(%.2f,%.2f,%.2f)", cnm, snm, dnm, lp.x, lp.y, lp.z);
+        if (g_moved_prop_count <= 32) {
+            diag_log("PROP", "move '%s' (%s -> %s) lpos=(%.2f,%.2f,%.2f) lrot=(%.2f,%.2f,%.2f,%.2f) lscale=(%.2f,%.2f,%.2f)",
+                     cnm, snm, dnm, lp.x, lp.y, lp.z, lr.x, lr.y, lr.z, lr.w, ls.x, ls.y, ls.z);
         }
         __atomic_fetch_or(&g_skin_diag, 1u << 7, __ATOMIC_RELAXED);
     }
@@ -2949,6 +2976,7 @@ static int32_t get_tf_child_count_safe(void* tf) {
 }
 static void record_prop_hook(void* src, void* dst) {
     if (!is_unity_obj_alive(src) || !is_unity_obj_alive(dst) || src == dst) return;
+    if (is_tf_descendant_or_same(src, dst) || is_tf_descendant_or_same(dst, src)) return;
     int32_t cnt = get_tf_child_count_safe(src);
     for (int i = 0; i < g_prop_hook_count; i++) {
         if (g_prop_hooks[i].src == src) { g_prop_hooks[i].dst = dst; g_prop_hooks[i].last_cnt = cnt; return; }
@@ -3023,9 +3051,17 @@ static void attach_props_to_inst(void* cv, void* cv_tf, void* inst_tf, void* ins
         if (g_f_cv_boostbone) s_field_get(cv, g_f_cv_boostbone, &cv_bones[4]);
         for (int i = 0; i < 5; i++) {
             if (!is_unity_obj_alive(cv_bones[i])) continue;
+            if (is_tf_descendant_or_same(cv_bones[i], inst_tf)) {
+                char bnm[64]; get_obj_name_safe(cv_bones[i], bnm, sizeof(bnm));
+                diag_log("PROP_SKIP", "cv_bone '%s' already under custom inst", bnm);
+                continue;
+            }
             void* dst = find_tf_by_name_ci(inst_tf, NULL, dst_names[i], 0);
             if (!dst) dst = get_anim_human_bone(inst_anim, hb[i]);
-            if (is_unity_obj_alive(dst)) { move_prop_children(cv_bones[i], dst); record_prop_hook(cv_bones[i], dst); }
+            if (is_unity_obj_alive(dst) && !is_tf_descendant_or_same(cv_bones[i], dst) && !is_tf_descendant_or_same(dst, cv_bones[i])) {
+                move_prop_children(cv_bones[i], dst);
+                record_prop_hook(cv_bones[i], dst);
+            }
         }
     }
 }
@@ -3224,7 +3260,10 @@ static void sync_dynamic_props(void) {
         if (!is_unity_obj_alive(s) || !is_unity_obj_alive(d)) continue;
         int32_t cnt = get_tf_child_count_safe(s);
         if (cnt != g_prop_hooks[i].last_cnt) {
-            if (cnt > 0) { move_prop_children(s, d); unhide_moved_prop_renderers(); }
+            if (cnt > 0 && !is_tf_descendant_or_same(s, d) && !is_tf_descendant_or_same(d, s)) {
+                move_prop_children(s, d);
+                unhide_moved_prop_renderers();
+            }
             g_prop_hooks[i].last_cnt = get_tf_child_count_safe(s);
         }
     }
