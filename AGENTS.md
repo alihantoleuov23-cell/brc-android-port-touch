@@ -106,6 +106,12 @@
     - Removed prop reparenting (`move_prop_children`/`attach_props_to_inst`/`sync_dynamic_props`); added read-only `register_orig_prop_watch()`/`watch_orig_props_diag()` (`[PROP_WATCH]` on `skateboard`, `jetpack`, `jetpackPos`, `footl`, `footr`) to verify `skateboard(Clone)` parent/rot/scale on-device during `SKATEBOARD` mode.
     - Added `is_valid_outfit_obj()` + structural fallback scanner in `cbb_convert.c` (`[CBB] cd_scan_hit`), `mfid==0` checks in `try_parse_chardef_body()`, and `obz >= 100` preference for `cd_cand` fallback logging.
     - Added `Resources.FindObjectsOfTypeAll(typeof(Shader))` fallback + extra cutout shader candidates in `find_cutout_shader()` and logged resolved shader names in `[SKIN] shaders ambient=...('%s') cutoff=...('%s')`.
+  - **2026-12-19 (device log verified on `de2414b`, universal CrewBoom shader fix)**:
+    - Checked upstream `LazyDuchess/LD-CrewBoom-Plugin` (`CustomCharacter.FixCharacterShader`, `CharUtil.PropBones`, `PlayerStreamingComponent`, `CharacterDefinitionExtensions.SetOutfit`):
+      - Upstream only replaces material shaders with `Reptile/Ambient Character` when `UseShaderForMaterial[i] == true`; when `false`, it leaves the PC DX11 shader intact. On Android (Vulkan/GLES3), ANY `.cbb` skin with `UseShaderForMaterial[i] == false` lacks `platform 18` shader blobs and renders bright magenta.
+      - Upstream keeps `boostpackTrail(Clone)` and `boostPos` inside `jetpack <- jetpackPos` on the spine bone — verified on-device that skateboard orientation/grinding and back VFX position now match original BRC/CrewBoom (`[PROP_WATCH]` native at `ws=(1.00,1.00,1.00)`).
+      - `cbb_convert.c`'s `CharacterOutfitRenderer` layout (`Material[]`, `bool[]`) matches upstream CrewBoom (`cd_scan_hit ... outfits=4` works universally).
+    - Fixed `clone_mat_android_ex()` in `brc_overlay.c` universally for all CrewBoom skins: resolve `Shader.get_isSupported`, keep `old_mat` verbatim ONLY when `osh` is literally BRC's pre-resolved `sh_ambient`/`sh_cutoff` pointer and supported, fix `use_cutoff_branch` when `sh_cutoff == sh_ambient` so `Reptile/Ambient Character` properties (`Light=1`, `_Emission`, solid-tex fallback) are always applied, and log `[MAT_CLONE]` (capped at 16 per outfit apply).
 
 ## Verified BRC / CrewBoom Runtime Facts (Device: Xiaomi M2007J3SG, Android 12, SDK 31)
 - **`CharacterVisual.moveStyleProps`** is NOT a `UnityEngine.Object` (`msp_ref=0`). Always gate `s_field_get` + `Component`/`GameObject` calls with `is_field_unity_obj_ref()`.

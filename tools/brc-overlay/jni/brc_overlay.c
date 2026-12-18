@@ -629,7 +629,9 @@ static void* g_m_mat_set_toff = NULL;
 static void* g_t_shader = NULL;
 static void* g_m_sh_find = NULL;
 static void* g_m_sh_get_name = NULL;
+static void* g_m_sh_get_supported = NULL;
 static void* g_m_res_find_all = NULL;
+static int g_mat_clone_log_count = 0;
 
 /* Music injection classes/methods */
 static int g_music_syms_resolved = 0;
@@ -1247,6 +1249,7 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_t_shader = get_refl_type(k_sh);
         g_m_sh_find = find_method_sig(k_sh, "Find", 1, "String", NULL);
         g_m_sh_get_name = s_class_get_method(k_sh, "get_name", 0);
+        g_m_sh_get_supported = s_class_get_method(k_sh, "get_isSupported", 0);
     }
     void* k_res = find_class_any(asms, count, "UnityEngine", "Resources");
     if (k_res) {
@@ -2193,22 +2196,36 @@ typedef struct { float x, y; } Vec2;
 static void* clone_mat_android_ex(void* old_mat, int cutout, int use_shader, void* sh_ambient, void* sh_cutoff) {
     set_crash_step("clone_mat_enter");
     if (!is_unity_obj_alive(old_mat)) return old_mat;
-    if (!use_shader && g_m_mat_get_sh) {
+    int is_sup = -1;
+    int is_game_sh = 0;
+    char osh_name[128];
+    osh_name[0] = '\0';
+    if (g_m_mat_get_sh) {
         void* es = NULL;
         void* osh = s_runtime_invoke(g_m_mat_get_sh, old_mat, NULL, &es);
         if (!es && is_unity_obj_alive(osh)) {
-            int ok_sh = 1;
-            void* fn_sh_name = g_m_uobj_get_name ? g_m_uobj_get_name : g_m_sh_get_name;
-            if (fn_sh_name) {
-                void* en = NULL;
-                void* ns = s_runtime_invoke(fn_sh_name, osh, NULL, &en);
-                if (!en && ns) {
-                    char sn[128];
-                    read_il2cpp_str_utf8(ns, sn, sizeof(sn));
-                    if (!sn[0] || strstr(sn, "InternalErrorShader") != NULL) ok_sh = 0;
+            get_shader_name_safe(osh, osh_name, sizeof(osh_name));
+            if (g_m_sh_get_supported) {
+                void* esp = NULL;
+                void* sb = s_runtime_invoke(g_m_sh_get_supported, osh, NULL, &esp);
+                if (!esp && sb) {
+                    const uint8_t* sp = (const uint8_t*)(s_object_unbox ? s_object_unbox(sb) : (const void*)((const uint8_t*)sb + 0x10));
+                    is_sup = (*sp != 0) ? 1 : 0;
                 }
             }
-            if (ok_sh) return old_mat;
+            is_game_sh = (is_unity_obj_alive(sh_ambient) && osh == sh_ambient) ||
+                         (is_unity_obj_alive(sh_cutoff) && osh == sh_cutoff);
+            /* Universal CrewBoom-on-Android rule: keep old_mat verbatim ONLY when it points to BRC's native
+             * loaded Android shader object. Any PC .cbb shader with UseShaderForMaterial=false lacks
+             * Android Vulkan/GLES3 blobs (platform 18) and renders magenta. */
+            if (!use_shader && is_game_sh && is_sup != 0 &&
+                osh_name[0] && strstr(osh_name, "InternalErrorShader") == NULL) {
+                if (g_mat_clone_log_count < 16) {
+                    g_mat_clone_log_count++;
+                    diag_log("MAT_CLONE", "keep use=%d sup=%d game=1 osh='%s' cut=%d", use_shader, is_sup, osh_name, cutout);
+                }
+                return old_mat;
+            }
         }
     }
     if (!cutout) {
@@ -2224,7 +2241,8 @@ static void* clone_mat_android_ex(void* old_mat, int cutout, int use_shader, voi
             }
         }
     }
-    void* sh = (cutout && is_unity_obj_alive(sh_cutoff)) ? sh_cutoff : sh_ambient;
+    int use_cutoff_branch = (cutout && is_unity_obj_alive(sh_cutoff) && sh_cutoff != sh_ambient);
+    void* sh = use_cutoff_branch ? sh_cutoff : sh_ambient;
     if (!is_unity_obj_alive(sh) || !g_k_mat || !g_m_mat_ctor_sh || !s_object_new) return old_mat;
     void* nm = s_object_new(g_k_mat);
     if (!nm) return old_mat;
@@ -2285,7 +2303,7 @@ static void* clone_mat_android_ex(void* old_mat, int cutout, int use_shader, voi
         col.r = 1.0f; col.g = 1.0f; col.b = 1.0f; col.a = 1.0f;
     }
 
-    if (cutout && is_unity_obj_alive(sh_cutoff)) {
+    if (use_cutoff_branch) {
         if (tex) {
             if (g_m_mat_set_tex) { void* ta[1] = { tex }; void* e2 = NULL; s_runtime_invoke(g_m_mat_set_tex, nm, ta, &e2); }
             if (g_m_mat_set_tex_n && s_string_new) {
@@ -2323,6 +2341,13 @@ static void* clone_mat_android_ex(void* old_mat, int cutout, int use_shader, voi
         mat_set_float_prop(nm, "Light", 1.0f);
     }
 
+    if (g_mat_clone_log_count < 16) {
+        char dsh_name[128];
+        get_shader_name_safe(sh, dsh_name, sizeof(dsh_name));
+        g_mat_clone_log_count++;
+        diag_log("MAT_CLONE", "clone use=%d sup=%d game=%d osh='%s' -> '%s' cut=%d tex=%p",
+                 use_shader, is_sup, is_game_sh, osh_name, dsh_name, cutout, tex);
+    }
     if (g_custom_mat_count < MAX_CUSTOM_MATS) {
         g_custom_mats[g_custom_mat_count] = nm;
         g_custom_mat_gcs[g_custom_mat_count] = s_gchandle_new ? s_gchandle_new(nm, 0) : 0;
@@ -3205,6 +3230,7 @@ static void keep_orig_renderers_hidden(void) {
 
 static void apply_outfit_and_mats_to_inst(void* inst, void* ab, const SkinManifest* man, int outfit_idx, void* sh_ambient, void* sh_cutoff, const char* active_rends) {
     if (!is_unity_obj_alive(inst) || !g_t_renderer || !g_m_go_get_comps_children) return;
+    g_mat_clone_log_count = 0;
     uint8_t inc = 1;
     void* a2[2] = { g_t_renderer, &inc };
     void* e2 = NULL;
@@ -3330,6 +3356,7 @@ static void apply_outfit_and_mats_to_inst(void* inst, void* ab, const SkinManife
                 if (is_unity_obj_alive(src_mat)) {
                     nm[j] = clone_mat_android_ex(src_mat, is_cutout, use_shader, sh_ambient, sh_cutoff);
                 } else {
+                    if (g_mat_clone_log_count < 16) { g_mat_clone_log_count++; diag_log("MAT_CLONE", "dead src r='%s' j=%d mlen=%d", rname, (int)j, (int)mlen); }
                     nm[j] = src_mat;
                 }
             }
