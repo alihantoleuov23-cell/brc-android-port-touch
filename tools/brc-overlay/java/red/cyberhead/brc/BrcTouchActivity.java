@@ -552,9 +552,23 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         return new int[] { boxW, boxH, renderW, renderH };
     }
 
+    private ViewGroup.LayoutParams origUnityLayoutParams = null;
+    private boolean displayModeCustomized = false;
+
     void applyDisplayMode(int screenW, int screenH, int aspectIdx, int scalePct, boolean stretch) {
         try {
             if (mUnityPlayer == null || screenW <= 0 || screenH <= 0) return;
+            if (origUnityLayoutParams == null) {
+                ViewGroup.LayoutParams curLp = mUnityPlayer.getLayoutParams();
+                if (curLp != null) {
+                    origUnityLayoutParams = (curLp instanceof FrameLayout.LayoutParams)
+                        ? new FrameLayout.LayoutParams((FrameLayout.LayoutParams) curLp)
+                        : new ViewGroup.LayoutParams(curLp);
+                }
+            }
+            boolean isDefault = (aspectIdx == 0 && scalePct >= 100 && !stretch);
+            if (isDefault && !displayModeCustomized) return;
+
             ViewParent parent = mUnityPlayer.getParent();
             if (parent instanceof View) {
                 ((View) parent).setBackgroundColor(0xFF000000);
@@ -563,24 +577,41 @@ public class BrcTouchActivity extends UnityPlayerActivity {
             int[] dims = computeDisplayDims(screenW, screenH, aspectIdx, scalePct);
             int boxW = dims[0], boxH = dims[1], renderW = dims[2], renderH = dims[3];
 
-            FrameLayout.LayoutParams lp;
-            if (aspectIdx == 0 || stretch) {
-                lp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Gravity.CENTER
-                );
+            if (isDefault) {
+                if (origUnityLayoutParams != null) {
+                    mUnityPlayer.setLayoutParams(origUnityLayoutParams);
+                } else {
+                    mUnityPlayer.setLayoutParams(new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        Gravity.CENTER
+                    ));
+                }
+                displayModeCustomized = false;
             } else {
-                lp = new FrameLayout.LayoutParams(boxW, boxH, Gravity.CENTER);
+                FrameLayout.LayoutParams lp;
+                if (aspectIdx == 0 || stretch) {
+                    lp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        Gravity.CENTER
+                    );
+                } else {
+                    lp = new FrameLayout.LayoutParams(boxW, boxH, Gravity.CENTER);
+                }
+                mUnityPlayer.setLayoutParams(lp);
+                displayModeCustomized = true;
             }
-            mUnityPlayer.setLayoutParams(lp);
             mUnityPlayer.requestLayout();
 
             SurfaceView sv = findSurfaceView(mUnityPlayer);
+            int svW = 0, svH = 0;
             if (sv != null) {
+                svW = sv.getWidth();
+                svH = sv.getHeight();
                 SurfaceHolder holder = sv.getHolder();
                 if (holder != null) {
-                    if (aspectIdx == 0 && scalePct >= 100) {
+                    if (isDefault || (aspectIdx == 0 && scalePct >= 100)) {
                         holder.setSizeFromLayout();
                     } else {
                         holder.setFixedSize(renderW, renderH);
@@ -588,13 +619,22 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 }
                 sv.requestLayout();
             }
+            View decor = (getWindow() != null) ? getWindow().getDecorView() : null;
+            if (decor != null && Build.VERSION.SDK_INT >= 20) {
+                decor.requestApplyInsets();
+            }
             if (nativeLoaded) {
-                if (aspectIdx == 0 && scalePct >= 100) {
+                if (isDefault || (aspectIdx == 0 && scalePct >= 100)) {
                     nativeSetRenderResolution(0, 0);
                 } else {
                     nativeSetRenderResolution(renderW, renderH);
                 }
             }
+            diagLog("DISP", "apply screen=" + screenW + "x" + screenH
+                + " unity=" + mUnityPlayer.getWidth() + "x" + mUnityPlayer.getHeight()
+                + " sv=" + svW + "x" + svH
+                + " aspect=" + aspectIdx + " scale=" + scalePct + " stretch=" + stretch
+                + " render=" + renderW + "x" + renderH + " isDef=" + isDefault);
         } catch (Throwable ignored) { }
     }
 

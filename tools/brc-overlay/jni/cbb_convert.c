@@ -425,7 +425,10 @@ static void parse_stream_footer(const uint8_t* f,size_t fl,StreamFooterInfo* si)
 }
 
 typedef struct{char* name;uint8_t* data;size_t size;uint32_t flags;}UfsNode;
-static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_cnt,char* uv,size_t uvc){
+static int parse_unityfs_ex(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_cnt,char* uv,size_t uvc,uint32_t* out_fmt,uint32_t* out_flg,int* out_bad_bfl){
+ if(out_fmt)*out_fmt=0u;
+ if(out_flg)*out_flg=0u;
+ if(out_bad_bfl)*out_bad_bfl=0;
  if(fl<64||memcmp(f,"UnityFS\0",8)!=0)return -1;
  uint32_t fmt=rd32b(f+8);size_t p=12;while(p<fl&&f[p])p++;p++;
  size_t us=p;while(p<fl&&f[p])p++;if(p>=fl)return -1;
@@ -433,6 +436,8 @@ static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_
  if(p+20u>fl)return -1;
  uint64_t m_sz=rd64b(f+p);
  uint32_t csz=rd32b(f+p+8),dsz=rd32b(f+p+12),flg=rd32b(f+p+16);p+=20u;
+ if(out_fmt)*out_fmt=fmt;
+ if(out_flg)*out_flg=flg;
  size_t bundle_end=(m_sz>=64u&&m_sz<=fl)?(size_t)m_sz:fl;
  size_t bp0=(flg&0x80u)?(bundle_end-csz):(fmt>=7u?aln16(p):p);
  if(bp0<p||bp0+csz>bundle_end||!dsz||dsz>64u*1024u*1024u)return -2;
@@ -451,6 +456,7 @@ static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_
  size_t rp=0,sp=dp0;
  for(uint32_t i=0;i<bcnt;i++){
   uint32_t usz=rd32b(bi+bp),cb=rd32b(bi+bp+4u);uint16_t bfl=rd16b(bi+bp+8u);bp+=10u;
+  if((bfl&0x40u)&&out_bad_bfl)*out_bad_bfl=1;
   if(sp+cb>bundle_end||rp+usz>traw){free(raw);free(bi);return -6;}
   uint16_t k=bfl&0x3Fu;int ok=0;
   if(k==0){if(cb>=usz){memcpy(raw+rp,f+sp,usz);ok=1;}}
@@ -473,6 +479,9 @@ static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_
  }
  free(raw);free(bi);*out_n=ns;*out_cnt=ncnt;return 0;
 }
+static int parse_unityfs(const uint8_t* f,size_t fl,UfsNode** out_n,size_t* out_cnt,char* uv,size_t uvc){
+ return parse_unityfs_ex(f,fl,out_n,out_cnt,uv,uvc,NULL,NULL,NULL);
+}
 
 static int pack_unityfs(const char* opath,const char* uv,UfsNode* ns,size_t ncnt){
  size_t traw=0;for(size_t i=0;i<ncnt;i++)traw+=ns[i].size;
@@ -482,20 +491,26 @@ static int pack_unityfs(const char* opath,const char* uv,UfsNode* ns,size_t ncnt
  BB bi={0},blk={0};bb_add(&bi,NULL,16u);bb32b(&bi,(uint32_t)nb);
  uint8_t* ct=malloc(CH+256u);if(!ct){free(raw);free(bi.d);return -1;}
  for(size_t b=0;b<nb;b++){
-  size_t off=b*CH,uz=(off+CH<=traw)?CH:(traw-off),cz=lz4_enc(raw+off,uz,ct,CH+256u);uint16_t fl=0x43u;
-  if(!cz||cz>=uz){cz=uz;fl=0x40u;bb_add(&blk,raw+off,uz);}else bb_add(&blk,ct,cz);
+  /* Block flags MUST NOT include 0x40 (Streamed): libunity.so routes streamed LZ4
+     through vtable+0x30 (0xb423cc), which unconditionally returns false. */
+  size_t off=b*CH,uz=(off+CH<=traw)?CH:(traw-off),cz=lz4_enc(raw+off,uz,ct,CH+256u);uint16_t fl=0x03u;
+  if(!cz||cz>=uz){cz=uz;fl=0x00u;bb_add(&blk,raw+off,uz);}else bb_add(&blk,ct,cz);
   bb32b(&bi,(uint32_t)uz);bb32b(&bi,(uint32_t)cz);bb16b(&bi,fl);
  }
  free(ct);free(raw);bb32b(&bi,(uint32_t)ncnt);uint64_t no=0;
  for(size_t i=0;i<ncnt;i++){bb64b(&bi,no);bb64b(&bi,(uint64_t)ns[i].size);bb32b(&bi,ns[i].flags);bb_add(&bi,ns[i].name,strlen(ns[i].name)+1u);no+=(uint64_t)ns[i].size;}
  size_t bc=bi.len+256u;uint8_t* bco=malloc(bc);size_t bcz=bco?lz4_enc(bi.d,bi.len,bco,bc):0;
- uint32_t fl=0x43u;const uint8_t* bo=bco;if(!bcz||bcz>=bi.len){bo=bi.d;bcz=bi.len;fl=0x40u;}
- BB hd={0};bb_add(&hd,"UnityFS\0",8);bb32b(&hd,6u);bb_add(&hd,"5.x.x\0",6);
+ /* Match stock Unity 2021.3.27f1 Android bundles: fmt=8, 0x200|0x40|(0x03|0x00), 16-byte aligned sections. */
+ uint32_t fl=0x243u;const uint8_t* bo=bco;if(!bcz||bcz>=bi.len){bo=bi.d;bcz=bi.len;fl=0x240u;}
+ BB hd={0};bb_add(&hd,"UnityFS\0",8);bb32b(&hd,8u);bb_add(&hd,"5.x.x\0",6);
  const char* v=BRC_UNITY_VERSION;(void)uv;bb_add(&hd,v,strlen(v)+1u);size_t hm=hd.len;
  bb64b(&hd,0);bb32b(&hd,(uint32_t)bcz);bb32b(&hd,(uint32_t)bi.len);bb32b(&hd,fl);
- wr64b(hd.d+hm,(uint64_t)hd.len+(uint64_t)bcz+(uint64_t)blk.len);
+ size_t hpad=aln16(hd.len)-hd.len;if(hpad)bb_add(&hd,NULL,hpad);
+ size_t bp0=hd.len,dp0=aln16(bp0+bcz),dpad=dp0-(bp0+bcz);
+ wr64b(hd.d+hm,(uint64_t)dp0+(uint64_t)blk.len);
  FILE* fp=fopen(opath,"wb");if(!fp){free(hd.d);free(bi.d);free(bco);free(blk.d);return -1;}
- fwrite(hd.d,1,hd.len,fp);fwrite(bo,1,bcz,fp);fwrite(blk.d,1,blk.len,fp);fclose(fp);
+ static const uint8_t zeros[16]={0};
+ fwrite(hd.d,1,hd.len,fp);fwrite(bo,1,bcz,fp);if(dpad)fwrite(zeros,1,dpad,fp);fwrite(blk.d,1,blk.len,fp);fclose(fp);
  free(hd.d);free(bi.d);free(bco);free(blk.d);return 0;
 }
 
@@ -1030,6 +1045,23 @@ static void parse_crewboom_cab(
   }
   try_parse_chardef_body(d,df,ents,oc,objs,obj,obz,p+8u,go_pid,cname,free_a,bnc_a,-1,cb,out_extras,out_extra_cnt);
  }
+ if(!cb->valid){
+  int logged=0;
+  for(int32_t i=0;i<oc&&logged<6;i++){
+   if(ents[i].cid!=114||ents[i].obz<64u)continue;
+   const uint8_t* obj=d+df+ents[i].obs;uint32_t obz=ents[i].obz;
+   int64_t go_pid=rdi64l(obj+4u);
+   size_t op=28u;char mn[64]="",s1[64]="";
+   if(rd_unity_str(obj,obz,&op,mn,sizeof(mn))!=0)continue;
+   size_t p=op;
+   int s1ok=(rd_unity_str(obj,obz,&p,s1,sizeof(s1))==0);
+   int32_t v0=0,v1=0,v2=0,v3=0;
+   if(s1ok&&p+16u<=obz){v0=rdi32l(obj+p);v1=rdi32l(obj+p+4u);v2=rdi32l(obj+p+8u);v3=rdi32l(obj+p+12u);}
+   cbb_log("cd_cand pid=%lld go=%lld sz=%u mn='%s' s1='%s'(%d) i=[%d,%d,%d,%d]",
+           (long long)ents[i].pid,(long long)go_pid,obz,mn,s1,s1ok,v0,v1,v2,v3);
+   logged++;
+  }
+ }
  /* Resolve exact character prefab from CharacterDefinition root_go_pid (injecting into m_Container if needed) */
  if(cb->valid&&cb->root_go_pid!=0){
   int gi=find_obj_idx(objs,oc,cb->root_go_pid);
@@ -1347,14 +1379,16 @@ int brc_repair_bundle_file(const char* bundle_path,char* info_buf,int info_cap){
  }
  fclose(fp);
  UfsNode* ns=NULL;size_t nc=0;char uv[64]={0};
- int rc=parse_unityfs(fb,fl,&ns,&nc,uv,sizeof(uv));free(fb);
+ uint32_t ufs_fmt=0u,ufs_flg=0u;int ufs_bad_bfl=0;
+ int rc=parse_unityfs_ex(fb,fl,&ns,&nc,uv,sizeof(uv),&ufs_fmt,&ufs_flg,&ufs_bad_bfl);free(fb);
  if(rc!=0){
   if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"ufs=%d",rc);
   return -5;
  }
  int need_uv=(strcmp(uv,BRC_UNITY_VERSION)!=0);
+ int need_ufs=(ufs_fmt<7u)||((ufs_flg&0x200u)==0u)||ufs_bad_bfl;
  int fixed_cabs=0,cab_cnt=0,cab_err=0;
- char first_desc[192]="";
+ char first_desc[224]="";
  for(size_t i=0;i<nc;i++){
   if(ends_with_ci(ns[i].name,".resS")||ends_with_ci(ns[i].name,".resource"))continue;
   cab_cnt++;
@@ -1362,8 +1396,8 @@ int brc_repair_bundle_file(const char* bundle_path,char* info_buf,int info_cap){
   int need=cab_needs_android_rewrite(ns[i].data,ns[i].size,&ci);
   if(need<0){cab_err++;continue;}
   if(!first_desc[0]){
-   snprintf(first_desc,sizeof(first_desc),"uv=%s sf_uv=%s tp=%u tt=%u tc=%d oc=%d",
-            uv,ci.sf_uv,ci.tp,ci.tt,ci.tc,ci.oc);
+   snprintf(first_desc,sizeof(first_desc),"fmt=%u flg=0x%x bb=%d uv=%s sf_uv=%s tp=%u tt=%u tc=%d oc=%d",
+            ufs_fmt,ufs_flg,ufs_bad_bfl,uv,ci.sf_uv,ci.tp,ci.tt,ci.tc,ci.oc);
   }
   if(need>0){
    uint8_t* fc=NULL;size_t fcs=0;
@@ -1379,7 +1413,7 @@ int brc_repair_bundle_file(const char* bundle_path,char* info_buf,int info_cap){
    }
   }
  }
- if(!need_uv&&fixed_cabs==0){
+ if(!need_uv&&!need_ufs&&fixed_cabs==0){
   for(size_t i=0;i<nc;i++){free(ns[i].name);free(ns[i].data);}free(ns);
   if(info_buf&&info_cap>0)snprintf(info_buf,(size_t)info_cap,"ok %s",first_desc);
   cbb_log("repair skip (already ok): %s (%s)",bundle_path,first_desc);
@@ -1400,9 +1434,9 @@ int brc_repair_bundle_file(const char* bundle_path,char* info_buf,int info_cap){
   return -7;
  }
  if(info_buf&&info_cap>0){
-  snprintf(info_buf,(size_t)info_cap,"fixed=%d/%d uv=%d (%s)",fixed_cabs,cab_cnt,need_uv,first_desc);
+  snprintf(info_buf,(size_t)info_cap,"fixed=%d/%d uv=%d ufs=%d (%s)",fixed_cabs,cab_cnt,need_uv,need_ufs,first_desc);
  }
- cbb_log("repair done: %s fixed=%d/%d need_uv=%d err=%d (%s)",
-         bundle_path,fixed_cabs,cab_cnt,need_uv,cab_err,first_desc);
+ cbb_log("repair done: %s fixed=%d/%d need_uv=%d need_ufs=%d err=%d (%s)",
+         bundle_path,fixed_cabs,cab_cnt,need_uv,need_ufs,cab_err,first_desc);
  return 1;
 }
