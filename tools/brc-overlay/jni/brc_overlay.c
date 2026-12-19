@@ -596,6 +596,7 @@ static void* g_m_tf_get_lossy_scale = NULL;
 static void* g_t_animator = NULL;
 static void* g_m_anim_get_bone = NULL;
 static void* g_m_anim_get_is_human = NULL;
+static void* g_m_anim_get_hscale = NULL;
 static void* g_m_anim_set_root_mot = NULL;
 static void* g_m_anim_set_cull = NULL;
 static void* g_m_anim_get_ctrl = NULL;
@@ -697,6 +698,19 @@ static int g_boost_sync_saved[MAX_BOOST_SYNC_TFS];
 static float g_boost_sync_lpos[MAX_BOOST_SYNC_TFS][3];
 static int g_boost_sync_tf_count = 0;
 static int g_boost_sync_tf_logged = 0;
+static void* g_orig_skateboard_tf = NULL;
+static void* g_custom_skateboard_tf = NULL;
+static int g_board_late_logged = 0;
+/* Post-Animator LateUpdate invoker hook (fixes Animator overwriting prop sync) */
+typedef void* (*fn_il2cpp_invoker)(void* mp, const void* mi, void* obj, void** args, void* ret);
+static fn_il2cpp_invoker g_orig_late_invoker = NULL;
+static void* g_late_hook_mi = NULL;
+static int g_late_hook_installed = 0;
+static int g_late_hook_is_cv = 0;
+static int g_late_hook_is_global = 0;
+static uint32_t g_late_hook_hits = 0;
+static int g_late_sync_logged = 0;
+static __thread int g_in_late_hook = 0;
 /* Hand/prop world-space sync (spraycan/phone) + phoneDirection + headTf */
 static void* g_orig_prop_l_tf = NULL;
 static void* g_orig_prop_r_tf = NULL;
@@ -1286,6 +1300,7 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_t_animator = get_refl_type(k_anim);
         g_m_anim_get_bone = s_class_get_method(k_anim, "GetBoneTransform", 1);
         g_m_anim_get_is_human = s_class_get_method(k_anim, "get_isHuman", 0);
+        g_m_anim_get_hscale = s_class_get_method(k_anim, "get_humanScale", 0);
         g_m_anim_set_root_mot = s_class_get_method(k_anim, "set_applyRootMotion", 1);
         g_m_anim_set_cull = s_class_get_method(k_anim, "set_cullingMode", 1);
         g_m_anim_get_ctrl = s_class_get_method(k_anim, "get_runtimeAnimatorController", 0);
@@ -3231,6 +3246,10 @@ static void restore_moved_props(void) {
     }
     g_boost_sync_tf_count = 0;
     g_boost_sync_tf_logged = 0;
+    g_orig_skateboard_tf = NULL;
+    g_custom_skateboard_tf = NULL;
+    g_board_late_logged = 0;
+    g_late_sync_logged = 0;
     g_boost_vfx_count = 0;
     g_boost_vfx_was_hidden = 0;
     g_boost_vfx_logged = 0;
@@ -3855,6 +3874,8 @@ static void cache_custom_skate_offsets(void* pl, void* cv, void* inst_tf, void* 
         }
         g_orig_skate_l_tf = find_tf_by_name_ci(cv_tf, inst_tf, "skateLeft(Clone)", 0);
         g_orig_skate_r_tf = find_tf_by_name_ci(cv_tf, inst_tf, "skateRight(Clone)", 0);
+        g_orig_skateboard_tf = find_tf_by_name_ci(cv_tf, inst_tf, "skateboard", 0);
+        if (is_unity_obj_alive(inst_tf)) g_custom_skateboard_tf = find_tf_by_name_ci(inst_tf, NULL, "skateboard", 0);
     }
 
     collect_boost_vfx_renderers(pl, cv);
@@ -4522,6 +4543,25 @@ static void setup_prefab_on_cv(void* pl, void* cv, void* inst, void* cv_tf, int3
             s_field_set(cv, g_f_cv_can_blink, &nb);
         }
         cache_custom_skate_offsets(pl, cv, itf, cv_tf);
+        {
+            float cv_hs = -1.0f, cust_hs = -1.0f;
+            void* cv_anim_cmp = NULL;
+            if (g_f_cv_anim && is_unity_obj_alive(cv)) s_field_get(cv, g_f_cv_anim, &cv_anim_cmp);
+            if (g_m_anim_get_hscale && is_unity_obj_alive(cv_anim_cmp)) {
+                void* e = NULL; void* b = s_runtime_invoke(g_m_anim_get_hscale, cv_anim_cmp, NULL, &e);
+                if (!e && b) cv_hs = *(const float*)((const uint8_t*)b + 0x10);
+            }
+            if (g_m_anim_get_hscale && is_unity_obj_alive(g_custom_anim)) {
+                void* e = NULL; void* b = s_runtime_invoke(g_m_anim_get_hscale, g_custom_anim, NULL, &e);
+                if (!e && b) cust_hs = *(const float*)((const uint8_t*)b + 0x10);
+            }
+            Vec3 ils = {1.0f, 1.0f, 1.0f}, cls = {1.0f, 1.0f, 1.0f};
+            if (is_unity_obj_alive(itf)) tf_get_vec3(g_m_tf_get_lscale, itf, &ils);
+            if (is_unity_obj_alive(cv_tf)) tf_get_vec3(g_m_tf_get_lscale, cv_tf, &cls);
+            float ratio = (cv_hs > 0.05f && cust_hs > 0.05f) ? (cust_hs / cv_hs) : -1.0f;
+            diag_log("SCALE_CMP", "cv_hs=%.3f cust_hs=%.3f ratio=%.3f rig_scale=%.2f inst_ls=(%.2f,%.2f,%.2f) cv_ls=(%.2f,%.2f,%.2f)",
+                     cv_hs, cust_hs, ratio, g_custom_rig_scale, ils.x, ils.y, ils.z, cls.x, cls.y, cls.z);
+        }
         cache_cb_hands_and_anims(pl, cv, itf, cv_tf, man);
         apply_custom_skate_offsets_if_active();
         register_orig_prop_watch(cv, cv_tf, itf);
@@ -5600,7 +5640,9 @@ static void tick_character_and_skin_on_main_thread(void) {
     if (is_unity_obj_alive(g_custom_prefab_go)) {
         keep_orig_renderers_hidden();
         sync_custom_animator(pl, cv);
-        sync_native_props_to_custom_rig();
+        if (__atomic_load_n(&g_late_hook_hits, __ATOMIC_RELAXED) < 2u) {
+            sync_native_props_to_custom_rig();
+        }
         watch_orig_props_diag();
     }
 
@@ -6300,6 +6342,98 @@ static void** find_icall_slot(void* method) {
     return NULL;
 }
 
+static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void** args, void* ret) {
+    fn_il2cpp_invoker orig = __atomic_load_n(&g_orig_late_invoker, __ATOMIC_ACQUIRE);
+    void* res = orig ? orig(mp, mi, obj, args, ret) : NULL;
+    if (g_in_late_hook) return res;
+    if (!g_late_hook_is_global) {
+        void* want = g_late_hook_is_cv ? g_applied_cv : g_applied_pl;
+        if (!obj || obj != want) return res;
+    }
+    if (!is_unity_obj_alive(g_custom_prefab_go)) return res;
+
+    g_in_late_hook = 1;
+    uint32_t hits = __atomic_add_fetch(&g_late_hook_hits, 1u, __ATOMIC_RELAXED);
+
+    /* Sample pre-sync Animator output for diagnostics */
+    Vec3 jp_before = {0.0f, 0.0f, 0.0f}, jp_cust = {0.0f, 0.0f, 0.0f};
+    int have_pre = 0;
+    if (!g_late_sync_logged && is_unity_obj_alive(g_orig_jetpack_tf) && is_unity_obj_alive(g_custom_jetpack_tf)) {
+        have_pre = tf_get_vec3(g_m_tf_get_pos, g_orig_jetpack_tf, &jp_before) &&
+                   tf_get_vec3(g_m_tf_get_pos, g_custom_jetpack_tf, &jp_cust);
+    }
+
+    sync_native_props_to_custom_rig();
+
+    if (!g_late_sync_logged && have_pre) {
+        Vec3 jp_after = {0.0f, 0.0f, 0.0f};
+        tf_get_vec3(g_m_tf_get_pos, g_orig_jetpack_tf, &jp_after);
+        float dx = jp_before.x - jp_cust.x, dy = jp_before.y - jp_cust.y, dz = jp_before.z - jp_cust.z;
+        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        g_late_sync_logged = 1;
+        diag_log("LATE_SYNC", "hits=%u jp_anim=(%.3f,%.3f,%.3f) jp_cust=(%.3f,%.3f,%.3f) drift=%.3f jp_after=(%.3f,%.3f,%.3f)",
+                 hits, jp_before.x, jp_before.y, jp_before.z,
+                 jp_cust.x, jp_cust.y, jp_cust.z, dist,
+                 jp_after.x, jp_after.y, jp_after.z);
+    }
+
+    if (!g_board_late_logged && is_unity_obj_alive(g_orig_skateboard_tf) && get_tf_child_count_safe(g_orig_skateboard_tf) > 0) {
+        Vec3 ob = {0.0f, 0.0f, 0.0f}, cb = {0.0f, 0.0f, 0.0f}, fl = {0.0f, 0.0f, 0.0f}, fr = {0.0f, 0.0f, 0.0f};
+        int ho = tf_get_vec3(g_m_tf_get_pos, g_orig_skateboard_tf, &ob);
+        int hc = is_unity_obj_alive(g_custom_skateboard_tf) && tf_get_vec3(g_m_tf_get_pos, g_custom_skateboard_tf, &cb);
+        int hf = is_unity_obj_alive(g_custom_foot_l_tf) && is_unity_obj_alive(g_custom_foot_r_tf) &&
+                 tf_get_vec3(g_m_tf_get_pos, g_custom_foot_l_tf, &fl) &&
+                 tf_get_vec3(g_m_tf_get_pos, g_custom_foot_r_tf, &fr);
+        if (ho && hf) {
+            Vec3 mid = { 0.5f * (fl.x + fr.x), 0.5f * (fl.y + fr.y), 0.5f * (fl.z + fr.z) };
+            float dmx = ob.x - mid.x, dmy = ob.y - mid.y, dmz = ob.z - mid.z;
+            float dmid = sqrtf(dmx * dmx + dmy * dmy + dmz * dmz);
+            g_board_late_logged = 1;
+            diag_log("BOARD_LATE", "orig=(%.3f,%.3f,%.3f) foot_mid=(%.3f,%.3f,%.3f) d_mid=%.3f has_cust_b=%d cust_b=(%.3f,%.3f,%.3f)",
+                     ob.x, ob.y, ob.z, mid.x, mid.y, mid.z, dmid, hc, cb.x, cb.y, cb.z);
+        }
+    }
+
+    g_in_late_hook = 0;
+    return res;
+}
+
+static void install_late_update_hook(const void** asms, size_t count) {
+    if (g_late_hook_installed || !s_class_get_method || !s_method_get_name) return;
+    static const struct { const char* ns; const char* cls; int is_cv; int is_global; } cands[] = {
+        { "Reptile", "Player", 0, 0 },
+        { "Reptile", "CharacterVisual", 1, 0 },
+        { "Reptile", "GameplayCamera", 0, 1 },
+        { "Reptile", "WorldHandler", 0, 1 },
+    };
+    for (size_t i = 0; i < sizeof(cands) / sizeof(cands[0]); i++) {
+        void* kl = g_asm_csharp_img ? s_class_from_name(g_asm_csharp_img, cands[i].ns, cands[i].cls) : NULL;
+        if (!kl) kl = find_class_any(asms, count, cands[i].ns, cands[i].cls);
+        if (!kl) continue;
+        void* mi = s_class_get_method(kl, "LateUpdate", 0);
+        if (!mi || (uintptr_t)mi < 0x10000u) continue;
+        const char* api_name = s_method_get_name(mi);
+        if (!api_name || strcmp(api_name, "LateUpdate") != 0) continue;
+        /* Verify IL2CPP v29 MethodInfo layout: [0x00]=methodPointer, [0x08]=invoker_method, [0x10]=name */
+        void* mp = *(void* const*)((const uint8_t*)mi + 0x00);
+        void* inv = *(void* const*)((const uint8_t*)mi + 0x08);
+        const char* raw_name = *(const char* const*)((const uint8_t*)mi + 0x10);
+        if (!mp || !inv || !raw_name || (uintptr_t)raw_name < 0x10000u) continue;
+        if (raw_name != api_name) continue;
+        if (inv == (void*)hook_late_update_invoker) { g_late_hook_installed = 1; return; }
+        __atomic_store_n(&g_orig_late_invoker, (fn_il2cpp_invoker)inv, __ATOMIC_RELEASE);
+        *(void**)((uint8_t*)mi + 0x08) = (void*)hook_late_update_invoker;
+        g_late_hook_mi = mi;
+        g_late_hook_is_cv = cands[i].is_cv;
+        g_late_hook_is_global = cands[i].is_global;
+        g_late_hook_installed = 1;
+        diag_log("LATE_HOOK", "installed %s.%s::LateUpdate mi=%p mp=%p orig_inv=%p",
+                 cands[i].ns, cands[i].cls, mi, mp, inv);
+        return;
+    }
+    diag_log("LATE_HOOK", "not installed (no matching LateUpdate invoker)");
+}
+
 static void install_mouse_hooks(const void** asms, size_t count) {
     if (g_mouse_hooks_installed) return;
     void* input_klass = find_class_any(asms, count, "UnityEngine", "Input");
@@ -6479,6 +6613,7 @@ static int ensure_ready(void) {
 
     install_mouse_hooks(asms, count);
     resolve_mod_syms(asms, count);
+    install_late_update_hook(asms, count);
     resolve_music_syms(asms, count);
     return 1;
 }
