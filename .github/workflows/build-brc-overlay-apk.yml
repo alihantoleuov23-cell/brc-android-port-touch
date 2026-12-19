@@ -13,7 +13,7 @@ permissions:
 
 env:
   BRC_APK_VERSION: "v1.2.0-crewboom"
-  BRC_VC_BUMP: "1"
+  BRC_VC_BUMP: "0"
   BRC_VERSION_NAME: "1.2.0-crewboom"
 
 jobs:
@@ -34,6 +34,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          BRC_VERSION_CODE: ""
+          BRC_RUN_NUM: "${{ github.run_number }}"
         run: |
           set -euo pipefail
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -59,6 +61,7 @@ jobs:
 
           java -jar work/apktool.jar d -f --no-src -o work/decoded work/orig.apk
           python3 -c "import PIL" 2>/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
+          export BRC_VERSION_CODE=$((100 + BRC_RUN_NUM))
           python3 tools/brc-overlay/patch_apk.py prepare work/decoded
 
           mkdir -p work/decoded/lib/arm64-v8a

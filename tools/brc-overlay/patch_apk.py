@@ -302,8 +302,13 @@ def patch_icons(decoded_dir: str) -> None:
 
 
 def patch_version_info(decoded_dir: str) -> None:
+    vc_abs_str = os.environ.get("BRC_VERSION_CODE", "").strip()
     vc_bump_str = os.environ.get("BRC_VC_BUMP", "0").strip()
     new_vname = os.environ.get("BRC_VERSION_NAME", "").strip()
+    try:
+        vc_abs = int(vc_abs_str) if vc_abs_str else 0
+    except ValueError:
+        vc_abs = 0
     try:
         vc_bump = int(vc_bump_str)
     except ValueError:
@@ -317,10 +322,10 @@ def patch_version_info(decoded_dir: str) -> None:
     with open(yml_path, "r", encoding="utf-8") as f:
         yml = f.read()
     orig_yml = yml
-    if vc_bump > 0:
+    if vc_abs > 0 or vc_bump > 0:
         def _bump(m):
             old_vc = int(m.group(2))
-            new_vc = old_vc + vc_bump
+            new_vc = vc_abs if vc_abs > 0 else (old_vc + vc_bump)
             print(f"Patched apktool.yml versionCode: {old_vc} -> {new_vc}")
             return f"{m.group(1)}{new_vc}{m.group(3)}"
         yml, n_vc = re.subn(r"(versionCode:\s*['\"]?)(\d+)(['\"]?)", _bump, yml, count=1)
