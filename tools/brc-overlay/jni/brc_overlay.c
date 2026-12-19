@@ -164,6 +164,7 @@ static void crash_write_addr_sym(int fd, const char* label, uintptr_t addr) {
 }
 
 static uint32_t g_skin_diag_shadow = 0;
+static const char* volatile g_late_hook_desc = "none";
 static char g_skin_err_shadow[256] = {0};
 static char g_skin_path_shadow[512] = {0};
 
@@ -191,6 +192,7 @@ static void crash_dump_to_fd(int fd, int sig, const siginfo_t* si, const void* u
 #endif
     const char* step = (const char*)g_last_crash_step;
     crash_ws(fd, "step="); crash_ws(fd, step ? step : "?");
+    crash_ws(fd, " late_hook="); crash_ws(fd, (const char*)g_late_hook_desc);
     crash_ws(fd, " skin_diag="); crash_wu64_hex(fd, (uint64_t)g_skin_diag_shadow);
     crash_ws(fd, "\nskin_err="); crash_ws(fd, g_skin_err_shadow);
     crash_ws(fd, "\nskin_path="); crash_ws(fd, g_skin_path_shadow);
@@ -612,6 +614,7 @@ static void* g_m_anim_update = NULL;
 static void* g_m_anim_get_float = NULL;
 static void* g_m_anim_set_float = NULL;
 static void* g_m_anim_str_hash = NULL;
+static void* g_m_behav_get_en = NULL;
 static void* g_m_behav_set_en = NULL;
 static void* g_m_asi_short_hash = NULL;
 static void* g_m_asi_full_hash = NULL;
@@ -1319,7 +1322,10 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_anim_str_hash = find_method_sig(k_anim, "StringToHash", 1, "String", NULL);
     }
     void* k_behav = find_class_any(asms, count, "UnityEngine", "Behaviour");
-    if (k_behav) g_m_behav_set_en = s_class_get_method(k_behav, "set_enabled", 1);
+    if (k_behav) {
+        g_m_behav_get_en = s_class_get_method(k_behav, "get_enabled", 0);
+        g_m_behav_set_en = s_class_get_method(k_behav, "set_enabled", 1);
+    }
     void* k_asi_st = find_class_any(asms, count, "UnityEngine", "AnimatorStateInfo");
     if (k_asi_st) {
         g_m_asi_short_hash = s_class_get_method(k_asi_st, "get_shortNameHash", 0);
@@ -3187,12 +3193,14 @@ static void restore_moved_props(void) {
     restore_one_saved_tf(g_orig_skate_r_tf, &g_orig_skate_r_saved, g_orig_skate_r_lpos, g_orig_skate_r_lrot, g_orig_skate_r_lscale);
     restore_one_saved_tf(g_orig_hand_l_tgt, &g_orig_hand_l_saved, g_orig_hand_l_lpos, g_orig_hand_l_lrot, g_orig_hand_l_lscale);
     restore_one_saved_tf(g_orig_hand_r_tgt, &g_orig_hand_r_saved, g_orig_hand_r_lpos, g_orig_hand_r_lrot, g_orig_hand_r_lscale);
-    if (g_has_orig_head_tf && g_f_pl_head_tf && s_field_set && is_unity_obj_alive(g_orig_head_tf_pl)) {
+    if (g_has_orig_head_tf && g_f_pl_head_tf && s_field_set &&
+        is_unity_obj_alive(g_orig_head_tf_pl) && is_unity_obj_alive(g_orig_head_tf_val)) {
         void* ov = g_orig_head_tf_val;
         s_field_set(g_orig_head_tf_pl, g_f_pl_head_tf, &ov);
     }
     g_has_orig_head_tf = 0; g_orig_head_tf_pl = NULL; g_orig_head_tf_val = NULL;
-    if (g_has_orig_phone_dir && g_f_pl_phone_dir && s_field_set && is_unity_obj_alive(g_orig_phone_dir_pl)) {
+    if (g_has_orig_phone_dir && g_f_pl_phone_dir && s_field_set &&
+        is_unity_obj_alive(g_orig_phone_dir_pl) && is_unity_obj_alive(g_orig_phone_dir_val)) {
         void* ov = g_orig_phone_dir_val;
         s_field_set(g_orig_phone_dir_pl, g_f_pl_phone_dir, &ov);
     }
@@ -3344,6 +3352,7 @@ static void init_anim_param_hashes(void* pl) {
 }
 
 static void sync_custom_animator(void* pl, void* cv) {
+    if (g_in_late_hook) return;
     if (!g_anim_is_human || !is_unity_obj_alive(g_custom_anim) || !is_unity_obj_alive(cv) || !g_f_cv_anim) return;
     void* cv_anim = NULL;
     s_field_get(cv, g_f_cv_anim, &cv_anim);
@@ -3352,9 +3361,18 @@ static void sync_custom_animator(void* pl, void* cv) {
     /* 1. Sync runtimeAnimatorController */
     set_crash_step("sync_anim_enable");
     if (g_m_behav_set_en) {
-        uint8_t on = 1; void* ea[1] = { &on }; void* e0 = NULL;
-        s_runtime_invoke(g_m_behav_set_en, g_custom_anim, ea, &e0);
+        int need_en = 1;
+        if (g_m_behav_get_en) {
+            void* eg = NULL;
+            void* eb = s_runtime_invoke(g_m_behav_get_en, g_custom_anim, NULL, &eg);
+            if (!eg && eb && *(const uint8_t*)((const uint8_t*)eb + 0x10) != 0) need_en = 0;
+        }
+        if (need_en) {
+            uint8_t on = 1; void* ea[1] = { &on }; void* e0 = NULL;
+            s_runtime_invoke(g_m_behav_set_en, g_custom_anim, ea, &e0);
+        }
     }
+    set_crash_step("sync_anim_ctrl");
     if (g_m_anim_get_ctrl && g_m_anim_set_ctrl) {
         void* exc = NULL;
         void* src_ctrl = s_runtime_invoke(g_m_anim_get_ctrl, cv_anim, NULL, &exc);
@@ -3376,6 +3394,7 @@ static void sync_custom_animator(void* pl, void* cv) {
     }
 
     /* 2. Sync speed */
+    set_crash_step("sync_anim_speed");
     if (g_m_anim_get_speed && g_m_anim_set_speed) {
         void* exc = NULL;
         void* sbox = s_runtime_invoke(g_m_anim_get_speed, cv_anim, NULL, &exc);
@@ -3388,6 +3407,7 @@ static void sync_custom_animator(void* pl, void* cv) {
     }
 
     /* 3. Sync layers & current state info */
+    set_crash_step("sync_anim_layers");
     int32_t layers = 1;
     if (g_m_anim_get_layers) {
         void* exc = NULL;
@@ -3474,6 +3494,7 @@ static void sync_custom_animator(void* pl, void* cv) {
                         if (need_play) {
                             float play_nt = norm_t - (float)((int32_t)norm_t);
                             if (play_nt < 0.0f) play_nt += 1.0f;
+                            set_crash_step("sync_anim_play");
                             void* pa[3] = { &play_hash, &L, &play_nt };
                             void* ep = NULL;
                             s_runtime_invoke(g_m_anim_play_hash, g_custom_anim, pa, &ep);
@@ -3487,7 +3508,8 @@ static void sync_custom_animator(void* pl, void* cv) {
             }
         }
     }
-    if (did_state_change && g_m_anim_update) {
+    if (did_state_change && g_m_anim_update && is_unity_obj_alive(g_custom_anim)) {
+        set_crash_step("sync_anim_update");
         float dt0 = 0.0f;
         void* ua[1] = { &dt0 };
         void* eu = NULL;
@@ -3495,6 +3517,7 @@ static void sync_custom_animator(void* pl, void* cv) {
     }
 
     /* 4. Sync Player float blend parameters */
+    set_crash_step("sync_anim_floats");
     init_anim_param_hashes(pl);
     if (g_m_anim_get_float && g_m_anim_set_float) {
         for (int i = 0; i < 6; i++) {
@@ -3511,6 +3534,7 @@ static void sync_custom_animator(void* pl, void* cv) {
             }
         }
     }
+    set_crash_step("sync_anim_done");
 }
 
 static float clamp_scale_axis(float v) {
@@ -3812,6 +3836,29 @@ static void cache_custom_skate_offsets(void* pl, void* cv, void* inst_tf, void* 
             g_custom_jetpack_mode = "jetpackPos";
         }
     }
+    if (is_unity_obj_alive(g_custom_jetpack_tf) && !g_custom_jetpack_is_fallback) {
+        Vec3 jlp = {0.0f, 0.0f, 0.0f};
+        float jlen = 1.0f, plen = 1.0f;
+        if (tf_get_vec3(g_m_tf_get_lpos, g_custom_jetpack_tf, &jlp)) {
+            jlen = sqrtf(jlp.x * jlp.x + jlp.y * jlp.y + jlp.z * jlp.z);
+        }
+        if (g_m_tf_get_parent) {
+            void* pe = NULL;
+            void* jpar = s_runtime_invoke(g_m_tf_get_parent, g_custom_jetpack_tf, NULL, &pe);
+            if (!pe && is_unity_obj_alive(jpar)) {
+                Vec3 plp = {0.0f, 0.0f, 0.0f};
+                if (tf_get_vec3(g_m_tf_get_lpos, jpar, &plp)) {
+                    plen = sqrtf(plp.x * plp.x + plp.y * plp.y + plp.z * plp.z);
+                }
+            }
+        }
+        if (jlen < 0.04f && plen < 0.04f) {
+            g_custom_jetpack_is_fallback = 1;
+            g_custom_jetpack_base_up = 0.00f;
+            g_custom_jetpack_base_back = 0.17f;
+            g_custom_jetpack_mode = "jetpack(origin_back)";
+        }
+    }
     if (!is_unity_obj_alive(g_custom_jetpack_tf)) {
         void* bt = get_custom_human_bone(54 /* UpperChest */);
         if (is_unity_obj_alive(bt)) {
@@ -4082,32 +4129,9 @@ static void cache_cb_hands_and_anims(void* pl, void* cv, void* inst_tf, void* cv
         g_custom_hand_r_tf = find_tf_by_name_ci(inst_tf, NULL, "handr", 0);
         if (!is_unity_obj_alive(g_custom_hand_r_tf)) g_custom_hand_r_tf = get_custom_human_bone(18 /* RightHand */);
 
-        /* CrewBoom parity: update Player.headTf & Player.phoneDirBone */
-        if (is_unity_obj_alive(pl) && s_field_set) {
-            if (g_f_pl_head_tf && is_unity_obj_alive(g_custom_head_tf) && is_field_unity_obj_ref(g_f_pl_head_tf)) {
-                if (!g_has_orig_head_tf || g_orig_head_tf_pl != pl) {
-                    void* cur = NULL;
-                    if (s_field_get) s_field_get(pl, g_f_pl_head_tf, &cur);
-                    g_orig_head_tf_val = cur;
-                    g_orig_head_tf_pl = pl;
-                    g_has_orig_head_tf = 1;
-                }
-                void* nt = g_custom_head_tf;
-                s_field_set(pl, g_f_pl_head_tf, &nt);
-            }
-            void* c_pdir = find_tf_by_name_ci(inst_tf, NULL, "phoneDirection", 0);
-            if (g_f_pl_phone_dir && is_unity_obj_alive(c_pdir) && is_field_unity_obj_ref(g_f_pl_phone_dir)) {
-                if (!g_has_orig_phone_dir || g_orig_phone_dir_pl != pl) {
-                    void* cur = NULL;
-                    if (s_field_get) s_field_get(pl, g_f_pl_phone_dir, &cur);
-                    g_orig_phone_dir_val = cur;
-                    g_orig_phone_dir_pl = pl;
-                    g_has_orig_phone_dir = 1;
-                }
-                void* nt = c_pdir;
-                s_field_set(pl, g_f_pl_phone_dir, &nt);
-            }
-        }
+        /* Keep Player.headTf & Player.phoneDirBone on native metalHead(Clone) transforms:
+           overwriting them causes NullReferenceException in Player.LateUpdateAnimation()
+           (Transform.get_localRotation) on SPR/graffiti; Player.heightToHead stays updated. */
     }
 
     if (is_unity_obj_alive(cv)) {
@@ -4203,17 +4227,22 @@ static void sync_one_hand_or_prop(const char* tag,
 
 static void sync_native_props_to_custom_rig(void) {
     if (!is_unity_obj_alive(g_custom_prefab_go)) return;
+    set_crash_step("sync_props_jetpack");
     sync_jetpack_to_custom_back();
+    set_crash_step("sync_props_boost_vfx");
     enforce_boost_vfx_visibility();
+    set_crash_step("sync_props_skate_l");
     sync_one_inline_skate("L", &g_orig_skate_l_tf, "skateLeft(Clone)",
                           g_custom_skate_off_l_tf, g_custom_foot_l_tf,
                           &g_orig_skate_l_saved, g_orig_skate_l_lpos, g_orig_skate_l_lrot, g_orig_skate_l_lscale,
                           &g_skate_sync_logged_l);
+    set_crash_step("sync_props_hand_l");
     sync_one_hand_or_prop("L", g_orig_prop_l_tf, g_orig_hand_l_tf,
                           g_custom_prop_l_tf, g_custom_hand_l_tf,
                           &g_orig_hand_l_tgt, &g_orig_hand_l_saved,
                           g_orig_hand_l_lpos, g_orig_hand_l_lrot, g_orig_hand_l_lscale,
                           &g_hand_sync_logged_l);
+    set_crash_step("sync_props_hand_r");
     sync_one_hand_or_prop("R", g_orig_prop_r_tf, g_orig_hand_r_tf,
                           g_custom_prop_r_tf, g_custom_hand_r_tf,
                           &g_orig_hand_r_tgt, &g_orig_hand_r_saved,
@@ -4223,6 +4252,7 @@ static void sync_native_props_to_custom_rig(void) {
                           g_custom_skate_off_r_tf, g_custom_foot_r_tf,
                           &g_orig_skate_r_saved, g_orig_skate_r_lpos, g_orig_skate_r_lrot, g_orig_skate_r_lscale,
                           &g_skate_sync_logged_r);
+    set_crash_step("sync_props_done");
 }
 
 static void apply_custom_skate_offsets_if_active(void) {
@@ -6478,6 +6508,7 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
                    tf_get_vec3(g_m_tf_get_pos, g_custom_jetpack_tf, &jp_cust);
     }
 
+    set_crash_step("late_hook_sync");
     sync_native_props_to_custom_rig();
 
     if (!g_late_sync_logged && have_pre) {
@@ -6509,6 +6540,7 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
         }
     }
 
+    set_crash_step("late_hook_done");
     g_in_late_hook = 0;
     return res;
 }
@@ -6600,6 +6632,7 @@ static void install_late_update_hook(const void** asms, size_t count) {
         g_late_hook_mi = mi;
         g_late_hook_is_cv = cands[i].is_cv;
         g_late_hook_is_global = cands[i].is_global;
+        g_late_hook_desc = cands[i].cls;
         g_late_hook_installed = 1;
         diag_log("LATE_HOOK", "installed %s.%s::LateUpdate mi=%p mp=%p inv_off=0x%zx orig_inv=%p",
                  cands[i].ns, cands[i].cls, mi, mp, inv_off, inv);
