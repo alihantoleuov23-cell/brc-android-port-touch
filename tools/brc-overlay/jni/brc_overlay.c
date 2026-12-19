@@ -691,6 +691,12 @@ static uint8_t g_boost_vfx_orig_en[MAX_BOOST_VFX];
 static int g_boost_vfx_count = 0;
 static int g_boost_vfx_was_hidden = 0;
 static int g_boost_vfx_logged = 0;
+#define MAX_BOOST_SYNC_TFS 8
+static void* g_boost_sync_tfs[MAX_BOOST_SYNC_TFS];
+static int g_boost_sync_saved[MAX_BOOST_SYNC_TFS];
+static float g_boost_sync_lpos[MAX_BOOST_SYNC_TFS][3];
+static int g_boost_sync_tf_count = 0;
+static int g_boost_sync_tf_logged = 0;
 /* Hand/prop world-space sync (spraycan/phone) + phoneDirection + headTf */
 static void* g_orig_prop_l_tf = NULL;
 static void* g_orig_prop_r_tf = NULL;
@@ -3212,6 +3218,19 @@ static void restore_moved_props(void) {
             }
         }
     }
+    if (g_m_tf_set_lpos) {
+        for (int bti = 0; bti < g_boost_sync_tf_count; bti++) {
+            if (g_boost_sync_saved[bti] && is_unity_obj_alive(g_boost_sync_tfs[bti])) {
+                Vec3 lp = { g_boost_sync_lpos[bti][0], g_boost_sync_lpos[bti][1], g_boost_sync_lpos[bti][2] };
+                void* a[1] = { &lp }; void* e = NULL;
+                s_runtime_invoke(g_m_tf_set_lpos, g_boost_sync_tfs[bti], a, &e);
+            }
+            g_boost_sync_saved[bti] = 0;
+            g_boost_sync_tfs[bti] = NULL;
+        }
+    }
+    g_boost_sync_tf_count = 0;
+    g_boost_sync_tf_logged = 0;
     g_boost_vfx_count = 0;
     g_boost_vfx_was_hidden = 0;
     g_boost_vfx_logged = 0;
@@ -3559,13 +3578,58 @@ static void collect_boost_vfx_from_obj(void* obj, int require_name_match) {
     }
 }
 
+static int is_tf_descendant_of(void* tf, void* anc) {
+    if (!is_unity_obj_alive(tf) || !is_unity_obj_alive(anc) || !g_m_tf_get_parent) return 0;
+    void* cur = tf;
+    for (int d = 0; d < 24 && is_unity_obj_alive(cur); d++) {
+        if (cur == anc) return 1;
+        void* ep = NULL;
+        cur = s_runtime_invoke(g_m_tf_get_parent, cur, NULL, &ep);
+        if (ep) break;
+    }
+    return 0;
+}
+
+static void register_boost_sync_tf(void* obj, const char* tag) {
+    if (!is_unity_obj_alive(obj) || g_boost_sync_tf_count >= MAX_BOOST_SYNC_TFS) return;
+    void* tf = NULL;
+    if (g_k_transform && is_obj_instance_of(obj, g_k_transform)) {
+        tf = obj;
+    } else if (g_k_gameobject && is_obj_instance_of(obj, g_k_gameobject) && g_m_go_get_tf) {
+        void* et = NULL; tf = s_runtime_invoke(g_m_go_get_tf, obj, NULL, &et);
+        if (et) tf = NULL;
+    } else if (g_k_component && is_obj_instance_of(obj, g_k_component) && g_m_comp_get_tf) {
+        void* et = NULL; tf = s_runtime_invoke(g_m_comp_get_tf, obj, NULL, &et);
+        if (et) tf = NULL;
+    }
+    if (!is_unity_obj_alive(tf)) return;
+    int is_child_jp = is_tf_descendant_of(tf, g_orig_jetpack_tf);
+    if (!g_boost_sync_tf_logged) {
+        char par[128]; par[0] = 0;
+        get_tf_parent_chain(tf, par, sizeof(par));
+        diag_log("BOOST_VFX_TF", "field='%s' tf=%p under_jp=%d par=[%s]", tag ? tag : "?", tf, is_child_jp, par);
+    }
+    if (is_child_jp) return;
+    for (int i = 0; i < g_boost_sync_tf_count; i++) {
+        if (g_boost_sync_tfs[i] == tf) return;
+    }
+    g_boost_sync_tfs[g_boost_sync_tf_count] = tf;
+    g_boost_sync_saved[g_boost_sync_tf_count] = 0;
+    g_boost_sync_tf_count++;
+}
+
 static void collect_boost_vfx_renderers(void* pl, void* cv) {
     g_boost_vfx_count = 0;
     g_boost_vfx_was_hidden = 0;
+    g_boost_sync_tf_count = 0;
+    g_boost_sync_tf_logged = 0;
     if (g_f_pl_boost_trail && is_unity_obj_alive(pl) && is_field_unity_obj_ref(g_f_pl_boost_trail)) {
         void* bt = NULL;
         s_field_get(pl, g_f_pl_boost_trail, &bt);
-        if (is_unity_obj_alive(bt)) add_boost_vfx_rend(bt);
+        if (is_unity_obj_alive(bt)) {
+            add_boost_vfx_rend(bt);
+            register_boost_sync_tf(bt, "Player.boostpackTrail");
+        }
     }
     if (g_f_cv_vfx && is_unity_obj_alive(cv) && s_field_get_type && s_class_from_type &&
         s_class_is_valuetype && s_class_get_fields && s_field_get_name && s_field_get_offset && s_field_get) {
@@ -3606,7 +3670,10 @@ static void collect_boost_vfx_renderers(void* pl, void* cv) {
                             memcpy(&fobj, vbuf + (raw_off - hdr), sizeof(void*));
                         }
                     }
-                    if (is_unity_obj_alive(fobj)) collect_boost_vfx_from_obj(fobj, 0);
+                    if (is_unity_obj_alive(fobj)) {
+                        collect_boost_vfx_from_obj(fobj, 0);
+                        register_boost_sync_tf(fobj, fname);
+                    }
                 }
             }
         }
@@ -3614,10 +3681,11 @@ static void collect_boost_vfx_renderers(void* pl, void* cv) {
     if (is_unity_obj_alive(g_orig_jetpack_tf)) {
         collect_boost_vfx_from_obj(g_orig_jetpack_tf, 1);
     }
+    g_boost_sync_tf_logged = 1;
     if (!g_boost_vfx_logged) {
         g_boost_vfx_logged = 1;
         int hide_now = __atomic_load_n(&g_hide_boost_vfx, __ATOMIC_RELAXED);
-        diag_log("BOOST_VFX", "collected=%d hide=%d", g_boost_vfx_count, hide_now);
+        diag_log("BOOST_VFX", "collected=%d sync_tfs=%d hide=%d", g_boost_vfx_count, g_boost_sync_tf_count, hide_now);
     }
 }
 
@@ -3920,21 +3988,35 @@ static void sync_jetpack_to_custom_back(void) {
     float total_back = (g_custom_jetpack_is_fallback ? (g_custom_jetpack_base_back * g_custom_rig_scale) : 0.0f) + off_z;
 
     Vec3 tp = wp;
-    if (fabsf(total_up) > 1e-4f) tp.y += total_up;
-    if (fabsf(total_back) > 1e-4f) {
+    if (fabsf(total_up) > 1e-4f || fabsf(total_back) > 1e-4f) {
         Quat cv_rot = {0.0f, 0.0f, 0.0f, 1.0f};
         if (is_unity_obj_alive(g_skate_search_cv_tf)) {
             tf_get_quat(g_m_tf_get_rot, g_skate_search_cv_tf, &cv_rot);
         }
-        Vec3 local_back = { 0.0f, 0.0f, -1.0f };
-        Vec3 w_back = quat_rotate_vec3(cv_rot, local_back);
-        tp.x += w_back.x * total_back;
-        tp.y += w_back.y * total_back;
-        tp.z += w_back.z * total_back;
+        Vec3 local_off = { 0.0f, total_up, -total_back };
+        Vec3 w_off = quat_rotate_vec3(cv_rot, local_off);
+        tp.x += w_off.x;
+        tp.y += w_off.y;
+        tp.z += w_off.z;
     }
 
     void* a[1] = { &tp }; void* e2 = NULL;
     s_runtime_invoke(g_m_tf_set_pos, g_orig_jetpack_tf, a, &e2);
+    for (int bti = 0; bti < g_boost_sync_tf_count; bti++) {
+        void* btf = g_boost_sync_tfs[bti];
+        if (!is_unity_obj_alive(btf)) continue;
+        if (!g_boost_sync_saved[bti]) {
+            Vec3 lp = {0.0f, 0.0f, 0.0f};
+            if (tf_get_vec3(g_m_tf_get_lpos, btf, &lp)) {
+                g_boost_sync_lpos[bti][0] = lp.x;
+                g_boost_sync_lpos[bti][1] = lp.y;
+                g_boost_sync_lpos[bti][2] = lp.z;
+                g_boost_sync_saved[bti] = 1;
+            }
+        }
+        void* ba[1] = { &tp }; void* be = NULL;
+        s_runtime_invoke(g_m_tf_set_pos, btf, ba, &be);
+    }
     if (!g_jetpack_sync_logged) {
         g_jetpack_sync_logged = 1;
         diag_log("JETPACK_SYNC", "synced src='%s' fb=%d custom=(%.3f,%.3f,%.3f) -> target=(%.3f,%.3f,%.3f) off=(%.2f,%.2f)",
