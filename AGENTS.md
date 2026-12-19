@@ -201,5 +201,18 @@
   - `aarch64-linux-android24-clang -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra tools/brc-overlay/jni/brc_overlay.c tools/brc-overlay/jni/cbb_convert.c -ldl -lm -Wl,--no-undefined` (NO `-llog`).
   - `javac -source 1.8 -target 1.8` + `d8 --min-api 24`.
 
+## Latest Handoff (2026-12-19 — Spray Anim Sync + BMX 2-Bone Arm IK)
+- **Verified on `brc-diag-20261219-212320.log` (`mixamoyuya`)**:
+  - `LATE_HOOK` installed on `Reptile.Core::LateUpdate` (`inv_off=0x10`) and works (`jp_after` matches `JETPACK_SYNC` target; old `drift=0.164` was raw `jp_cust` without `total_back`).
+  - `SCALE_AUTO` applied `1.186` (`head_h`), `SCALE_CMP` returned `cv_hs=-1.000 cust_hs=-1.000`.
+  - Log showed 31x `Calling Animator.GotoState on Synchronize layer` right before spray screenshots (`21:24:22`, `21:24:26`).
+  - BMX screenshot (`21:25:05`): hands hovered wider/higher than grips because `mixamoyuya` has wider Mixamo proportions + `1.186x` root scale and no IK.
+- **Changed (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - Upgraded `sync_custom_animator()`: resolves `GetLayerName`, `IsInTransition`, `AnimatorStateInfo.get_loop`, `get_parameters`/`GetBool`/`SetBool`/`GetInteger`/`SetInteger`; tracks Unity Synchronized layers (`g_anim_layer_sync_hits[]`) so `Play()` is skipped on synced layers; clamps `play_nt` for non-looping clips; resets layer state on weight wake-up; syncs all cached Float/Int/Bool params per controller (with 6-float fallback); adds `[ANIM_LAYERS]`, `[ANIM_SYNC]`, `[ANIM_PARAMS]` logs.
+  - Added analytic 2-bone arm IK (`sync_bmx_hands_ik`) running in `LateUpdate` when `moveStyle == 1` (`BMX`) before `HAND_SYNC`, pulling custom `Left/RightHand` to live `orig handL/handR` while preserving elbow bend plane; logs `[BMX_IK]`.
+  - Added `m_hs=%p` to `[SCALE_CMP]` and `jp_tgt` to `[LATE_SYNC]`.
+  - Locally verified with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 warnings) and 500-pose Python IK test (`max_err <= 0.12 mm`).
+- **Next step on device**: install new CI APK in-place, record short `REC` log testing **spray** (near graffiti wall) and **BMX** riding, inspect `[ANIM_LAYERS]`, `[ANIM_SYNC]`, `[ANIM_PARAMS]`, `[BMX_IK]`, `[SCALE_CMP]`, and `[LATE_SYNC]`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.

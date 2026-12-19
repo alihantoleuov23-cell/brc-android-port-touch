@@ -613,12 +613,22 @@ static void* g_m_anim_play_hash = NULL;
 static void* g_m_anim_update = NULL;
 static void* g_m_anim_get_float = NULL;
 static void* g_m_anim_set_float = NULL;
+static void* g_m_anim_get_bool = NULL;
+static void* g_m_anim_set_bool = NULL;
+static void* g_m_anim_get_int = NULL;
+static void* g_m_anim_set_int = NULL;
+static void* g_m_anim_get_layer_name = NULL;
+static void* g_m_anim_is_in_trans = NULL;
+static void* g_m_anim_get_params = NULL;
 static void* g_m_anim_str_hash = NULL;
+static void* g_m_acp_get_hash = NULL;
+static void* g_m_acp_get_type = NULL;
 static void* g_m_behav_get_en = NULL;
 static void* g_m_behav_set_en = NULL;
 static void* g_m_asi_short_hash = NULL;
 static void* g_m_asi_full_hash = NULL;
 static void* g_m_asi_norm_time = NULL;
+static void* g_m_asi_loop = NULL;
 static void* g_m_rend_get_en = NULL;
 static void* g_m_rend_set_en = NULL;
 static void* g_m_rend_get_shmat = NULL;
@@ -724,6 +734,22 @@ static void* g_custom_prop_l_tf = NULL;
 static void* g_custom_prop_r_tf = NULL;
 static void* g_custom_hand_l_tf = NULL;
 static void* g_custom_hand_r_tf = NULL;
+static void* g_custom_l_upper_tf = NULL;
+static void* g_custom_l_lower_tf = NULL;
+static void* g_custom_r_upper_tf = NULL;
+static void* g_custom_r_lower_tf = NULL;
+static int g_bmx_ik_logged_l = 0;
+static int g_bmx_ik_logged_r = 0;
+static int g_has_last_jp_target = 0;
+static float g_last_jp_target[3] = {0.0f, 0.0f, 0.0f};
+static int g_anim_layer_sync_hits[8];
+static float g_anim_layer_last_w[8];
+static int g_anim_layers_logged = 0;
+static int g_anim_sync_log_count = 0;
+static void* g_anim_params_ctrl = NULL;
+static int g_anim_param_count = 0;
+static int32_t g_anim_param_hash[64];
+static int32_t g_anim_param_type[64];
 static int g_orig_hand_l_saved = 0;
 static int g_orig_hand_r_saved = 0;
 static float g_orig_hand_l_lpos[3], g_orig_hand_l_lrot[4], g_orig_hand_l_lscale[3];
@@ -1319,7 +1345,19 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_anim_update = s_class_get_method(k_anim, "Update", 1);
         g_m_anim_get_float = find_method_sig(k_anim, "GetFloat", 1, "Int32", NULL);
         g_m_anim_set_float = find_method_sig(k_anim, "SetFloat", 2, "Int32", "Single");
+        g_m_anim_get_bool = find_method_sig(k_anim, "GetBool", 1, "Int32", NULL);
+        g_m_anim_set_bool = find_method_sig(k_anim, "SetBool", 2, "Int32", "Boolean");
+        g_m_anim_get_int = find_method_sig(k_anim, "GetInteger", 1, "Int32", NULL);
+        g_m_anim_set_int = find_method_sig(k_anim, "SetInteger", 2, "Int32", "Int32");
+        g_m_anim_get_layer_name = find_method_sig(k_anim, "GetLayerName", 1, "Int32", NULL);
+        g_m_anim_is_in_trans = find_method_sig(k_anim, "IsInTransition", 1, "Int32", NULL);
+        g_m_anim_get_params = s_class_get_method(k_anim, "get_parameters", 0);
         g_m_anim_str_hash = find_method_sig(k_anim, "StringToHash", 1, "String", NULL);
+    }
+    void* k_acp = find_class_any(asms, count, "UnityEngine", "AnimatorControllerParameter");
+    if (k_acp) {
+        g_m_acp_get_hash = s_class_get_method(k_acp, "get_nameHash", 0);
+        g_m_acp_get_type = s_class_get_method(k_acp, "get_type", 0);
     }
     void* k_behav = find_class_any(asms, count, "UnityEngine", "Behaviour");
     if (k_behav) {
@@ -1331,6 +1369,7 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_asi_short_hash = s_class_get_method(k_asi_st, "get_shortNameHash", 0);
         g_m_asi_full_hash = s_class_get_method(k_asi_st, "get_fullPathHash", 0);
         g_m_asi_norm_time = s_class_get_method(k_asi_st, "get_normalizedTime", 0);
+        g_m_asi_loop = s_class_get_method(k_asi_st, "get_loop", 0);
     }
     void* k_rend = find_class_any(asms, count, "UnityEngine", "Renderer");
     if (k_rend) {
@@ -3209,8 +3248,18 @@ static void restore_moved_props(void) {
     g_orig_hand_l_tf = NULL; g_orig_hand_r_tf = NULL;
     g_custom_prop_l_tf = NULL; g_custom_prop_r_tf = NULL;
     g_custom_hand_l_tf = NULL; g_custom_hand_r_tf = NULL;
+    g_custom_l_upper_tf = NULL; g_custom_l_lower_tf = NULL;
+    g_custom_r_upper_tf = NULL; g_custom_r_lower_tf = NULL;
+    g_bmx_ik_logged_l = 0; g_bmx_ik_logged_r = 0;
+    g_has_last_jp_target = 0;
     g_orig_hand_l_tgt = NULL; g_orig_hand_r_tgt = NULL;
     g_hand_sync_logged_l = 0; g_hand_sync_logged_r = 0;
+    memset(g_anim_layer_sync_hits, 0, sizeof(g_anim_layer_sync_hits));
+    memset(g_anim_layer_last_w, 0, sizeof(g_anim_layer_last_w));
+    g_anim_layers_logged = 0;
+    g_anim_sync_log_count = 0;
+    g_anim_params_ctrl = NULL;
+    g_anim_param_count = 0;
     g_cb_orig_fs_hash = 0; g_cb_cust_fs_hash = 0;
     g_cb_orig_bn_hash = 0; g_cb_cust_bn_hash = 0;
     g_cb_anim_logged = 0;
@@ -3388,7 +3437,15 @@ static void sync_custom_animator(void* pl, void* cv) {
                     s_runtime_invoke(g_m_anim_set_cull, g_custom_anim, ca1, &e3);
                 }
                 g_last_anim_ctrl = src_ctrl;
-                for (int i = 0; i < 8; i++) g_last_anim_state[i] = 0;
+                for (int i = 0; i < 8; i++) {
+                    g_last_anim_state[i] = 0;
+                    g_anim_layer_sync_hits[i] = 0;
+                    g_anim_layer_last_w[i] = -1.0f;
+                }
+                g_anim_layers_logged = 0;
+                g_anim_sync_log_count = 0;
+                g_anim_params_ctrl = NULL;
+                g_anim_param_count = 0;
             }
         }
     }
@@ -3416,8 +3473,28 @@ static void sync_custom_animator(void* pl, void* cv) {
         if (layers > 8) layers = 8;
         if (layers < 1) layers = 1;
     }
+    if (!g_anim_layers_logged) {
+        g_anim_layers_logged = 1;
+        char lbuf[256];
+        int ln = snprintf(lbuf, sizeof(lbuf), "count=%d", (int)layers);
+        for (int32_t L = 0; L < layers && ln + 4 < (int)sizeof(lbuf); L++) {
+            char nm[48];
+            nm[0] = '\0';
+            if (g_m_anim_get_layer_name) {
+                void* ga[1] = { &L };
+                void* el = NULL;
+                void* ns = s_runtime_invoke(g_m_anim_get_layer_name, cv_anim, ga, &el);
+                if (!el && ns) read_il2cpp_str_utf8(ns, nm, sizeof(nm));
+            }
+            ln += snprintf(lbuf + ln, sizeof(lbuf) - (size_t)ln, " L%d='%s'", (int)L, nm);
+        }
+        diag_log("ANIM_LAYERS", "%s", lbuf);
+    }
+
     int did_state_change = 0;
     int32_t l0_short = 0;
+    float l0_nt = 0.0f;
+    int l0_in_tr = 0;
     int check_phase_now = ((g_anim_phase_tick++ % 6) == 0);
     void* m_hash = g_m_asi_full_hash ? g_m_asi_full_hash : g_m_asi_short_hash;
     for (int32_t L = 0; L < layers; L++) {
@@ -3433,6 +3510,22 @@ static void sync_custom_animator(void* pl, void* cv) {
                 s_runtime_invoke(g_m_anim_set_lw, g_custom_anim, sa, &e2);
             }
         }
+        int w_woke = (L > 0 && g_anim_layer_last_w[L] >= 0.0f && g_anim_layer_last_w[L] <= 0.001f && layer_w > 0.001f);
+        int w_cross = (g_anim_layer_last_w[L] < 0.0f) ||
+                      ((g_anim_layer_last_w[L] <= 0.01f) != (layer_w <= 0.01f)) ||
+                      ((g_anim_layer_last_w[L] >= 0.99f) != (layer_w >= 0.99f));
+        g_anim_layer_last_w[L] = layer_w;
+        if (w_woke) g_last_anim_state[L] = 0;
+
+        int in_tr = 0;
+        if (g_m_anim_is_in_trans) {
+            void* ta[1] = { &L };
+            void* et = NULL;
+            void* tb = s_runtime_invoke(g_m_anim_is_in_trans, cv_anim, ta, &et);
+            if (!et && tb && *(const uint8_t*)((const uint8_t*)tb + 0x10) != 0) in_tr = 1;
+        }
+        if (L == 0) l0_in_tr = in_tr;
+
         if (g_m_anim_get_state && m_hash && g_m_asi_norm_time && g_m_anim_play_hash) {
             void* ga[1] = { &L };
             void* exc = NULL;
@@ -3446,14 +3539,34 @@ static void sync_custom_animator(void* pl, void* cv) {
                     void* es = NULL; void* sbox = s_runtime_invoke(g_m_asi_short_hash, unboxed, NULL, &es);
                     if (!es && sbox) cur_short = *(const int32_t*)((const uint8_t*)sbox + 0x10);
                 }
-                if (L == 0) l0_short = cur_short;
+                int is_loop = 1;
+                if (g_m_asi_loop) {
+                    void* el = NULL; void* lbox = s_runtime_invoke(g_m_asi_loop, unboxed, NULL, &el);
+                    if (!el && lbox) is_loop = (*(const uint8_t*)((const uint8_t*)lbox + 0x10) != 0) ? 1 : 0;
+                }
                 void* e2 = NULL;
                 void* tbox = s_runtime_invoke(g_m_asi_norm_time, unboxed, NULL, &e2);
                 if (!e1 && hbox && !e2 && tbox) {
                     int32_t sh_hash = *(const int32_t*)((const uint8_t*)hbox + 0x10);
                     float norm_t = *(const float*)((const uint8_t*)tbox + 0x10);
-                    /* Skip Play() on inactive or Unity Synchronized layers (mirrors layer 0 state) */
-                    int is_sync_or_off = (L > 0 && (layer_w <= 0.001f || (l0_short != 0 && cur_short == l0_short)));
+                    if (!isfinite(norm_t)) norm_t = 0.0f;
+                    if (L == 0) { l0_short = cur_short; l0_nt = norm_t; }
+
+                    int same_as_l0 = 0;
+                    if (L > 0 && l0_short != 0 && cur_short == l0_short) {
+                        float f_cur = norm_t - floorf(norm_t);
+                        float f_l0 = l0_nt - floorf(l0_nt);
+                        float d0 = fabsf(f_cur - f_l0);
+                        if (d0 > 0.5f) d0 = 1.0f - d0;
+                        if (d0 < 0.08f) {
+                            same_as_l0 = 1;
+                            if (g_anim_layer_sync_hits[L] < 10) g_anim_layer_sync_hits[L]++;
+                        }
+                    }
+                    /* Never call Animator.Play on inactive or Unity Synchronized layers */
+                    int is_sync_or_off = (L > 0 && (layer_w <= 0.001f || same_as_l0 ||
+                                                    g_anim_layer_sync_hits[L] >= 2 ||
+                                                    (in_tr && l0_in_tr)));
                     if (sh_hash != 0 && !is_sync_or_off) {
                         int32_t play_hash = sh_hash;
                         int is_cb_override = 0;
@@ -3468,6 +3581,8 @@ static void sync_custom_animator(void* pl, void* cv) {
                             play_hash = g_cb_cust_bn_hash;
                             is_cb_override = 1;
                         }
+                        float play_nt = is_loop ? (norm_t - floorf(norm_t)) : (norm_t < 0.0f ? 0.0f : (norm_t > 1.0f ? 1.0f : norm_t));
+                        if (play_nt < 0.0f) play_nt = 0.0f;
                         int need_play = (play_hash != g_last_anim_state[L]);
                         if (!need_play && check_phase_now) {
                             void* ec = NULL;
@@ -3480,29 +3595,40 @@ static void sync_custom_animator(void* pl, void* cv) {
                                 if (!ec1 && chb && !ec2 && ctb) {
                                     int32_t c_hash = *(const int32_t*)((const uint8_t*)chb + 0x10);
                                     float c_nt = *(const float*)((const uint8_t*)ctb + 0x10);
-                                    float f1 = norm_t - (float)((int32_t)norm_t);
-                                    if (f1 < 0.0f) f1 += 1.0f;
-                                    float f2 = c_nt - (float)((int32_t)c_nt);
-                                    if (f2 < 0.0f) f2 += 1.0f;
-                                    float diff = f1 - f2;
-                                    if (diff < 0.0f) diff = -diff;
-                                    if (diff > 0.5f) diff = 1.0f - diff;
-                                    if (c_hash != play_hash || diff > 0.15f) need_play = 1;
+                                    if (!isfinite(c_nt)) c_nt = 0.0f;
+                                    float c_eff = is_loop ? (c_nt - floorf(c_nt)) : (c_nt < 0.0f ? 0.0f : (c_nt > 1.0f ? 1.0f : c_nt));
+                                    float diff = fabsf(play_nt - c_eff);
+                                    if (is_loop && diff > 0.5f) diff = 1.0f - diff;
+                                    if (c_hash != play_hash || (is_loop && diff > 0.15f) || (!is_loop && play_nt < 0.99f && diff > 0.25f)) {
+                                        need_play = 1;
+                                    }
                                 }
                             }
                         }
                         if (need_play) {
-                            float play_nt = norm_t - (float)((int32_t)norm_t);
-                            if (play_nt < 0.0f) play_nt += 1.0f;
                             set_crash_step("sync_anim_play");
                             void* pa[3] = { &play_hash, &L, &play_nt };
                             void* ep = NULL;
                             s_runtime_invoke(g_m_anim_play_hash, g_custom_anim, pa, &ep);
-                            if (play_hash != g_last_anim_state[L]) {
+                            int state_changed = (play_hash != g_last_anim_state[L]);
+                            if (state_changed || ep || (w_cross && L > 0)) {
+                                if (g_anim_sync_log_count < 48) {
+                                    g_anim_sync_log_count++;
+                                    diag_log("ANIM_SYNC", "L=%d w=%.2f sh=0x%x full=0x%x nt=%.2f lp=%d tr=%d exc=%d",
+                                             (int)L, layer_w, (unsigned)cur_short, (unsigned)play_hash,
+                                             play_nt, is_loop, in_tr, ep ? 1 : 0);
+                                }
+                            }
+                            if (state_changed) {
                                 did_state_change = 1;
                                 g_last_anim_state[L] = play_hash;
                             }
                         }
+                    } else if (w_cross && L > 0 && g_anim_sync_log_count < 48) {
+                        g_anim_sync_log_count++;
+                        diag_log("ANIM_SYNC", "skip L=%d w=%.2f sh=0x%x l0=0x%x sync_hits=%d tr=%d",
+                                 (int)L, layer_w, (unsigned)cur_short, (unsigned)l0_short,
+                                 g_anim_layer_sync_hits[L], in_tr);
                     }
                 }
             }
@@ -3516,21 +3642,79 @@ static void sync_custom_animator(void* pl, void* cv) {
         s_runtime_invoke(g_m_anim_update, g_custom_anim, ua, &eu);
     }
 
-    /* 4. Sync Player float blend parameters */
-    set_crash_step("sync_anim_floats");
-    init_anim_param_hashes(pl);
-    if (g_m_anim_get_float && g_m_anim_set_float) {
-        for (int i = 0; i < 6; i++) {
-            int32_t h = g_anim_param_hashes[i];
-            if (h == 0) continue;
+    /* 4. Sync ALL Animator Float/Int/Bool parameters (cached per controller) */
+    set_crash_step("sync_anim_params");
+    if (g_last_anim_ctrl && g_anim_params_ctrl != g_last_anim_ctrl) {
+        g_anim_params_ctrl = g_last_anim_ctrl;
+        g_anim_param_count = 0;
+        if (g_m_anim_get_params && g_m_acp_get_hash && g_m_acp_get_type) {
+            void* pe = NULL;
+            void* parr = s_runtime_invoke(g_m_anim_get_params, cv_anim, NULL, &pe);
+            if (!pe && parr) {
+                int32_t plen = *(const int32_t*)((const uint8_t*)parr + 0x18);
+                void** pitems = (void**)((uint8_t*)parr + 0x20);
+                for (int32_t i = 0; i < plen && g_anim_param_count < 64; i++) {
+                    void* prm = pitems[i];
+                    if (!prm) continue;
+                    void* eh = NULL; void* hbox = s_runtime_invoke(g_m_acp_get_hash, prm, NULL, &eh);
+                    void* et = NULL; void* tbox = s_runtime_invoke(g_m_acp_get_type, prm, NULL, &et);
+                    if (!eh && hbox && !et && tbox) {
+                        int32_t ty = *(const int32_t*)((const uint8_t*)tbox + 0x10);
+                        if (ty == 1 || ty == 3 || ty == 4) {
+                            g_anim_param_hash[g_anim_param_count] = *(const int32_t*)((const uint8_t*)hbox + 0x10);
+                            g_anim_param_type[g_anim_param_count] = ty;
+                            g_anim_param_count++;
+                        }
+                    }
+                }
+            }
+        }
+        diag_log("ANIM_PARAMS", "cached=%d ctrl=%p", g_anim_param_count, g_last_anim_ctrl);
+    }
+    if (g_anim_param_count > 0) {
+        for (int i = 0; i < g_anim_param_count; i++) {
+            int32_t h = g_anim_param_hash[i];
+            int32_t ty = g_anim_param_type[i];
             void* ga[1] = { &h };
             void* exc = NULL;
-            void* fbox = s_runtime_invoke(g_m_anim_get_float, cv_anim, ga, &exc);
-            if (!exc && fbox) {
-                float fv = *(const float*)((const uint8_t*)fbox + 0x10);
-                void* sa[2] = { &h, &fv };
-                void* e2 = NULL;
-                s_runtime_invoke(g_m_anim_set_float, g_custom_anim, sa, &e2);
+            if (ty == 1 && g_m_anim_get_float && g_m_anim_set_float) {
+                void* box = s_runtime_invoke(g_m_anim_get_float, cv_anim, ga, &exc);
+                if (!exc && box) {
+                    float fv = *(const float*)((const uint8_t*)box + 0x10);
+                    void* sa[2] = { &h, &fv }; void* e2 = NULL;
+                    s_runtime_invoke(g_m_anim_set_float, g_custom_anim, sa, &e2);
+                }
+            } else if (ty == 3 && g_m_anim_get_int && g_m_anim_set_int) {
+                void* box = s_runtime_invoke(g_m_anim_get_int, cv_anim, ga, &exc);
+                if (!exc && box) {
+                    int32_t iv = *(const int32_t*)((const uint8_t*)box + 0x10);
+                    void* sa[2] = { &h, &iv }; void* e2 = NULL;
+                    s_runtime_invoke(g_m_anim_set_int, g_custom_anim, sa, &e2);
+                }
+            } else if (ty == 4 && g_m_anim_get_bool && g_m_anim_set_bool) {
+                void* box = s_runtime_invoke(g_m_anim_get_bool, cv_anim, ga, &exc);
+                if (!exc && box) {
+                    uint8_t bv = (*(const uint8_t*)((const uint8_t*)box + 0x10) != 0) ? 1 : 0;
+                    void* sa[2] = { &h, &bv }; void* e2 = NULL;
+                    s_runtime_invoke(g_m_anim_set_bool, g_custom_anim, sa, &e2);
+                }
+            }
+        }
+    } else {
+        init_anim_param_hashes(pl);
+        if (g_m_anim_get_float && g_m_anim_set_float) {
+            for (int i = 0; i < 6; i++) {
+                int32_t h = g_anim_param_hashes[i];
+                if (h == 0) continue;
+                void* ga[1] = { &h };
+                void* exc = NULL;
+                void* fbox = s_runtime_invoke(g_m_anim_get_float, cv_anim, ga, &exc);
+                if (!exc && fbox) {
+                    float fv = *(const float*)((const uint8_t*)fbox + 0x10);
+                    void* sa[2] = { &h, &fv };
+                    void* e2 = NULL;
+                    s_runtime_invoke(g_m_anim_set_float, g_custom_anim, sa, &e2);
+                }
             }
         }
     }
@@ -4069,6 +4253,10 @@ static void sync_jetpack_to_custom_back(void) {
         tp.z += w_off.z;
     }
 
+    g_last_jp_target[0] = tp.x;
+    g_last_jp_target[1] = tp.y;
+    g_last_jp_target[2] = tp.z;
+    g_has_last_jp_target = 1;
     void* a[1] = { &tp }; void* e2 = NULL;
     s_runtime_invoke(g_m_tf_set_pos, g_orig_jetpack_tf, a, &e2);
     for (int bti = 0; bti < g_boost_sync_tf_count; bti++) {
@@ -4124,6 +4312,10 @@ static void cache_cb_hands_and_anims(void* pl, void* cv, void* inst_tf, void* cv
     if (is_unity_obj_alive(inst_tf)) {
         g_custom_prop_l_tf = find_tf_by_name_ci(inst_tf, NULL, "propl", 0);
         g_custom_prop_r_tf = find_tf_by_name_ci(inst_tf, NULL, "propr", 0);
+        g_custom_l_upper_tf = get_custom_human_bone(13 /* LeftUpperArm */);
+        g_custom_l_lower_tf = get_custom_human_bone(15 /* LeftLowerArm */);
+        g_custom_r_upper_tf = get_custom_human_bone(14 /* RightUpperArm */);
+        g_custom_r_lower_tf = get_custom_human_bone(16 /* RightLowerArm */);
         g_custom_hand_l_tf = find_tf_by_name_ci(inst_tf, NULL, "handl", 0);
         if (!is_unity_obj_alive(g_custom_hand_l_tf)) g_custom_hand_l_tf = get_custom_human_bone(17 /* LeftHand */);
         g_custom_hand_r_tf = find_tf_by_name_ci(inst_tf, NULL, "handr", 0);
@@ -4225,12 +4417,145 @@ static void sync_one_hand_or_prop(const char* tag,
     }
 }
 
+static Vec3 vec3_sub(Vec3 a, Vec3 b) { return (Vec3){ a.x - b.x, a.y - b.y, a.z - b.z }; }
+static Vec3 vec3_add(Vec3 a, Vec3 b) { return (Vec3){ a.x + b.x, a.y + b.y, a.z + b.z }; }
+static Vec3 vec3_scale(Vec3 a, float s) { return (Vec3){ a.x * s, a.y * s, a.z * s }; }
+static float vec3_dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static Vec3 vec3_cross(Vec3 a, Vec3 b) {
+    return (Vec3){ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+}
+static float vec3_len(Vec3 a) { return sqrtf(vec3_dot(a, a)); }
+static Vec3 vec3_norm(Vec3 a) {
+    float l = vec3_len(a);
+    if (l < 1e-6f || !isfinite(l)) return (Vec3){ 0.0f, 0.0f, 0.0f };
+    float inv = 1.0f / l;
+    return (Vec3){ a.x * inv, a.y * inv, a.z * inv };
+}
+static Quat quat_mul(Quat a, Quat b) {
+    Quat o;
+    o.x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y;
+    o.y = a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x;
+    o.z = a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w;
+    o.w = a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z;
+    return quat_normalize(o);
+}
+static Quat quat_axis_angle(Vec3 axis, float rad) {
+    Vec3 a = vec3_norm(axis);
+    float s = sinf(rad * 0.5f);
+    return quat_normalize((Quat){ a.x * s, a.y * s, a.z * s, cosf(rad * 0.5f) });
+}
+static Quat quat_from_to(Vec3 from, Vec3 to) {
+    Vec3 u = vec3_norm(from);
+    Vec3 v = vec3_norm(to);
+    float d = vec3_dot(u, v);
+    if (d > 0.999999f) return (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
+    if (d < -0.999999f) {
+        Vec3 ax = vec3_cross((Vec3){ 1.0f, 0.0f, 0.0f }, u);
+        if (vec3_len(ax) < 1e-4f) ax = vec3_cross((Vec3){ 0.0f, 1.0f, 0.0f }, u);
+        return quat_axis_angle(ax, 3.14159265f);
+    }
+    Vec3 c = vec3_cross(u, v);
+    return quat_normalize((Quat){ c.x, c.y, c.z, 1.0f + d });
+}
+
+static void solve_one_bmx_arm_ik(const char* tag,
+                                 void* upper_tf, void* lower_tf, void* hand_tf,
+                                 void* target_tf, void* orig_prop_tf,
+                                 int* logged) {
+    if (!g_m_tf_get_pos || !g_m_tf_get_rot || !g_m_tf_set_rot) return;
+    if (!is_unity_obj_alive(upper_tf) || !is_unity_obj_alive(lower_tf) ||
+        !is_unity_obj_alive(hand_tf) || !is_unity_obj_alive(target_tf)) return;
+    if (target_tf == orig_prop_tf) return;
+    if (upper_tf == lower_tf || lower_tf == hand_tf || upper_tf == hand_tf) return;
+
+    Vec3 S, E, W, T;
+    Quat S_rot, E_rot;
+    if (!tf_get_vec3(g_m_tf_get_pos, upper_tf, &S) ||
+        !tf_get_vec3(g_m_tf_get_pos, lower_tf, &E) ||
+        !tf_get_vec3(g_m_tf_get_pos, hand_tf, &W) ||
+        !tf_get_vec3(g_m_tf_get_pos, target_tf, &T) ||
+        !tf_get_quat(g_m_tf_get_rot, upper_tf, &S_rot) ||
+        !tf_get_quat(g_m_tf_get_rot, lower_tf, &E_rot)) return;
+
+    Vec3 u = vec3_sub(E, S);
+    Vec3 f = vec3_sub(W, E);
+    Vec3 ws = vec3_sub(W, S);
+    Vec3 tvec = vec3_sub(T, S);
+    float len1 = vec3_len(u);
+    float len2 = vec3_len(f);
+    float d_cur = vec3_len(ws);
+    float d_raw = vec3_len(tvec);
+    if (!isfinite(len1) || !isfinite(len2) || !isfinite(d_cur) || !isfinite(d_raw)) return;
+    if (len1 < 0.05f || len2 < 0.05f || d_cur < 0.02f || d_raw < 0.02f) return;
+
+    float err_before = vec3_len(vec3_sub(T, W));
+    if (err_before < 0.002f) return;
+
+    float d_min = fabsf(len1 - len2) + 0.005f;
+    float d_max = (len1 + len2) - 0.002f;
+    if (d_max <= d_min) return;
+    float d = d_raw < d_min ? d_min : (d_raw > d_max ? d_max : d_raw);
+    Vec3 t_dir = vec3_norm(tvec);
+    Vec3 T_c = vec3_add(S, vec3_scale(t_dir, d));
+
+    Quat q_aim = quat_from_to(ws, tvec);
+    Vec3 pole = vec3_cross(u, f);
+    if (vec3_len(pole) < 1e-3f * len1 * len2) {
+        pole = vec3_cross(ws, (Vec3){ 0.0f, -1.0f, 0.0f });
+        if (vec3_len(pole) < 1e-3f * d_cur) pole = vec3_cross(ws, (Vec3){ 1.0f, 0.0f, 0.0f });
+    }
+    Vec3 bend_axis = vec3_norm(quat_rotate_vec3(q_aim, pole));
+    float cos_cur = (len1 * len1 + d_cur * d_cur - len2 * len2) / (2.0f * len1 * d_cur);
+    float cos_new = (len1 * len1 + d * d - len2 * len2) / (2.0f * len1 * d);
+    if (cos_cur < -1.0f) cos_cur = -1.0f;
+    if (cos_cur > 1.0f) cos_cur = 1.0f;
+    if (cos_new < -1.0f) cos_new = -1.0f;
+    if (cos_new > 1.0f) cos_new = 1.0f;
+    float a_delta = acosf(cos_new) - acosf(cos_cur);
+    Quat q_sh = quat_mul(quat_axis_angle(bend_axis, -a_delta), q_aim);
+    Quat S_new_rot = quat_mul(q_sh, S_rot);
+    if (!isfinite(S_new_rot.x) || !isfinite(S_new_rot.y) || !isfinite(S_new_rot.z) || !isfinite(S_new_rot.w)) return;
+    void* sa[1] = { &S_new_rot }; void* es = NULL;
+    s_runtime_invoke(g_m_tf_set_rot, upper_tf, sa, &es);
+
+    Vec3 E_new = vec3_add(S, quat_rotate_vec3(q_sh, u));
+    Vec3 f_new = quat_rotate_vec3(q_sh, f);
+    Quat q_el = quat_from_to(f_new, vec3_sub(T_c, E_new));
+    Quat E_new_rot = quat_mul(q_el, quat_mul(q_sh, E_rot));
+    if (!isfinite(E_new_rot.x) || !isfinite(E_new_rot.y) || !isfinite(E_new_rot.z) || !isfinite(E_new_rot.w)) return;
+    void* ea[1] = { &E_new_rot }; void* ee = NULL;
+    s_runtime_invoke(g_m_tf_set_rot, lower_tf, ea, &ee);
+
+    if (!*logged) {
+        *logged = 1;
+        Vec3 W_after = W;
+        tf_get_vec3(g_m_tf_get_pos, hand_tf, &W_after);
+        float err_after = vec3_len(vec3_sub(T, W_after));
+        diag_log("BMX_IK", "%s err=%.3f->%.3f l1=%.3f l2=%.3f d=%.3f/%.3f",
+                 tag, err_before, err_after, len1, len2, d_raw, d);
+    }
+}
+
+static void sync_bmx_hands_ik(void) {
+    if (!g_in_late_hook || !g_anim_is_human || !g_f_pl_move_style || !s_field_get) return;
+    if (!is_unity_obj_alive(g_applied_pl)) return;
+    int32_t ms = -1;
+    s_field_get(g_applied_pl, g_f_pl_move_style, &ms);
+    if (ms != 1 /* MoveStyle.BMX */) return;
+    solve_one_bmx_arm_ik("L", g_custom_l_upper_tf, g_custom_l_lower_tf, g_custom_hand_l_tf,
+                         g_orig_hand_l_tf, g_orig_prop_l_tf, &g_bmx_ik_logged_l);
+    solve_one_bmx_arm_ik("R", g_custom_r_upper_tf, g_custom_r_lower_tf, g_custom_hand_r_tf,
+                         g_orig_hand_r_tf, g_orig_prop_r_tf, &g_bmx_ik_logged_r);
+}
+
 static void sync_native_props_to_custom_rig(void) {
     if (!is_unity_obj_alive(g_custom_prefab_go)) return;
     set_crash_step("sync_props_jetpack");
     sync_jetpack_to_custom_back();
     set_crash_step("sync_props_boost_vfx");
     enforce_boost_vfx_visibility();
+    set_crash_step("sync_props_bmx_ik");
+    sync_bmx_hands_ik();
     set_crash_step("sync_props_skate_l");
     sync_one_inline_skate("L", &g_orig_skate_l_tf, "skateLeft(Clone)",
                           g_custom_skate_off_l_tf, g_custom_foot_l_tf,
@@ -4704,8 +5029,8 @@ static void setup_prefab_on_cv(void* pl, void* cv, void* inst, void* cv_tf, int3
             if (is_unity_obj_alive(itf)) tf_get_vec3(g_m_tf_get_lscale, itf, &ils);
             if (is_unity_obj_alive(cv_tf)) tf_get_vec3(g_m_tf_get_lscale, cv_tf, &cls);
             float ratio = (cv_hs > 0.05f && cust_hs > 0.05f) ? (cust_hs / cv_hs) : -1.0f;
-            diag_log("SCALE_CMP", "cv_hs=%.3f cust_hs=%.3f ratio=%.3f rig_scale=%.2f inst_ls=(%.2f,%.2f,%.2f) cv_ls=(%.2f,%.2f,%.2f)",
-                     cv_hs, cust_hs, ratio, g_custom_rig_scale, ils.x, ils.y, ils.z, cls.x, cls.y, cls.z);
+            diag_log("SCALE_CMP", "cv_hs=%.3f cust_hs=%.3f ratio=%.3f m_hs=%p rig_scale=%.2f inst_ls=(%.2f,%.2f,%.2f) cv_ls=(%.2f,%.2f,%.2f)",
+                     cv_hs, cust_hs, ratio, g_m_anim_get_hscale, g_custom_rig_scale, ils.x, ils.y, ils.z, cls.x, cls.y, cls.z);
         }
         cache_cb_hands_and_anims(pl, cv, itf, cv_tf, man);
         apply_custom_skate_offsets_if_active();
@@ -6514,12 +6839,16 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
     if (!g_late_sync_logged && have_pre) {
         Vec3 jp_after = {0.0f, 0.0f, 0.0f};
         tf_get_vec3(g_m_tf_get_pos, g_orig_jetpack_tf, &jp_after);
-        float dx = jp_before.x - jp_cust.x, dy = jp_before.y - jp_cust.y, dz = jp_before.z - jp_cust.z;
+        float ref_x = g_has_last_jp_target ? g_last_jp_target[0] : jp_cust.x;
+        float ref_y = g_has_last_jp_target ? g_last_jp_target[1] : jp_cust.y;
+        float ref_z = g_has_last_jp_target ? g_last_jp_target[2] : jp_cust.z;
+        float dx = jp_before.x - ref_x, dy = jp_before.y - ref_y, dz = jp_before.z - ref_z;
         float dist = sqrtf(dx * dx + dy * dy + dz * dz);
         g_late_sync_logged = 1;
-        diag_log("LATE_SYNC", "hits=%u jp_anim=(%.3f,%.3f,%.3f) jp_cust=(%.3f,%.3f,%.3f) drift=%.3f jp_after=(%.3f,%.3f,%.3f)",
+        diag_log("LATE_SYNC", "hits=%u jp_anim=(%.3f,%.3f,%.3f) jp_cust=(%.3f,%.3f,%.3f) jp_tgt=(%.3f,%.3f,%.3f) drift=%.3f jp_after=(%.3f,%.3f,%.3f)",
                  hits, jp_before.x, jp_before.y, jp_before.z,
-                 jp_cust.x, jp_cust.y, jp_cust.z, dist,
+                 jp_cust.x, jp_cust.y, jp_cust.z,
+                 ref_x, ref_y, ref_z, dist,
                  jp_after.x, jp_after.y, jp_after.z);
     }
 
