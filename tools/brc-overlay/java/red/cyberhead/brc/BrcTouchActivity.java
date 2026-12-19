@@ -148,6 +148,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native String nativeGetSkinError();
     private static native String nativeConvertCbb(String inPath, String outDir);
     private static native void nativeClearSkin();
+    private static native void nativeSetBoostVfxConfig(int hideVfx, float offY, float offZ);
     private static native void nativeSetDiagRecording(boolean enabled, String logPath);
     private static native boolean nativeIsDiagRecording();
     private static native void nativeLogDiagEvent(String tag, String msg);
@@ -890,6 +891,63 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         } catch (Throwable ignored) { }
     }
 
+    boolean isHideBoostVfx() {
+        try {
+            return getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE).getBoolean("skin_hide_boost_vfx", false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    void setHideBoostVfx(boolean val) {
+        try {
+            getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE)
+                .edit().putBoolean("skin_hide_boost_vfx", val).apply();
+        } catch (Throwable ignored) { }
+        pushBoostVfxConfigToNative(getActiveSkinPath());
+    }
+
+    private String boostPrefSuffix(String skinPath) {
+        if (skinPath == null || skinPath.isEmpty()) return "default";
+        return String.valueOf(skinPath.hashCode());
+    }
+
+    float getSkinBoostOffsetY(String skinPath) {
+        try {
+            return getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE)
+                .getFloat("skin_boost_y_" + boostPrefSuffix(skinPath), 0f);
+        } catch (Throwable ignored) {
+            return 0f;
+        }
+    }
+
+    float getSkinBoostOffsetZ(String skinPath) {
+        try {
+            return getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE)
+                .getFloat("skin_boost_z_" + boostPrefSuffix(skinPath), 0f);
+        } catch (Throwable ignored) {
+            return 0f;
+        }
+    }
+
+    void setSkinBoostOffsets(String skinPath, float offY, float offZ) {
+        try {
+            String suf = boostPrefSuffix(skinPath);
+            getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE).edit()
+                .putFloat("skin_boost_y_" + suf, offY)
+                .putFloat("skin_boost_z_" + suf, offZ)
+                .apply();
+        } catch (Throwable ignored) { }
+        pushBoostVfxConfigToNative(skinPath);
+    }
+
+    void pushBoostVfxConfigToNative(String skinPath) {
+        if (!nativeLoaded) return;
+        try {
+            nativeSetBoostVfxConfig(isHideBoostVfx() ? 1 : 0, getSkinBoostOffsetY(skinPath), getSkinBoostOffsetZ(skinPath));
+        } catch (Throwable ignored) { }
+    }
+
     static int mapCrewBoomCharName(String name) {
         if (name == null) return -1;
         String k = name.trim().toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
@@ -984,6 +1042,8 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 activeSkinRestored = true;
                 if (savedItem != null) {
                     activateSkinItem(savedItem, savedItem.selectedOutfit, isSkinApplyDefaultStyle());
+                } else {
+                    pushBoostVfxConfigToNative(savedPath);
                 }
             }
         } catch (Throwable ignored) { }
@@ -996,6 +1056,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         setActiveSkinPath(si.file.getAbsolutePath());
         diagLog("SKIN_UI", "activate label=" + si.label + " path=" + si.file.getAbsolutePath() + " sz=" + si.file.length() + " char=" + si.targetChar + " outfit=" + oi + " style=" + applyDefaultStyle + " pf=" + si.prefabName + " ready=" + isBridgeReady());
         if (!isBridgeReady()) return;
+        pushBoostVfxConfigToNative(si.file.getAbsolutePath());
         try {
             int ms = (applyDefaultStyle && si.defaultMovestyle >= 0 && si.defaultMovestyle <= 4) ? si.defaultMovestyle : -1;
             if (si.targetChar >= 0 && si.targetChar < 26) {

@@ -1653,6 +1653,70 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         });
         layout.addView(applyStyleSw);
 
+        final M3Ui.SwitchRow hideBoostSw = new M3Ui.SwitchRow(
+            activity,
+            tr("Скрыть эффект буста (огонь/след)", "Hide Boostpack VFX (flame/trail)"),
+            tr("Прячет пламя и полосу на спине (искры на гринде остаются)", "Hides back flame & trail (grind sparks stay visible)"),
+            activity.isHideBoostVfx()
+        );
+        hideBoostSw.setOnCheckedChangeListener(new M3Ui.OnCheckedListener() {
+            @Override public void onCheckedChanged(M3Ui.SwitchRow row, boolean isChecked) {
+                activity.setHideBoostVfx(isChecked);
+            }
+        });
+        layout.addView(hideBoostSw);
+
+        if (activePath != null && !activePath.isEmpty()) {
+            final float curBy = activity.getSkinBoostOffsetY(activePath);
+            final float curBz = activity.getSkinBoostOffsetZ(activePath);
+            final int initByProg = clampInt(Math.round((curBy + 0.60f) * 100f), 0, 120);
+            final int initBzProg = clampInt(Math.round((curBz + 0.50f) * 100f), 0, 100);
+            final M3Ui.SliderHolder byH = M3Ui.sliderCard(
+                activity,
+                String.format(Locale.US, tr("Высота эффекта буста (Y): %+.2f м", "Boostpack Height (Y): %+.2f m"), (initByProg - 60) / 100f),
+                120, initByProg, null
+            );
+            final M3Ui.SliderHolder bzH = M3Ui.sliderCard(
+                activity,
+                String.format(Locale.US, tr("Отступ от спины (Z): %+.2f м", "Back Distance (Z): %+.2f m"), (initBzProg - 50) / 100f),
+                100, initBzProg, null
+            );
+            byH.slider.setOnSliderChangeListener(new M3Ui.OnSliderChangeListener() {
+                @Override public void onProgressChanged(M3Ui.SliderView sb, int p, boolean u) {
+                    float oy = (p - 60) / 100f;
+                    float oz = (bzH.slider.getProgress() - 50) / 100f;
+                    byH.label.setText(String.format(Locale.US, tr("Высота эффекта буста (Y): %+.2f м", "Boostpack Height (Y): %+.2f m"), oy));
+                    if (u) activity.setSkinBoostOffsets(activePath, oy, oz);
+                }
+                @Override public void onStopTrackingTouch(M3Ui.SliderView sb) {
+                    activity.setSkinBoostOffsets(activePath, (byH.slider.getProgress() - 60) / 100f, (bzH.slider.getProgress() - 50) / 100f);
+                }
+            });
+            bzH.slider.setOnSliderChangeListener(new M3Ui.OnSliderChangeListener() {
+                @Override public void onProgressChanged(M3Ui.SliderView sb, int p, boolean u) {
+                    float oy = (byH.slider.getProgress() - 60) / 100f;
+                    float oz = (p - 50) / 100f;
+                    bzH.label.setText(String.format(Locale.US, tr("Отступ от спины (Z): %+.2f м", "Back Distance (Z): %+.2f m"), oz));
+                    if (u) activity.setSkinBoostOffsets(activePath, oy, oz);
+                }
+                @Override public void onStopTrackingTouch(M3Ui.SliderView sb) {
+                    activity.setSkinBoostOffsets(activePath, (byH.slider.getProgress() - 60) / 100f, (bzH.slider.getProgress() - 50) / 100f);
+                }
+            });
+            layout.addView(byH.card);
+            layout.addView(bzH.card);
+            TextView rstBoostBtn = M3Ui.pillButton(activity, tr("Сброс позиции эффекта (Авто)", "Reset Boostpack Offset (Auto)"), M3Ui.BTN_OUTLINED, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    byH.slider.setProgress(60);
+                    bzH.slider.setProgress(50);
+                    byH.label.setText(String.format(Locale.US, tr("Высота эффекта буста (Y): %+.2f м", "Boostpack Height (Y): %+.2f m"), 0f));
+                    bzH.label.setText(String.format(Locale.US, tr("Отступ от спины (Z): %+.2f м", "Back Distance (Z): %+.2f m"), 0f));
+                    activity.setSkinBoostOffsets(activePath, 0f, 0f);
+                }
+            });
+            layout.addView(rstBoostBtn, M3Ui.matchWrap(0, M3Ui.dp(activity, 6)));
+        }
+
         LinearLayout topBtns = new LinearLayout(activity);
         topBtns.setOrientation(LinearLayout.HORIZONTAL);
         topBtns.setLayoutParams(M3Ui.matchWrap(0, M3Ui.dp(activity, 10)));
