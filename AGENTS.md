@@ -232,6 +232,10 @@
   - Verified locally with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 errors, 0 warnings).
 - **Next step on-device**: install new CI APK, test standing height vs Red, boostpack/boost VFX, and BMX riding with `REC`; inspect `[SCALE_AUTO]`, `[CB_JP_DIAG]`, `[CB_JP_SYNC]`, and `[BMX_RIG]`.
 
+### Standing Rule — Character Size / Scaling (DO NOT SHRINK)
+- **Do NOT shrink custom CrewBoom character sizes** (do NOT disable/remove `auto_match_custom_scale_to_cv()` or force `1.0x` scale on smaller rigs like `mixamoyuya`).
+- **Why (explicitly confirmed by repo owner, 2026-12-20)**: The game's animations (grinds, tricks, BMX, skateboard, props, IK) were authored for the larger vanilla **Red** character (`ch=3`, `cv_h ≈ 1.492m`). Smaller custom skins (e.g. `mixamoyuya`, `cust_h ≈ 1.261m`) are intentionally scaled up to match vanilla Red (`applied ≈ 1.184x`). If any future AI agent proposes changing character size or scaling logic, it **must** account for the fact that vanilla animations target the larger Red rig and confirm any size change with the owner first.
+
 #### Latest Handoff (2026-12-19 — Universal CB_SWAP Jetpack & Scale Fix)
 - **Fixed in `tools/brc-overlay/jni/brc_overlay.c` (universal for ALL CrewBoom skins)**:
   - Removed broken `&& plen < 0.04f` gate in `cb_setup_jetpack_and_vfx()`; now triggers fallback whenever `jlen < 0.04f || low_stuck` (`bp_wp.y - wr_wp.y < 0.45f * est_hth`).
@@ -239,5 +243,15 @@
   - Added `sc=%.3f` (`model_tf.localScale.y`) to `[CB_SWAP] OK` and `low`/`bp_w`/`wr_w`/`bk_w` to `[CB_JP_DIAG]`.
   - Verified locally with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 errors, 0 warnings).
 - **Note**: `build-brc-overlay-apk.yml` uploads APKs ONLY to GitHub Actions Artifacts (`BRC-Android-TouchOverlay`), not Releases.
+#### Latest Handoff (2026-12-20 — Fix `b833e97` False `fb=1` Jetpack Fallback & Low `boostPos` Guard)
+- **Diagnosis on `brc-diag-20261220-003106.log` + 2 screenshots (`mixamoyuya`, `ch=3`)**:
+  - Character size (`sc=1.184`) is **intentional** — kept untouched per owner confirmation.
+  - `b833e97` dropped `&& plen < 0.04f`, so `jlen=0.000` forced `fb=1` even though `jetpack` is already at spine height (`low=0`, `bp_w.y=18.44`, `wr_w.y=17.30`), stacking `base_back=0.163m` with saved slider `offZ=0.50m` (`0.664m` detached boost VFX).
+  - Child `boostPos` on `mixamoyuya` sits at `lpos=(0,-0.843,0)` (`wpos.y=17.445`, near feet).
+- **Fix (`tools/brc-overlay/jni/brc_overlay.c` — universal for ALL CrewBoom skins)**:
+  - Only trigger `jetpack` fallback when `low_stuck` or when world positions are unavailable and `jlen < 0.04f && plen < 0.04f`.
+  - When `jetpack` is at spine height (`low_stuck == 0`), if direct non-bone child `boostPos` is both far (`lpos len > 0.45m`) and low (`bpos_wp.y - wr_wp.y < 0.45 * est_hth`), move only `boostPos` behind `jetpack` (`base_back=0.17 * rig_scale`).
+  - Added `bpos_fix=%d` and `bpos_w=(...)` to `[CB_JP_DIAG]`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.

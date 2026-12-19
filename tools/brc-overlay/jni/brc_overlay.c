@@ -5398,7 +5398,10 @@ static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void
     int have_wr_wp = is_unity_obj_alive(wrap_tf) && tf_get_vec3(g_m_tf_get_pos, wrap_tf, &wr_wp);
     float est_hth = g_custom_rig_scale * 1.55f;
     int low_stuck = (have_bp_wp && have_wr_wp && est_hth > 0.5f && (bp_wp.y - wr_wp.y) < 0.45f * est_hth);
-    if (jlen < 0.04f || low_stuck) {
+    int origin_stuck_no_wp = (!(have_bp_wp && have_wr_wp) && jlen < 0.04f && plen < 0.04f);
+    int bpos_fix = 0;
+    Vec3 bpos_wp = {0.0f, 0.0f, 0.0f};
+    if (low_stuck || origin_stuck_no_wp) {
         is_fb = 1;
         base_up = 0.00f;
         base_back = 0.17f;
@@ -5423,8 +5426,30 @@ static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void
                 }
             }
         }
-    } else if (is_unity_obj_alive(bpar)) {
-        back_tf = bpar;
+    } else {
+        if (is_unity_obj_alive(bpar)) back_tf = bpar;
+        /* Universal guard: some rigs put jetpack on the spine correctly (low_stuck=0)
+           but leave child boostPos far below near feet/origin (e.g. lpos.y=-0.843).
+           Move only boostPos so any stowed skateboard on jetpack stays intact. */
+        if (is_unity_obj_alive(bp_tf) && have_wr_wp && est_hth > 0.5f) {
+            void* bpos_tf = cb_find_tf_direct_child(bp_tf, "boostPos");
+            if (is_unity_obj_alive(bpos_tf) && !cb_is_tf_human_bone(new_anim, bpos_tf)) {
+                Vec3 bpos_lp = {0.0f, 0.0f, 0.0f};
+                float bpos_len = 0.0f;
+                if (tf_get_vec3(g_m_tf_get_lpos, bpos_tf, &bpos_lp)) {
+                    bpos_len = sqrtf(bpos_lp.x * bpos_lp.x + bpos_lp.y * bpos_lp.y + bpos_lp.z * bpos_lp.z);
+                }
+                if (tf_get_vec3(g_m_tf_get_pos, bpos_tf, &bpos_wp) &&
+                    bpos_len > 0.45f && (bpos_wp.y - wr_wp.y) < 0.45f * est_hth) {
+                    move_tf = bpos_tf;
+                    back_tf = bp_tf;
+                    is_fb = 1;
+                    bpos_fix = 1;
+                    base_up = 0.00f;
+                    base_back = 0.17f;
+                }
+            }
+        }
     }
 
     g_cb_jp_move_tf = move_tf;
@@ -5436,9 +5461,10 @@ static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void
     g_custom_jetpack_is_fallback = is_fb;
     Vec3 bk_wp = {0.0f, 0.0f, 0.0f};
     if (is_unity_obj_alive(back_tf)) tf_get_vec3(g_m_tf_get_pos, back_tf, &bk_wp);
-    diag_log("CB_JP_DIAG", "plan move=%p back=%p fb=%d low=%d up=%.2f back=%.2f vfx=%d sync_tfs=%d bp_w=(%.2f,%.2f,%.2f) wr_w=(%.2f,%.2f,%.2f) bk_w=(%.2f,%.2f,%.2f)",
-             move_tf, back_tf, is_fb, low_stuck, base_up, base_back, g_boost_vfx_count, g_boost_sync_tf_count,
-             bp_wp.x, bp_wp.y, bp_wp.z, wr_wp.x, wr_wp.y, wr_wp.z, bk_wp.x, bk_wp.y, bk_wp.z);
+    diag_log("CB_JP_DIAG", "plan move=%p back=%p fb=%d low=%d bpos_fix=%d up=%.2f back=%.2f vfx=%d sync_tfs=%d bp_w=(%.2f,%.2f,%.2f) wr_w=(%.2f,%.2f,%.2f) bk_w=(%.2f,%.2f,%.2f) bpos_w=(%.2f,%.2f,%.2f)",
+             move_tf, back_tf, is_fb, low_stuck, bpos_fix, base_up, base_back, g_boost_vfx_count, g_boost_sync_tf_count,
+             bp_wp.x, bp_wp.y, bp_wp.z, wr_wp.x, wr_wp.y, wr_wp.z, bk_wp.x, bk_wp.y, bk_wp.z,
+             bpos_wp.x, bpos_wp.y, bpos_wp.z);
 }
 
 static void apply_cb_jetpack_back_offset(void) {
