@@ -706,6 +706,7 @@ typedef void* (*fn_il2cpp_invoker)(void* mp, const void* mi, void* obj, void** a
 static fn_il2cpp_invoker g_orig_late_invoker = NULL;
 static void* g_late_hook_mi = NULL;
 static int g_late_hook_installed = 0;
+static int g_late_hook_attempted = 0;
 static int g_late_hook_is_cv = 0;
 static int g_late_hook_is_global = 0;
 static uint32_t g_late_hook_hits = 0;
@@ -4413,6 +4414,119 @@ static void apply_outfit_and_mats_to_inst(void* inst, void* ab, const SkinManife
     if (co) __atomic_fetch_or(&g_skin_diag, 1u << 5, __ATOMIC_RELAXED);
 }
 
+static void* get_anim_bone_safe(void* anim, int32_t bone_id) {
+    if (!is_unity_obj_alive(anim) || !g_m_anim_get_bone) return NULL;
+    void* ba[1] = { &bone_id };
+    void* exc = NULL;
+    void* btf = s_runtime_invoke(g_m_anim_get_bone, anim, ba, &exc);
+    if (exc || !is_unity_obj_alive(btf)) return NULL;
+    return btf;
+}
+
+static void auto_match_custom_scale_to_cv(void* pl, void* cv, void* itf, void* cv_tf) {
+    if (!is_unity_obj_alive(itf) || !is_unity_obj_alive(cv_tf) || !g_anim_is_human || !is_unity_obj_alive(g_custom_anim)) {
+        return;
+    }
+    void* cv_anim_cmp = NULL;
+    if (g_f_cv_anim && s_field_get && is_unity_obj_alive(cv)) {
+        s_field_get(cv, g_f_cv_anim, &cv_anim_cmp);
+        if (!is_unity_obj_alive(cv_anim_cmp)) cv_anim_cmp = NULL;
+    }
+
+    /* Resolve vanilla head & feet without touching saved originals */
+    void* cv_head = get_anim_bone_safe(cv_anim_cmp, 10 /* Head */);
+    if (!is_unity_obj_alive(cv_head) && g_f_pl_head_tf && is_unity_obj_alive(pl)) {
+        if (g_has_orig_head_tf && g_orig_head_tf_pl == pl && is_unity_obj_alive(g_orig_head_tf_val)) {
+            cv_head = g_orig_head_tf_val;
+        } else if (s_field_get) {
+            void* tmp = NULL;
+            s_field_get(pl, g_f_pl_head_tf, &tmp);
+            if (is_unity_obj_alive(tmp)) cv_head = tmp;
+        }
+    }
+    if (!is_unity_obj_alive(cv_head)) cv_head = find_tf_by_name_ci(cv_tf, itf, "head", 0);
+
+    void* cv_fl = get_anim_bone_safe(cv_anim_cmp, 5 /* LeftFoot */);
+    void* cv_fr = get_anim_bone_safe(cv_anim_cmp, 6 /* RightFoot */);
+    if (!is_unity_obj_alive(cv_fl)) cv_fl = find_tf_by_name_ci(cv_tf, itf, "footl", 0);
+    if (!is_unity_obj_alive(cv_fr)) cv_fr = find_tf_by_name_ci(cv_tf, itf, "footr", 0);
+
+    /* Resolve custom head & feet */
+    void* cust_head = get_custom_human_bone(10 /* Head */);
+    if (!is_unity_obj_alive(cust_head)) cust_head = find_tf_by_name_ci(itf, NULL, "head", 0);
+    void* cust_fl = get_custom_human_bone(5 /* LeftFoot */);
+    void* cust_fr = get_custom_human_bone(6 /* RightFoot */);
+    if (!is_unity_obj_alive(cust_fl)) cust_fl = find_tf_by_name_ci(itf, NULL, "footl", 0);
+    if (!is_unity_obj_alive(cust_fr)) cust_fr = find_tf_by_name_ci(itf, NULL, "footr", 0);
+
+    float orig_hth = -1.0f;
+    if (g_f_pl_height_to_head && is_unity_obj_alive(pl)) {
+        if (g_has_orig_hth && g_orig_hth_pl == pl) {
+            orig_hth = g_orig_height_to_head;
+        } else if (s_field_get) {
+            float tmp = -1.0f;
+            s_field_get(pl, g_f_pl_height_to_head, &tmp);
+            orig_hth = tmp;
+        }
+    }
+
+    Vec3 cv_rp = {0}, cv_hp = {0}, cu_rp = {0}, cu_hp = {0};
+    float cv_h = -1.0f, cust_h = -1.0f;
+    if (is_unity_obj_alive(cv_head) && tf_get_vec3(g_m_tf_get_pos, cv_tf, &cv_rp) && tf_get_vec3(g_m_tf_get_pos, cv_head, &cv_hp)) {
+        cv_h = cv_hp.y - cv_rp.y;
+    }
+    if (is_unity_obj_alive(cust_head) && tf_get_vec3(g_m_tf_get_pos, itf, &cu_rp) && tf_get_vec3(g_m_tf_get_pos, cust_head, &cu_hp)) {
+        cust_h = cu_hp.y - cu_rp.y;
+    }
+
+    Vec3 p1 = {0}, p2 = {0};
+    float cv_span = -1.0f, cust_span = -1.0f;
+    if (is_unity_obj_alive(cv_head) && is_unity_obj_alive(cv_fl) && is_unity_obj_alive(cv_fr) &&
+        tf_get_vec3(g_m_tf_get_pos, cv_fl, &p1) && tf_get_vec3(g_m_tf_get_pos, cv_fr, &p2)) {
+        cv_span = cv_hp.y - fminf(p1.y, p2.y);
+    }
+    if (is_unity_obj_alive(cust_head) && is_unity_obj_alive(cust_fl) && is_unity_obj_alive(cust_fr) &&
+        tf_get_vec3(g_m_tf_get_pos, cust_fl, &p1) && tf_get_vec3(g_m_tf_get_pos, cust_fr, &p2)) {
+        cust_span = cu_hp.y - fminf(p1.y, p2.y);
+    }
+
+    float ratio = 1.0f;
+    const char* src = "none";
+    if (isfinite(cv_h) && isfinite(cust_h) && cv_h > 0.80f && cust_h > 0.45f) {
+        ratio = cv_h / cust_h;
+        src = "head_h";
+    } else if (isfinite(cv_span) && isfinite(cust_span) && cv_span > 0.70f && cust_span > 0.45f) {
+        ratio = cv_span / cust_span;
+        src = "span";
+    } else if (isfinite(orig_hth) && isfinite(cust_h) && orig_hth > 0.80f && cust_h > 0.45f) {
+        ratio = orig_hth / cust_h;
+        src = "orig_hth";
+    }
+
+    float applied = 1.0f;
+    if (strcmp(src, "none") != 0 && isfinite(ratio) && ratio > 0.1f) {
+        if (ratio < 0.70f) ratio = 0.70f;
+        if (ratio > 1.65f) ratio = 1.65f;
+        if (fabsf(ratio - 1.0f) > 0.03f && g_m_tf_set_lscale) {
+            Vec3 sc = { ratio, ratio, ratio };
+            void* sa[1] = { &sc };
+            void* se = NULL;
+            s_runtime_invoke(g_m_tf_set_lscale, itf, sa, &se);
+            if (!se) {
+                applied = ratio;
+                if (g_m_anim_update && is_unity_obj_alive(g_custom_anim)) {
+                    float dt = 0.0f;
+                    void* ua[1] = { &dt };
+                    void* ue = NULL;
+                    s_runtime_invoke(g_m_anim_update, g_custom_anim, ua, &ue);
+                }
+            }
+        }
+    }
+    diag_log("SCALE_AUTO", "src='%s' applied=%.3f ratio=%.3f cv_h=%.3f cust_h=%.3f cv_span=%.3f cust_span=%.3f orig_hth=%.3f",
+             src, applied, ratio, cv_h, cust_h, cv_span, cust_span, orig_hth);
+}
+
 static void setup_prefab_on_cv(void* pl, void* cv, void* inst, void* cv_tf, int32_t cv_layer, void* ab, const SkinManifest* man, int outfit_idx, void* sh_ambient, void* sh_cutoff, const char* active_rends) {
     void* itf = NULL;
     if (g_m_go_get_tf) {
@@ -4542,6 +4656,7 @@ static void setup_prefab_on_cv(void* pl, void* cv, void* inst, void* cv_tf, int3
             uint8_t nb = man->can_blink ? 1 : 0;
             s_field_set(cv, g_f_cv_can_blink, &nb);
         }
+        auto_match_custom_scale_to_cv(pl, cv, itf, cv_tf);
         cache_custom_skate_offsets(pl, cv, itf, cv_tf);
         {
             float cv_hs = -1.0f, cust_hs = -1.0f;
@@ -6398,14 +6513,43 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
     return res;
 }
 
+static void log_update_methods_once(void* kl, const char* ns, const char* cls) {
+    if (!kl || !s_class_get_methods || !s_method_get_name) return;
+    char buf[320];
+    size_t pos = 0;
+    buf[0] = '\0';
+    int n = 0;
+    void* iter = NULL;
+    void* m = NULL;
+    while ((m = s_class_get_methods(kl, &iter)) != NULL && n < 20) {
+        const char* mn = s_method_get_name(m);
+        if (!mn) continue;
+        if (!str_contains_ci(mn, "update") && !str_contains_ci(mn, "anim")) continue;
+        int pc = s_method_get_param_count ? (int)s_method_get_param_count(m) : -1;
+        int w = snprintf(buf + pos, sizeof(buf) - pos, "%s%s(%d)", n ? "," : "", mn, pc);
+        if (w <= 0 || pos + (size_t)w >= sizeof(buf)) break;
+        pos += (size_t)w;
+        n++;
+    }
+    if (n > 0) diag_log("LATE_METHODS", "%s.%s: %s", ns, cls, buf);
+}
+
 static void install_late_update_hook(const void** asms, size_t count) {
-    if (g_late_hook_installed || !s_class_get_method || !s_method_get_name) return;
+    if (g_late_hook_installed || g_late_hook_attempted || !s_class_get_method || !s_method_get_name) return;
+    void* pl_kl = g_asm_csharp_img ? s_class_from_name(g_asm_csharp_img, "Reptile", "Player") : NULL;
+    if (!pl_kl) pl_kl = find_class_any(asms, count, "Reptile", "Player");
+    if (!pl_kl) return; /* wait until Assembly-CSharp is loaded */
+
+    g_late_hook_attempted = 1;
     static const struct { const char* ns; const char* cls; int is_cv; int is_global; } cands[] = {
         { "Reptile", "Player", 0, 0 },
         { "Reptile", "CharacterVisual", 1, 0 },
         { "Reptile", "GameplayCamera", 0, 1 },
         { "Reptile", "WorldHandler", 0, 1 },
+        { "Reptile", "StageManager", 0, 1 },
+        { "Reptile", "Core", 0, 1 },
     };
+    int probed_any = 0;
     for (size_t i = 0; i < sizeof(cands) / sizeof(cands[0]); i++) {
         void* kl = g_asm_csharp_img ? s_class_from_name(g_asm_csharp_img, cands[i].ns, cands[i].cls) : NULL;
         if (!kl) kl = find_class_any(asms, count, cands[i].ns, cands[i].cls);
@@ -6414,24 +6558,59 @@ static void install_late_update_hook(const void** asms, size_t count) {
         if (!mi || (uintptr_t)mi < 0x10000u) continue;
         const char* api_name = s_method_get_name(mi);
         if (!api_name || strcmp(api_name, "LateUpdate") != 0) continue;
-        /* Verify IL2CPP v29 MethodInfo layout: [0x00]=methodPointer, [0x08]=invoker_method, [0x10]=name */
+
         void* mp = *(void* const*)((const uint8_t*)mi + 0x00);
-        void* inv = *(void* const*)((const uint8_t*)mi + 0x08);
-        const char* raw_name = *(const char* const*)((const uint8_t*)mi + 0x10);
-        if (!mp || !inv || !raw_name || (uintptr_t)raw_name < 0x10000u) continue;
-        if (raw_name != api_name) continue;
+        if (!mp || (uintptr_t)mp < 0x10000u) continue;
+        Dl_info di_mp;
+        void* il2cpp_base = (dladdr(mp, &di_mp) && di_mp.dli_fbase) ? di_mp.dli_fbase : NULL;
+
+        size_t name_off = 0;
+        for (size_t off = 0x08; off <= 0x40; off += sizeof(void*)) {
+            const char* p = *(const char* const*)((const uint8_t*)mi + off);
+            if (p == api_name) {
+                name_off = off;
+                break;
+            }
+        }
+        void* w08 = *(void* const*)((const uint8_t*)mi + 0x08);
+        void* w10 = *(void* const*)((const uint8_t*)mi + 0x10);
+        void* w18 = *(void* const*)((const uint8_t*)mi + 0x18);
+        void* w20 = *(void* const*)((const uint8_t*)mi + 0x20);
+        if (!probed_any) {
+            probed_any = 1;
+            diag_log("LATE_PROBE", "%s.%s::LateUpdate mi=%p mp=%p base=%p name_off=0x%zx w08=%p w10=%p w18=%p w20=%p",
+                     cands[i].ns, cands[i].cls, mi, mp, il2cpp_base, name_off, w08, w10, w18, w20);
+        }
+        if (name_off < 0x10) continue;
+
+        /* IL2CPP v29.0: [0x00]=mp [0x08]=invoker [0x10]=name
+           IL2CPP v29.1 (Unity 2021.3+): [0x00]=mp [0x08]=virtual_mp [0x10]=invoker [0x18]=name */
+        size_t inv_off = name_off - sizeof(void*);
+        void* inv = *(void* const*)((const uint8_t*)mi + inv_off);
+        if (!inv || (uintptr_t)inv < 0x10000u || inv == mp) continue;
+        if (inv_off == 0x10 && inv == w08) continue;
         if (inv == (void*)hook_late_update_invoker) { g_late_hook_installed = 1; return; }
+        if (il2cpp_base) {
+            Dl_info di_inv;
+            if (!dladdr(inv, &di_inv) || di_inv.dli_fbase != il2cpp_base) continue;
+        }
+
         __atomic_store_n(&g_orig_late_invoker, (fn_il2cpp_invoker)inv, __ATOMIC_RELEASE);
-        *(void**)((uint8_t*)mi + 0x08) = (void*)hook_late_update_invoker;
+        __atomic_store_n((void**)((uint8_t*)mi + inv_off), (void*)hook_late_update_invoker, __ATOMIC_RELEASE);
         g_late_hook_mi = mi;
         g_late_hook_is_cv = cands[i].is_cv;
         g_late_hook_is_global = cands[i].is_global;
         g_late_hook_installed = 1;
-        diag_log("LATE_HOOK", "installed %s.%s::LateUpdate mi=%p mp=%p orig_inv=%p",
-                 cands[i].ns, cands[i].cls, mi, mp, inv);
+        diag_log("LATE_HOOK", "installed %s.%s::LateUpdate mi=%p mp=%p inv_off=0x%zx orig_inv=%p",
+                 cands[i].ns, cands[i].cls, mi, mp, inv_off, inv);
         return;
     }
-    diag_log("LATE_HOOK", "not installed (no matching LateUpdate invoker)");
+
+    diag_log("LATE_HOOK", "not installed (probed=%d) - dumping candidate Update/Anim methods once", probed_any);
+    void* cv_kl = g_asm_csharp_img ? s_class_from_name(g_asm_csharp_img, "Reptile", "CharacterVisual") : NULL;
+    if (!cv_kl) cv_kl = find_class_any(asms, count, "Reptile", "CharacterVisual");
+    log_update_methods_once(pl_kl, "Reptile", "Player");
+    if (cv_kl) log_update_methods_once(cv_kl, "Reptile", "CharacterVisual");
 }
 
 static void install_mouse_hooks(const void** asms, size_t count) {
