@@ -232,5 +232,12 @@
   - Verified locally with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 errors, 0 warnings).
 - **Next step on-device**: install new CI APK, test standing height vs Red, boostpack/boost VFX, and BMX riding with `REC`; inspect `[SCALE_AUTO]`, `[CB_JP_DIAG]`, `[CB_JP_SYNC]`, and `[BMX_RIG]`.
 
+#### Latest Handoff (2026-12-19 — Universal CB_SWAP Jetpack & Scale Fix)
+- **Fixed in `tools/brc-overlay/jni/brc_overlay.c` (universal for ALL CrewBoom skins)**:
+  - Removed broken `&& plen < 0.04f` gate in `cb_setup_jetpack_and_vfx()`; now triggers fallback whenever `jlen < 0.04f || low_stuck` (`bp_wp.y - wr_wp.y < 0.45f * est_hth`).
+  - `apply_cb_jetpack_back_offset()` now also repositions detached `g_boost_sync_tfs[]` (and runs even when `move_tf == NULL`).
+  - Added `sc=%.3f` (`model_tf.localScale.y`) to `[CB_SWAP] OK` and `low`/`bp_w`/`wr_w`/`bk_w` to `[CB_JP_DIAG]`.
+  - Verified locally with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 errors, 0 warnings).
+- **Note**: `build-brc-overlay-apk.yml` uploads APKs ONLY to GitHub Actions Artifacts (`BRC-Android-TouchOverlay`), not Releases.
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.

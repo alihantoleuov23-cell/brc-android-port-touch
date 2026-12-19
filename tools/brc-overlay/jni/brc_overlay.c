@@ -5393,7 +5393,12 @@ static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void
     void* back_tf = NULL;
     float base_up = 0.0f, base_back = 0.0f;
     int is_fb = 0;
-    if (jlen < 0.04f && plen < 0.04f) {
+    Vec3 bp_wp = {0.0f, 0.0f, 0.0f}, wr_wp = {0.0f, 0.0f, 0.0f};
+    int have_bp_wp = is_unity_obj_alive(bp_tf) && tf_get_vec3(g_m_tf_get_pos, bp_tf, &bp_wp);
+    int have_wr_wp = is_unity_obj_alive(wrap_tf) && tf_get_vec3(g_m_tf_get_pos, wrap_tf, &wr_wp);
+    float est_hth = g_custom_rig_scale * 1.55f;
+    int low_stuck = (have_bp_wp && have_wr_wp && est_hth > 0.5f && (bp_wp.y - wr_wp.y) < 0.45f * est_hth);
+    if (jlen < 0.04f || low_stuck) {
         is_fb = 1;
         base_up = 0.00f;
         base_back = 0.17f;
@@ -5429,14 +5434,19 @@ static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void
     g_cb_jp_base_back = base_back;
     g_custom_jetpack_tf = back_tf;
     g_custom_jetpack_is_fallback = is_fb;
-    diag_log("CB_JP_DIAG", "plan move=%p back=%p fb=%d up=%.2f back=%.2f vfx=%d sync_tfs=%d",
-             move_tf, back_tf, is_fb, base_up, base_back, g_boost_vfx_count, g_boost_sync_tf_count);
+    Vec3 bk_wp = {0.0f, 0.0f, 0.0f};
+    if (is_unity_obj_alive(back_tf)) tf_get_vec3(g_m_tf_get_pos, back_tf, &bk_wp);
+    diag_log("CB_JP_DIAG", "plan move=%p back=%p fb=%d low=%d up=%.2f back=%.2f vfx=%d sync_tfs=%d bp_w=(%.2f,%.2f,%.2f) wr_w=(%.2f,%.2f,%.2f) bk_w=(%.2f,%.2f,%.2f)",
+             move_tf, back_tf, is_fb, low_stuck, base_up, base_back, g_boost_vfx_count, g_boost_sync_tf_count,
+             bp_wp.x, bp_wp.y, bp_wp.z, wr_wp.x, wr_wp.y, wr_wp.z, bk_wp.x, bk_wp.y, bk_wp.z);
 }
 
 static void apply_cb_jetpack_back_offset(void) {
     if (!g_cb_swapped_active || !g_m_tf_get_pos || !g_m_tf_set_pos) return;
     enforce_boost_vfx_visibility();
-    if (!is_unity_obj_alive(g_cb_jp_move_tf) || !is_unity_obj_alive(g_cb_jp_back_tf)) return;
+    if (!is_unity_obj_alive(g_cb_jp_back_tf)) return;
+    int has_move = is_unity_obj_alive(g_cb_jp_move_tf);
+    if (!has_move && g_boost_sync_tf_count <= 0) return;
     float off_y = 0.0f, off_z = 0.0f;
     pthread_mutex_lock(&g_skin_lock);
     off_y = g_boost_off_y;
@@ -5456,12 +5466,22 @@ static void apply_cb_jetpack_back_offset(void) {
     Vec3 local_off = { 0.0f, total_up, -total_back };
     Vec3 w_off = quat_rotate_vec3(cv_rot, local_off);
     Vec3 tp = { wp.x + w_off.x, wp.y + w_off.y, wp.z + w_off.z };
-    void* a[1] = { &tp }; void* e = NULL;
-    s_runtime_invoke(g_m_tf_set_pos, g_cb_jp_move_tf, a, &e);
+    void* a[1] = { &tp };
+    if (has_move) {
+        void* e = NULL;
+        s_runtime_invoke(g_m_tf_set_pos, g_cb_jp_move_tf, a, &e);
+    }
+    for (int bti = 0; bti < g_boost_sync_tf_count; bti++) {
+        void* btf = g_boost_sync_tfs[bti];
+        if (!is_unity_obj_alive(btf)) continue;
+        if (has_move && is_tf_descendant_of(btf, g_cb_jp_move_tf)) continue;
+        void* be = NULL;
+        s_runtime_invoke(g_m_tf_set_pos, btf, a, &be);
+    }
     if (!g_cb_jp_logged) {
         g_cb_jp_logged = 1;
-        diag_log("CB_JP_SYNC", "moved=%p back=%p fb=%d (%.3f,%.3f,%.3f)->(%.3f,%.3f,%.3f) off=(%.2f,%.2f)",
-                 g_cb_jp_move_tf, g_cb_jp_back_tf, g_cb_jp_is_fallback,
+        diag_log("CB_JP_SYNC", "moved=%p back=%p fb=%d sync=%d (%.3f,%.3f,%.3f)->(%.3f,%.3f,%.3f) off=(%.2f,%.2f)",
+                 g_cb_jp_move_tf, g_cb_jp_back_tf, g_cb_jp_is_fallback, g_boost_sync_tf_count,
                  wp.x, wp.y, wp.z, tp.x, tp.y, tp.z, off_y, off_z);
     }
 }
@@ -6200,8 +6220,10 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     g_anim_is_human = 1;
     __atomic_fetch_or(&g_skin_diag, (1u << 2) | (1u << 6), __ATOMIC_RELAXED);
 
-    diag_log("CB_SWAP", "OK ch=%d ik=%d gl=%.1f hth=%.3f aer=%d vfx=%d msp=%d skins=%d rebind=0x%x eq=%d/%d hl=%p hr=%p fl=%p fr=%p bp=%p",
-             (int)cur_char, (int)ik_on, ground_limit, new_hth, aer_ok, vfx_ok, msp_ok, skins_ok,
+    Vec3 msc = {1.0f, 1.0f, 1.0f};
+    if (is_unity_obj_alive(model_tf)) tf_get_vec3(g_m_tf_get_lscale, model_tf, &msc);
+    diag_log("CB_SWAP", "OK ch=%d ik=%d gl=%.1f hth=%.3f sc=%.3f aer=%d vfx=%d msp=%d skins=%d rebind=0x%x eq=%d/%d hl=%p hr=%p fl=%p fr=%p bp=%p",
+             (int)cur_char, (int)ik_on, ground_limit, new_hth, msc.y, aer_ok, vfx_ok, msp_ok, skins_ok,
              (unsigned)rebind_ok, (int)was_eq, (int)eq_ms,
              cb_get_ref_field(new_cv, g_f_cv_handl), cb_get_ref_field(new_cv, g_f_cv_handr),
              cb_get_ref_field(new_cv, g_f_cv_footl), cb_get_ref_field(new_cv, g_f_cv_footr),
