@@ -1,4 +1,5 @@
 import os
+import re
 import struct
 import sys
 import zipfile
@@ -300,6 +301,43 @@ def patch_icons(decoded_dir: str) -> None:
     print(f"Patched {replaced} icon PNGs from {os.path.basename(icon_path)}")
 
 
+def patch_version_info(decoded_dir: str) -> None:
+    vc_bump_str = os.environ.get("BRC_VC_BUMP", "0").strip()
+    new_vname = os.environ.get("BRC_VERSION_NAME", "").strip()
+    try:
+        vc_bump = int(vc_bump_str)
+    except ValueError:
+        vc_bump = 0
+    if vc_bump <= 0 and not new_vname:
+        return
+    yml_path = os.path.join(decoded_dir, "apktool.yml")
+    if not os.path.isfile(yml_path):
+        print("apktool.yml not found; skipping versionInfo patch")
+        return
+    with open(yml_path, "r", encoding="utf-8") as f:
+        yml = f.read()
+    orig_yml = yml
+    if vc_bump > 0:
+        def _bump(m):
+            old_vc = int(m.group(2))
+            new_vc = old_vc + vc_bump
+            print(f"Patched apktool.yml versionCode: {old_vc} -> {new_vc}")
+            return f"{m.group(1)}{new_vc}{m.group(3)}"
+        yml, n_vc = re.subn(r"(versionCode:\s*['\"]?)(\d+)(['\"]?)", _bump, yml, count=1)
+        if n_vc != 1:
+            print("Warning: versionCode not found in apktool.yml")
+    if new_vname:
+        def _vname(m):
+            print(f"Patched apktool.yml versionName: {m.group(2)} -> {new_vname}")
+            return f"{m.group(1)}{new_vname}{m.group(3)}"
+        yml, n_vn = re.subn(r"(versionName:\s*['\"]?)([^'\"\r\n]+)(['\"]?)", _vname, yml, count=1)
+        if n_vn != 1:
+            print("Warning: versionName not found in apktool.yml")
+    if yml != orig_yml:
+        with open(yml_path, "w", encoding="utf-8") as f:
+            f.write(yml)
+
+
 def cmd_prepare(decoded_dir: str) -> None:
     manifest_path = os.path.join(decoded_dir, "AndroidManifest.xml")
     with open(manifest_path, "r", encoding="utf-8") as f:
@@ -336,6 +374,7 @@ def cmd_prepare(decoded_dir: str) -> None:
         )
     with open(so_path, "wb") as f:
         f.write(so_data)
+    patch_version_info(decoded_dir)
     patch_icons(decoded_dir)
 
 

@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+env:
+  BRC_APK_VERSION: "v1.1.0-touch-v2.13"
+  BRC_VC_BUMP: "1"
+  BRC_VERSION_NAME: "1.1.0-touch-v2.13"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,6 +29,11 @@ jobs:
           java-version: 17
 
       - name: Build patched BRC APK with touch overlay
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -65,14 +75,34 @@ jobs:
           python3 tools/brc-overlay/patch_apk.py finalize work/rebuilt.apk work/classes.dex work/orig.apk work/merged.apk
 
           "$BUILD_TOOLS/zipalign" -p -f 4 work/merged.apk work/aligned.apk
-          keytool -genkeypair -v -keystore work/debug.keystore -storepass android             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048             -validity 10000 -dname "CN=BRC Touch,O=Android,C=US"
-          "$BUILD_TOOLS/apksigner" sign --ks work/debug.keystore --ks-pass pass:android             --ks-key-alias androiddebugkey --key-pass pass:android             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true             --out out/brc-android-v1.1.0-touch.apk work/aligned.apk
+          OUT_APK="out/brc-android-${BRC_APK_VERSION}.apk"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > work/release.keystore
+            KS_PATH="work/release.keystore"
+            KS_PASS="${ANDROID_KEYSTORE_PASSWORD}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            echo "Signing with persistent repository keystore (in-place updates enabled)"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set; using temporary debug keystore (future updates will not install over this APK)."
+            keytool -genkeypair -v -keystore work/debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=BRC Touch,O=Android,C=US"
+            KS_PATH="work/debug.keystore"
+            KS_PASS="android"
+            KEY_ALIAS="androiddebugkey"
+            KEY_PASS="android"
+          fi
+          "$BUILD_TOOLS/apksigner" sign --ks "$KS_PATH" --ks-pass "pass:${KS_PASS}" \
+            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:${KEY_PASS}" \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$OUT_APK" work/aligned.apk
 
-          "$BUILD_TOOLS/apksigner" verify --verbose out/brc-android-v1.1.0-touch.apk
-          python3 tools/brc-overlay/patch_apk.py verify out/brc-android-v1.1.0-touch.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose "$OUT_APK"
+          python3 tools/brc-overlay/patch_apk.py verify "$OUT_APK"
 
       - name: Upload patched APK
         uses: actions/upload-artifact@v4
         with:
           name: BRC-Android-TouchOverlay
-          path: out/brc-android-v1.1.0-touch.apk
+          path: out/brc-android-${{ env.BRC_APK_VERSION }}.apk

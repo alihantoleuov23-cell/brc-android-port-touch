@@ -2,13 +2,15 @@
 
 An unofficial, **non-commercial**, **bring-your-own-game** Android ARM64 port of *Bomb Rush Cyberfunk*, forked from [`cyberhead-dev/brc-android-port`](https://github.com/cyberhead-dev/brc-android-port) (rebased on **v1.1.0**).
 
-This fork replaces the controller-only / basic touch experience with a full custom touchscreen overlay, live HUD & button customizer, display/resolution scaler, built-in save manager, live gameplay tweaks, custom audio playback, and on-device CrewBoom 3D skin modding — **no Unity Editor, no `adb`, no root, and no storage permissions required.**
+**Headline feature: on-device CrewBoom 3D character modding (`.cbb` / `.zip`) on Android** — import custom characters directly in-game with automatic PC-to-Android shader conversion, outfit switching, eye-blink support, world-space inline skate & boostpack alignment, and per-character binding.
+
+Built on top of a complete custom touchscreen overlay, live HUD & button customizer, display/resolution scaler, built-in save manager, live gameplay tweaks, and custom audio playback — **no Unity Editor, no `adb`, no root, and no storage permissions required.**
 
 > **Unofficial fan project.** Not affiliated with or endorsed by **Team Reptile B.V.** All game assets, characters, audio, and levels belong to Team Reptile and its licensors. This repository contains **zero game data** — you must convert your own legally owned DRM-free GOG Windows copy. See [`NOTICE`](NOTICE).
 
 ## Screenshots
 
-### Latest Version (`v1.1.0-touch` / Touch v2.12)
+### Latest Version (`v1.1.0-touch-v2.13` — CrewBoom 3D Skins & Prop Sync)
 
 | Main Menu (Cutout Fix & Auto-Hide) | HUD Editor (`BTN`, `RU·EN` & Key Badges) |
 | :---: | :---: |
@@ -39,6 +41,16 @@ This fork replaces the controller-only / basic touch experience with a full cust
 
 ## Fork Features
 
+### CrewBoom 3D Character Modding (`.cbb` / `.zip`) — *Headline Feature*
+- **On-Device `.cbb` / `.zip` Importer & Converter:** Import PC CrewBoom character bundles straight from the in-game **`MOD`** menu — no PC reconversion, Unity Editor, or root needed. Includes automatic `CharacterDefinition` / outfit discovery (`outfits`, `canBlink`, `freestyleAnim`, `bounceAnim`, `defaultMoveStyle`) and proper 3D humanoid animation sync.
+- **No More Magenta Characters (Universal Android Shader Cloning):** PC CrewBoom bundles often ship DX11-only shaders that lack Android Vulkan/GLES3 blobs (`platform 18`). Unsupported shaders are automatically detected and cloned onto supported Android `Reptile/Ambient Character` / alpha-cutout shaders while keeping textures and material settings intact.
+- **Universal World-Space Prop Sync (`Inline Skates` & `Boostpack`):**
+  - Inline skates match the custom rig's `skateOffsetL` / `skateOffsetR` in **world space** (with parent-scale compensation and clean restore on clear), preventing giant or twisted skates on scaled custom rigs.
+  - Boostpack flames and trail (`jetpack` / `boostPos` / `boostpackTrail`) track the custom character's back position directly while preserving BRC's native axis basis and `1.0x` VFX scale.
+- **Protected Move-Style Props & Stability:** Reflects `CharacterVisual.moveStyleProps` (class or struct) to protect move-style props (`skateboard`, `specialSkateboard`, `skateL/R`, `bmx*`, `spraycan`, `phone`) by exact `Transform` pointer, avoids redundant character re-initialization on style switches, and throttles background skin checks for smoother frame pacing.
+- **Outfits, Per-Character Binding & Diagnostics:** Switch outfits live, bind different CrewBoom skins to any of the 26 BRC characters, restore vanilla characters in one tap, and capture `REC` diagnostic logs (`[SKIN]`, `[MAT_CLONE]`, `[MSP]`, `[SKATE_SYNC]`, `[JETPACK_SYNC]`) if a mod needs inspection.
+- **Current Scope:** Core CrewBoom character rendering, outfits, animations, blinking, inline skate offsets, and back VFX work universally. Custom CrewBoom audio/SFX banks, custom graffiti textures, and custom `freestyleAnim`/`bounceAnim` clip overrides are planned follow-ups.
+
 ### Touch Controls, Cutout Fixes & HUD Editor (`PAD` / `EDIT` / `BTN` / `CAM` / `RU·EN`)
 - **Three Control Modes (`M:HYB` / `M:PAD` / `M:PC`):** Switch between **Hybrid** (360° analog stick + direct touch swipe camera, default), **Gamepad** (360° stick + smooth virtual right-stick camera), and **PC** (WASD + mouse swipe emulation). Upstream v1.1.0's built-in touch buttons are automatically suppressed to avoid conflicts.
 - **Smart Context Auto-Hide & Cutscene Controls:** Touch buttons and the virtual stick automatically hide on the title screen, in menus, and during cutscenes/dialogues. In menus, a compact semi-transparent **`PAD`** toggle stays in the top-left corner while **`EDIT`** remains accessible for saves and settings. Cutscenes include **`SKIP`**, an **`A`** button, and bottom-area tap-to-advance; the title screen supports tap-anywhere to start.
@@ -57,10 +69,10 @@ This fork replaces the controller-only / basic touch experience with a full cust
 - **In-Game File Inspection:** View active save files (`GameSettings.brs`, `GamePlayerStats.brps`, `GameAchievements.bra`, `SaveSlots.brss`, `GameProgress0.brp`).
 - **Backup & Cross-Platform Import:** Export saves to `.zip` or import external backups — including **PC saves** (`.brp` / `.zip`, including 100% saves), `brc-saves-*.zip`, and `rushfuture_save_*.zip`.
 
-### In-Game Mod Menu, CrewBoom 3D Skins & Custom Music (`MOD`)
+### In-Game Mod Menu & Custom Music (`MOD`)
 - **Live Gameplay Tweaks (No Restart Needed):** Adjust Camera FOV, Movement Speed multiplier, and Jump Height multiplier via sliders, or toggle **Infinite Boost** and **No Police**.
 - **On-the-Fly Character & Style Switcher:** Swap between all 26 characters, outfits, and movement styles (On Foot, BMX, Skateboard, Inline Skates, Special Skateboard) at any time.
-- **On-Device CrewBoom 3D Skin Loader (`.cbb` / `.zip`):** Import, reset, or bind custom CrewBoom `.cbb`/`.zip` 3D character mods directly on Android with built-in mesh/skeleton/texture conversion and proper 3D bone skinning.
+- **CrewBoom Skin Controls:** Quick access to the **CrewBoom 3D Skins** loader described above (import, outfit switch, reset, and per-character slot binding).
 - **Custom Music Player:** Import and play your own `.mp3`, `.ogg`, or `.wav` tracks directly in-game.
 - **Native Asset & Plugin Loader *(Experimental)*:** Load Android `AssetBundles`, `.zip` packs, and `arm64-v8a` `.so` plugins *(standard Windows PC `.dll` BepInEx mods are not compatible without Android IL2CPP porting)*.
 
@@ -79,7 +91,8 @@ This fork replaces the controller-only / basic touch experience with a full cust
 
 ### Step 1: Download the APK & Converter
 Go to the **[Releases](https://github.com/alihantoleuov23-cell/brc-android-port-touch/releases)** page (or grab the converter from the [upstream v1.1.0 release](https://github.com/cyberhead-dev/brc-android-port/releases/tag/v1.1.0)) and download:
-1. **The Android APK** (`brc-android-v1.1.0-touch.apk`) — install this on your phone.
+1. **The Android APK** (`brc-android-v1.1.0-touch-v2.13.apk`) — install this on your phone.
+   > **Updating from an older APK:** Export your saves first via **`SAV` → Export** if you are upgrading from `v1.1.0-touch` (`2026-12-17`). Starting from `v1.1.0-touch-v2.13`, CI supports a persistent signing key (`ANDROID_KEYSTORE_BASE64`) and bumps `versionCode` automatically so all future releases install directly **over** the previous APK without uninstalling.
 2. **The Converter for your PC** (no Python required for the standalone builds):
    * **Windows:** `brc-android-convert-1.2.0-win64.zip`
    * **Linux:** `brc-android-convert-1.2.0-linux-x86_64.zip`
