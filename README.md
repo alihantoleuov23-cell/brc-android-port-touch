@@ -10,7 +10,9 @@ Built on top of a complete custom touchscreen overlay, live HUD & button customi
 
 ## Screenshots
 
-### Latest Version (`v1.2.0-crewboom` — CrewBoom 3D Skins & Prop Sync)
+### Latest Version (`v1.2.0-crewboom` — Touch Overlay & Base Gameplay)
+
+> For CrewBoom 3D character screenshots, see the **[Mods & Skins](#mods--skins)** section below.
 
 | Main Menu (Cutout Fix & Auto-Hide) | HUD Editor (`BTN`, `RU·EN` & Key Badges) |
 | :---: | :---: |
@@ -32,12 +34,25 @@ Built on top of a complete custom touchscreen overlay, live HUD & button customi
 </details>
 
 ## Table of Contents
+- [Mods & Skins](#mods--skins)
 - [Fork Features](#fork-features)
 - [Requirements](#requirements)
 - [Quick Start & Asset Setup](#quick-start--asset-setup)
 - [Core Port Capabilities](#core-port-capabilities)
 - [Building From Source](#building-from-source)
 - [License & Links](#license--links)
+
+## Mods & Skins
+
+Custom **CrewBoom (`.cbb` / `.zip`)** 3D characters imported directly on Android via the in-game **`MOD`** menu — running at a steady **60 FPS** with automatic PC-to-Android shader conversion, synced animations, skateboards, BMX, and boostpack VFX.
+
+| C.C. — BMX Double Peg Grind & Boost VFX (`60 FPS`) | C.C. — Skateboard & Shader Conversion (`60 FPS`) |
+| :---: | :---: |
+| ![C.C. CrewBoom BMX Grind](docs/cc_grind.jpg) | ![C.C. CrewBoom Skateboard](docs/cc_skate.jpg) |
+| **Yuya — Custom Character Close-Up (`60 FPS`)** | **Yuya — Skateboard & Custom Rig (`60 FPS`)** |
+| ![Yuya CrewBoom Close-Up](docs/yuya_1.jpg) | ![Yuya CrewBoom Skateboard](docs/yuya_2.jpg) |
+
+See **[CrewBoom 3D Character Modding](#crewboom-3d-character-modding-cbb--zip--headline-feature)** below for full details on shader cloning, outfits, eye blinking, and world-space prop sync.
 
 ## Fork Features
 
