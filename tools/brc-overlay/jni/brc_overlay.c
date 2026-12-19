@@ -504,6 +504,47 @@ static void* g_f_cv_vfx = NULL;
 static void* g_f_cv_can_blink = NULL;
 static void* g_m_cv_get_freestyle = NULL;
 static void* g_m_cv_get_bounce = NULL;
+/* CrewBoom single-Animator CharacterVisual replacement parity symbols */
+static void* g_k_cv = NULL;
+static void* g_t_cv = NULL;
+static void* g_f_cv_is_girl = NULL;
+static void* g_f_cv_fs_hash = NULL;
+static void* g_f_cv_bn_hash = NULL;
+static void* g_m_cv_init = NULL;
+static void* g_m_cv_init_vfx = NULL;
+static void* g_m_cv_init_msp = NULL;
+static void* g_m_cc_set_ms_skins = NULL;
+static void* g_t_aer = NULL;
+static void* g_m_aer_init = NULL;
+static void* g_f_pl_visual_tf = NULL;
+static void* g_f_pl_char_mesh = NULL;
+static void* g_f_pl_is_girl = NULL;
+static void* g_f_pl_anim = NULL;
+static void* g_f_pl_anim_ctrl = NULL;
+static void* g_f_pl_char_ctor = NULL;
+static void* g_f_pl_motor = NULL;
+static void* g_f_pl_is_ai = NULL;
+static void* g_f_pl_cur_anim = NULL;
+static void* g_f_pl_vfx_prefabs = NULL;
+static void* g_f_pl_msp_prefabs = NULL;
+static void* g_f_pl_bp_trail_w = NULL;
+static void* g_f_pl_bp_trail_t = NULL;
+static void* g_f_pl_spray_ps = NULL;
+static void* g_f_pl_ring_ps = NULL;
+static void* g_f_pl_using_eq_ms = NULL;
+static void* g_f_pl_tf = NULL;
+static void* g_m_pl_play_anim = NULL;
+static void* g_m_pl_set_dust = NULL;
+static void* g_m_pl_set_ring = NULL;
+static void* g_m_go_ctor1 = NULL;
+static void* g_m_go_add_comp = NULL;
+static void* g_m_tf_get_fwd = NULL;
+static void* g_m_quat_look_rot = NULL;
+static void* g_m_rend_set_recv_sh = NULL;
+static void* g_t_trail_rend = NULL;
+static void* g_m_trail_get_sw = NULL;
+static void* g_m_trail_get_time = NULL;
+static void* g_t_particle_sys = NULL;
 static void* g_f_stats_run_spd = NULL;
 static void* g_f_stats_grind_spd = NULL;
 
@@ -770,6 +811,34 @@ static int32_t g_cb_cust_fs_hash = 0;
 static int32_t g_cb_orig_bn_hash = 0;
 static int32_t g_cb_cust_bn_hash = 0;
 static int g_cb_anim_logged = 0;
+/* Active CrewBoom single-Animator CharacterVisual swap state */
+static int g_cb_swapped_active = 0;
+static void* g_cb_swap_pl = NULL;
+static void* g_cb_orig_cv = NULL;
+static uint32_t g_cb_orig_cv_gc = 0;
+static void* g_cb_orig_cv_go = NULL;
+static uint32_t g_cb_orig_cv_go_gc = 0;
+static void* g_cb_new_cv = NULL;
+static uint32_t g_cb_new_cv_gc = 0;
+static void* g_cb_new_cv_go = NULL;
+static uint32_t g_cb_new_cv_go_gc = 0;
+static void* g_cb_orig_visual_tf = NULL;
+static void* g_cb_orig_anim = NULL;
+static void* g_cb_orig_head_tf = NULL;
+static void* g_cb_orig_phone_dir = NULL;
+static void* g_cb_orig_char_mesh = NULL;
+static uint8_t g_cb_orig_is_girl = 0;
+static float g_cb_orig_hth = 0.0f;
+static void* g_cb_orig_bp_trail = NULL;
+static float g_cb_orig_bp_w = 0.0f;
+static float g_cb_orig_bp_t = 0.0f;
+static void* g_cb_orig_spray_ps = NULL;
+static void* g_cb_orig_ring_ps = NULL;
+static void* g_cb_skate_off_l_tf = NULL;
+static void* g_cb_skate_off_r_tf = NULL;
+static int g_cb_skate_off_logged = 0;
+static void* g_cb_skate_l_go = NULL;
+static void* g_cb_skate_r_go = NULL;
 static void* g_skate_search_cv_tf = NULL;
 static void* g_skate_skip_inst_tf = NULL;
 #define MAX_MSP_TFS 32
@@ -1252,9 +1321,32 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_f_pl_h_tdx2 = s_class_get_field(k_player, "turnDirectionX2Hash");
         g_f_pl_h_tdx3 = s_class_get_field(k_player, "turnDirectionX3Hash");
         g_f_pl_h_tdsk = s_class_get_field(k_player, "turnDirectionSkateboardHash");
+        g_f_pl_visual_tf = s_class_get_field(k_player, "visualTf");
+        g_f_pl_char_mesh = s_class_get_field(k_player, "characterMesh");
+        g_f_pl_is_girl = s_class_get_field(k_player, "isGirl");
+        g_f_pl_anim = s_class_get_field(k_player, "anim");
+        g_f_pl_anim_ctrl = s_class_get_field(k_player, "animatorController");
+        g_f_pl_char_ctor = s_class_get_field(k_player, "characterConstructor");
+        g_f_pl_motor = s_class_get_field(k_player, "motor");
+        g_f_pl_is_ai = s_class_get_field(k_player, "isAI");
+        g_f_pl_cur_anim = s_class_get_field(k_player, "curAnim");
+        g_f_pl_vfx_prefabs = s_class_get_field(k_player, "VFXPrefabs");
+        g_f_pl_msp_prefabs = s_class_get_field(k_player, "MoveStylePropsPrefabs");
+        g_f_pl_bp_trail_w = s_class_get_field(k_player, "boostpackTrailDefaultWidth");
+        g_f_pl_bp_trail_t = s_class_get_field(k_player, "boostpackTrailDefaultTime");
+        g_f_pl_spray_ps = s_class_get_field(k_player, "spraypaintParticles");
+        g_f_pl_ring_ps = s_class_get_field(k_player, "ringParticles");
+        g_f_pl_using_eq_ms = s_class_get_field(k_player, "usingEquippedMovestyle");
+        g_f_pl_tf = s_class_get_field(k_player, "tf");
+        g_m_pl_play_anim = find_method_sig(k_player, "PlayAnim", 4, "Int32", "Boolean");
+        if (!g_m_pl_play_anim) g_m_pl_play_anim = s_class_get_method(k_player, "PlayAnim", 4);
+        g_m_pl_set_dust = s_class_get_method(k_player, "SetDustEmission", 1);
+        g_m_pl_set_ring = s_class_get_method(k_player, "SetRingEmission", 1);
     }
     void* k_cv = s_class_from_name(g_asm_csharp_img, "Reptile", "CharacterVisual");
     if (k_cv) {
+        g_k_cv = k_cv;
+        g_t_cv = get_refl_type(k_cv);
         g_f_cv_tf = s_class_get_field(k_cv, "tf");
         g_f_cv_anim = s_class_get_field(k_cv, "anim");
         g_f_cv_char_obj = s_class_get_field(k_cv, "characterObject");
@@ -1267,15 +1359,34 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_f_cv_boostbone = s_class_get_field(k_cv, "boostpackBone");
         g_f_cv_vfx = s_class_get_field(k_cv, "VFX");
         g_f_cv_can_blink = s_class_get_field(k_cv, "canBlink");
+        g_f_cv_is_girl = s_class_get_field(k_cv, "isGirl");
+        g_f_cv_fs_hash = s_class_get_field(k_cv, "freestyleAnimHash");
+        g_f_cv_bn_hash = s_class_get_field(k_cv, "bounceAnimHash");
+        g_m_cv_init = find_method_sig(k_cv, "Init", 4, "Characters", "RuntimeAnimatorController");
+        if (!g_m_cv_init) g_m_cv_init = s_class_get_method(k_cv, "Init", 4);
+        g_m_cv_init_vfx = s_class_get_method(k_cv, "InitVFX", 1);
+        g_m_cv_init_msp = s_class_get_method(k_cv, "InitMoveStyleProps", 1);
         void* m_fs = s_class_get_method(k_cv, "GetCharacterFreestyleAnim", 1);
         void* m_bn = s_class_get_method(k_cv, "GetCharacterBounceAnim", 1);
         g_m_cv_get_freestyle = m_fs;
         g_m_cv_get_bounce = m_bn;
+        void* k_cc = s_class_from_name(g_asm_csharp_img, "Reptile", "CharacterConstructor");
+        if (k_cc) g_m_cc_set_ms_skins = s_class_get_method(k_cc, "SetMoveStyleSkinsForCharacter", 2);
+        void* k_aer = s_class_from_name(g_asm_csharp_img, "Reptile", "AnimationEventRelay");
+        if (!k_aer) k_aer = s_class_from_name(g_asm_csharp_img, "", "AnimationEventRelay");
+        if (k_aer) {
+            g_t_aer = get_refl_type(k_aer);
+            g_m_aer_init = s_class_get_method(k_aer, "Init", 0);
+        }
         void* k_ga = s_class_from_name(g_asm_csharp_img, "Reptile", "GraffitiArt");
         void* k_am = s_class_from_name(g_asm_csharp_img, "Reptile", "AudioManager");
         void* k_sc = s_class_from_name(g_asm_csharp_img, "Reptile", "SfxCollection");
         diag_log("CB_API", "blink=%p free=%p bounce=%p graf=%p audio=%p sfx=%p",
                  g_f_cv_can_blink, m_fs, m_bn, k_ga, k_am, k_sc);
+        diag_log("CB_SWAP_SYMS", "cv_t=%p init=%p vfx=%p msp=%p skins=%p aer=%p/%p vtf=%p ctrl=%p cc=%p vfxp=%p mspp=%p play=%p",
+                 g_t_cv, g_m_cv_init, g_m_cv_init_vfx, g_m_cv_init_msp, g_m_cc_set_ms_skins,
+                 g_t_aer, g_m_aer_init, g_f_pl_visual_tf, g_f_pl_anim_ctrl, g_f_pl_char_ctor,
+                 g_f_pl_vfx_prefabs, g_f_pl_msp_prefabs, g_m_pl_play_anim);
     }
 
     g_k_byte = find_class_any(asms, count, "System", "Byte");
@@ -1305,6 +1416,8 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_go_set_active = s_class_get_method(k_go, "SetActive", 1);
         g_m_go_get_layer = s_class_get_method(k_go, "get_layer", 0);
         g_m_go_set_layer = s_class_get_method(k_go, "set_layer", 1);
+        g_m_go_ctor1 = find_method_sig(k_go, ".ctor", 1, "String", NULL);
+        g_m_go_add_comp = find_method_sig(k_go, "AddComponent", 1, "System.Type", NULL);
     }
     g_k_transform = find_class_any(asms, count, "UnityEngine", "Transform");
     if (g_k_transform) {
@@ -1324,6 +1437,11 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_tf_get_child = s_class_get_method(g_k_transform, "GetChild", 1);
         g_m_tf_get_parent = s_class_get_method(g_k_transform, "get_parent", 0);
         if (!g_m_tf_get_parent) g_m_tf_get_parent = s_class_get_method(g_k_transform, "GetParent", 0);
+        g_m_tf_get_fwd = s_class_get_method(g_k_transform, "get_forward", 0);
+    }
+    void* k_quat = find_class_any(asms, count, "UnityEngine", "Quaternion");
+    if (k_quat) {
+        g_m_quat_look_rot = find_method_sig(k_quat, "LookRotation", 1, "Vector3", NULL);
     }
     void* k_anim = find_class_any(asms, count, "UnityEngine", "Animator");
     if (k_anim) {
@@ -1380,10 +1498,18 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_rend_get_shmat = s_class_get_method(k_rend, "get_sharedMaterial", 0);
         g_m_rend_get_shmats = s_class_get_method(k_rend, "get_sharedMaterials", 0);
         g_m_rend_set_shmats = s_class_get_method(k_rend, "set_sharedMaterials", 1);
+        g_m_rend_set_recv_sh = s_class_get_method(k_rend, "set_receiveShadows", 1);
     }
     g_k_mesh_rend = find_class_any(asms, count, "UnityEngine", "MeshRenderer");
     g_k_psr = find_class_any(asms, count, "UnityEngine", "ParticleSystemRenderer");
     g_k_trail = find_class_any(asms, count, "UnityEngine", "TrailRenderer");
+    if (g_k_trail) {
+        g_t_trail_rend = get_refl_type(g_k_trail);
+        g_m_trail_get_sw = s_class_get_method(g_k_trail, "get_startWidth", 0);
+        g_m_trail_get_time = s_class_get_method(g_k_trail, "get_time", 0);
+    }
+    void* k_ps = find_class_any(asms, count, "UnityEngine", "ParticleSystem");
+    if (k_ps) g_t_particle_sys = get_refl_type(k_ps);
     g_k_line = find_class_any(asms, count, "UnityEngine", "LineRenderer");
     g_k_sprite = find_class_any(asms, count, "UnityEngine", "SpriteRenderer");
     void* k_smr = find_class_any(asms, count, "UnityEngine", "SkinnedMeshRenderer");
@@ -5067,6 +5193,770 @@ static void format_il2cpp_exc(void* exc, char* out, int cap) {
     if (!out[0]) snprintf(out, (size_t)cap, "exc=%p", exc);
 }
 
+static int cb_field_is_valuetype(void* field) {
+    if (!field || !s_field_get_type || !s_class_from_type || !s_class_is_valuetype) return 0;
+    void* ft = s_field_get_type(field);
+    if (!ft) return 0;
+    void* fk = s_class_from_type(ft);
+    if (!fk) return 0;
+    return s_class_is_valuetype(fk) ? 1 : 0;
+}
+
+static void* cb_get_ref_field(void* obj, void* field) {
+    if (!obj || !field || !s_field_get || cb_field_is_valuetype(field)) return NULL;
+    void* out = NULL;
+    s_field_get(obj, field, &out);
+    return out;
+}
+
+static void* cb_find_first_active_smr(void* root_go) {
+    if (!is_unity_obj_alive(root_go) || !g_t_skinned_rend || !g_m_go_get_comps_children) return NULL;
+    uint8_t inc = 0;
+    void* a[2] = { g_t_skinned_rend, &inc };
+    void* exc = NULL;
+    void* arr = s_runtime_invoke(g_m_go_get_comps_children, root_go, a, &exc);
+    if (exc || !arr) return NULL;
+    int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+    void** items = (void**)((uint8_t*)arr + 0x20);
+    void* first_alive = NULL;
+    for (int32_t i = 0; i < len; i++) {
+        void* r = items[i];
+        if (!is_unity_obj_alive(r)) continue;
+        if (!first_alive) first_alive = r;
+        if (g_m_rend_get_en) {
+            void* ee = NULL;
+            void* eb = s_runtime_invoke(g_m_rend_get_en, r, NULL, &ee);
+            if (!ee && eb && *(const uint8_t*)((const uint8_t*)eb + 0x10) != 0) return r;
+        } else {
+            return r;
+        }
+    }
+    return first_alive;
+}
+
+static void* cb_find_tf_direct_child(void* parent_tf, const char* target) {
+    if (!is_unity_obj_alive(parent_tf) || !g_m_tf_child_cnt || !g_m_tf_get_child || !g_m_uobj_get_name || !target) return NULL;
+    void* ec = NULL;
+    void* cbox = s_runtime_invoke(g_m_tf_child_cnt, parent_tf, NULL, &ec);
+    if (ec || !cbox) return NULL;
+    int32_t cc = *(const int32_t*)((const uint8_t*)cbox + 0x10);
+    for (int32_t i = 0; i < cc; i++) {
+        void* ca[1] = { &i };
+        void* e2 = NULL;
+        void* ch = s_runtime_invoke(g_m_tf_get_child, parent_tf, ca, &e2);
+        if (e2 || !is_unity_obj_alive(ch)) continue;
+        char nm[64];
+        get_obj_name_safe(ch, nm, sizeof(nm));
+        if (strcasecmp(nm, target) == 0) return ch;
+    }
+    return NULL;
+}
+
+static void* cb_get_go_tf(void* obj) {
+    if (!is_unity_obj_alive(obj)) return NULL;
+    if (g_k_gameobject && g_m_go_get_tf && is_obj_instance_of(obj, g_k_gameobject)) {
+        void* e = NULL;
+        void* tf = s_runtime_invoke(g_m_go_get_tf, obj, NULL, &e);
+        return (!e && is_unity_obj_alive(tf)) ? tf : NULL;
+    }
+    if (g_k_component && g_m_comp_get_tf && is_obj_instance_of(obj, g_k_component)) {
+        void* e = NULL;
+        void* tf = s_runtime_invoke(g_m_comp_get_tf, obj, NULL, &e);
+        return (!e && is_unity_obj_alive(tf)) ? tf : NULL;
+    }
+    return NULL;
+}
+
+static void cb_cache_inline_skate_offsets(void* new_cv) {
+    g_cb_skate_off_l_tf = NULL;
+    g_cb_skate_off_r_tf = NULL;
+    g_cb_skate_l_go = NULL;
+    g_cb_skate_r_go = NULL;
+    g_cb_skate_off_logged = 0;
+    if (!is_unity_obj_alive(new_cv)) return;
+    void* fl = cb_get_ref_field(new_cv, g_f_cv_footl);
+    void* fr = cb_get_ref_field(new_cv, g_f_cv_footr);
+    if (is_unity_obj_alive(fl)) g_cb_skate_off_l_tf = cb_find_tf_direct_child(fl, "skateOffsetL");
+    if (is_unity_obj_alive(fr)) g_cb_skate_off_r_tf = cb_find_tf_direct_child(fr, "skateOffsetR");
+    void* msp = cb_get_ref_field(new_cv, g_f_cv_move_style_props);
+    if (is_obj_alive(msp) && s_object_get_class && s_class_get_field) {
+        void* mk = s_object_get_class(msp);
+        void* f_sl = s_class_get_field(mk, "skateL");
+        void* f_sr = s_class_get_field(mk, "skateR");
+        if (f_sl) g_cb_skate_l_go = cb_get_ref_field(msp, f_sl);
+        if (f_sr) g_cb_skate_r_go = cb_get_ref_field(msp, f_sr);
+    }
+}
+
+/* Replicates CrewBoom CharacterPatches.InlineSkatesTransformPatch */
+static void apply_cb_inline_skate_offsets(void) {
+    if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
+    if (!g_f_pl_move_style || !s_field_get) return;
+    int32_t ms = -1;
+    s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
+    if (ms != 3 /* MoveStyle.INLINE */) return;
+    if (!is_unity_obj_alive(g_cb_skate_off_l_tf) || !is_unity_obj_alive(g_cb_skate_off_r_tf)) return;
+    if (!is_unity_obj_alive(g_cb_skate_l_go) || !is_unity_obj_alive(g_cb_skate_r_go)) {
+        cb_cache_inline_skate_offsets(g_cb_new_cv);
+    }
+    void* sl_tf = cb_get_go_tf(g_cb_skate_l_go);
+    void* sr_tf = cb_get_go_tf(g_cb_skate_r_go);
+    if (!is_unity_obj_alive(sl_tf) || !is_unity_obj_alive(sr_tf)) return;
+    void* offs[2] = { g_cb_skate_off_l_tf, g_cb_skate_off_r_tf };
+    void* dsts[2] = { sl_tf, sr_tf };
+    for (int i = 0; i < 2; i++) {
+        Vec3 lp, ls; Quat lr;
+        if (tf_get_vec3(g_m_tf_get_lpos, offs[i], &lp) && g_m_tf_set_lpos) {
+            void* a[1] = { &lp }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lpos, dsts[i], a, &e);
+        }
+        if (tf_get_quat(g_m_tf_get_lrot, offs[i], &lr) && g_m_tf_set_lrot) {
+            void* a[1] = { &lr }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lrot, dsts[i], a, &e);
+        }
+        if (tf_get_vec3(g_m_tf_get_lscale, offs[i], &ls) && g_m_tf_set_lscale) {
+            void* a[1] = { &ls }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lscale, dsts[i], a, &e);
+        }
+    }
+    if (!g_cb_skate_off_logged) {
+        g_cb_skate_off_logged = 1;
+        diag_log("CB_SWAP", "inline skateOffset L/R applied");
+    }
+}
+
+static void cb_clear_swap_handles(void) {
+    if (s_gchandle_free && g_cb_orig_cv_gc) { s_gchandle_free(g_cb_orig_cv_gc); g_cb_orig_cv_gc = 0; }
+    if (s_gchandle_free && g_cb_orig_cv_go_gc) { s_gchandle_free(g_cb_orig_cv_go_gc); g_cb_orig_cv_go_gc = 0; }
+    if (s_gchandle_free && g_cb_new_cv_gc) { s_gchandle_free(g_cb_new_cv_gc); g_cb_new_cv_gc = 0; }
+    if (s_gchandle_free && g_cb_new_cv_go_gc) { s_gchandle_free(g_cb_new_cv_go_gc); g_cb_new_cv_go_gc = 0; }
+    g_cb_swapped_active = 0;
+    g_cb_swap_pl = NULL;
+    g_cb_orig_cv = NULL;
+    g_cb_orig_cv_go = NULL;
+    g_cb_new_cv = NULL;
+    g_cb_new_cv_go = NULL;
+    g_cb_orig_visual_tf = NULL;
+    g_cb_orig_anim = NULL;
+    g_cb_orig_head_tf = NULL;
+    g_cb_orig_phone_dir = NULL;
+    g_cb_orig_char_mesh = NULL;
+    g_cb_orig_is_girl = 0;
+    g_cb_orig_hth = 0.0f;
+    g_cb_orig_bp_trail = NULL;
+    g_cb_orig_bp_w = 0.0f;
+    g_cb_orig_bp_t = 0.0f;
+    g_cb_orig_spray_ps = NULL;
+    g_cb_orig_ring_ps = NULL;
+    g_cb_skate_off_l_tf = NULL;
+    g_cb_skate_off_r_tf = NULL;
+    g_cb_skate_l_go = NULL;
+    g_cb_skate_r_go = NULL;
+    g_cb_skate_off_logged = 0;
+}
+
+static void cb_restore_orig_visual(void) {
+    if (!g_cb_swapped_active) return;
+    void* pl = g_cb_swap_pl;
+    void* orig_cv = g_cb_orig_cv;
+    void* orig_cv_go = g_cb_orig_cv_go;
+    void* new_cv_go = g_cb_new_cv_go;
+    int can_restore = (is_unity_obj_alive(pl) && is_unity_obj_alive(orig_cv) && is_unity_obj_alive(orig_cv_go));
+    if (can_restore) {
+        if (g_m_go_set_active) {
+            uint8_t on = 1; void* a[1] = { &on }; void* e = NULL;
+            s_runtime_invoke(g_m_go_set_active, orig_cv_go, a, &e);
+        }
+        if (g_f_pl_char_visual && s_field_set) s_field_set(pl, g_f_pl_char_visual, orig_cv);
+        if (g_f_pl_visual_tf && s_field_set && is_unity_obj_alive(g_cb_orig_visual_tf)) s_field_set(pl, g_f_pl_visual_tf, g_cb_orig_visual_tf);
+        if (g_f_pl_anim && s_field_set && is_unity_obj_alive(g_cb_orig_anim)) s_field_set(pl, g_f_pl_anim, g_cb_orig_anim);
+        if (g_f_pl_head_tf && s_field_set && is_unity_obj_alive(g_cb_orig_head_tf)) s_field_set(pl, g_f_pl_head_tf, g_cb_orig_head_tf);
+        if (g_f_pl_phone_dir && s_field_set && is_unity_obj_alive(g_cb_orig_phone_dir)) s_field_set(pl, g_f_pl_phone_dir, g_cb_orig_phone_dir);
+        if (g_f_pl_char_mesh && s_field_set && is_unity_obj_alive(g_cb_orig_char_mesh)) s_field_set(pl, g_f_pl_char_mesh, g_cb_orig_char_mesh);
+        if (g_f_pl_is_girl && s_field_set) { uint8_t ig = g_cb_orig_is_girl; s_field_set(pl, g_f_pl_is_girl, &ig); }
+        if (g_f_pl_height_to_head && s_field_set && g_cb_orig_hth > 0.2f) { float h = g_cb_orig_hth; s_field_set(pl, g_f_pl_height_to_head, &h); }
+        if (g_f_pl_boost_trail && s_field_set && is_unity_obj_alive(g_cb_orig_bp_trail)) s_field_set(pl, g_f_pl_boost_trail, g_cb_orig_bp_trail);
+        if (g_f_pl_bp_trail_w && s_field_set) { float w = g_cb_orig_bp_w; s_field_set(pl, g_f_pl_bp_trail_w, &w); }
+        if (g_f_pl_bp_trail_t && s_field_set) { float t = g_cb_orig_bp_t; s_field_set(pl, g_f_pl_bp_trail_t, &t); }
+        if (g_f_pl_spray_ps && s_field_set && is_unity_obj_alive(g_cb_orig_spray_ps)) s_field_set(pl, g_f_pl_spray_ps, g_cb_orig_spray_ps);
+        if (g_f_pl_ring_ps && s_field_set && is_unity_obj_alive(g_cb_orig_ring_ps)) s_field_set(pl, g_f_pl_ring_ps, g_cb_orig_ring_ps);
+        if (g_m_pl_init_visual) {
+            void* e = NULL;
+            s_runtime_invoke(g_m_pl_init_visual, pl, NULL, &e);
+        }
+        diag_log("CB_SWAP", "restored original CharacterVisual %p", orig_cv);
+    }
+    void* dfn = g_m_uobj_destroy_imm1 ? g_m_uobj_destroy_imm1 : g_m_uobj_destroy1;
+    if (dfn && is_unity_obj_alive(new_cv_go)) {
+        void* a[1] = { new_cv_go }; void* e = NULL;
+        s_runtime_invoke(dfn, NULL, a, &e);
+    }
+    cb_clear_swap_handles();
+    /* g_custom_prefab_go lived inside new_cv_go — already destroyed above */
+    if (s_gchandle_free && g_custom_prefab_gc) { s_gchandle_free(g_custom_prefab_gc); g_custom_prefab_gc = 0; }
+    g_custom_prefab_go = NULL;
+}
+
+static void cb_invoke_prefab_init(void* method, void* cv, void* pl, void* field, int* out_ok) {
+    *out_ok = 0;
+    if (!method || !is_unity_obj_alive(cv) || !is_unity_obj_alive(pl) || !field || !s_field_get) return;
+    uint8_t vbuf[256];
+    memset(vbuf, 0, sizeof(vbuf));
+    void* exc = NULL;
+    if (cb_field_is_valuetype(field)) {
+        s_field_get(pl, field, vbuf);
+        void* a[1] = { vbuf };
+        s_runtime_invoke(method, cv, a, &exc);
+    } else {
+        void* obj = NULL;
+        s_field_get(pl, field, &obj);
+        if (!is_obj_alive(obj)) return;
+        void* a[1] = { obj };
+        s_runtime_invoke(method, cv, a, &exc);
+    }
+    if (!exc) {
+        *out_ok = 1;
+    } else {
+        char eb[128];
+        format_il2cpp_exc(exc, eb, sizeof(eb));
+        diag_log("CB_SWAP", "prefab_init exc: %s", eb);
+    }
+}
+
+static void cb_set_receive_shadows_off(void* root_go) {
+    if (!is_unity_obj_alive(root_go) || !g_t_skinned_rend || !g_m_go_get_comps_children || !g_m_rend_set_recv_sh) return;
+    uint8_t inc = 1;
+    void* a[2] = { g_t_skinned_rend, &inc };
+    void* exc = NULL;
+    void* arr = s_runtime_invoke(g_m_go_get_comps_children, root_go, a, &exc);
+    if (exc || !arr) return;
+    int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+    void** items = (void**)((uint8_t*)arr + 0x20);
+    uint8_t off = 0;
+    void* sa[1] = { &off };
+    for (int32_t i = 0; i < len; i++) {
+        if (is_unity_obj_alive(items[i])) {
+            void* e2 = NULL;
+            s_runtime_invoke(g_m_rend_set_recv_sh, items[i], sa, &e2);
+        }
+    }
+}
+
+static void cb_set_smr_offscreen(void* root_go) {
+    if (!is_unity_obj_alive(root_go) || !g_t_skinned_rend || !g_m_go_get_comps_children || !g_m_smr_set_offscr) return;
+    uint8_t inc = 1;
+    void* a[2] = { g_t_skinned_rend, &inc };
+    void* exc = NULL;
+    void* arr = s_runtime_invoke(g_m_go_get_comps_children, root_go, a, &exc);
+    if (exc || !arr) return;
+    int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+    void** items = (void**)((uint8_t*)arr + 0x20);
+    uint8_t on = 1;
+    void* sa[1] = { &on };
+    for (int32_t i = 0; i < len; i++) {
+        if (is_unity_obj_alive(items[i])) {
+            void* e2 = NULL;
+            s_runtime_invoke(g_m_smr_set_offscr, items[i], sa, &e2);
+        }
+    }
+}
+
+/* Faithful port of LazyDuchess/LD-CrewBoom-Plugin:
+   CustomCharacter.CreateVisual() + ConstructorCreateVisualPatch + PlayerStreamingComponent.UpdateCharacterModel().
+   Returns 1 if full single-Animator CharacterVisual swap succeeded, 0 to fall back cleanly to legacy dual-Animator. */
+static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* orig_cv_go, void* orig_cv_tf,
+                                              int32_t cv_layer, void* ab, void* prefab_asset,
+                                              const SkinManifest* man, int outfit_idx,
+                                              void* sh_ambient, void* sh_cutoff, const char* active_rends) {
+    if (!s_object_new || !g_k_gameobject || !g_m_go_ctor1 || !g_m_go_add_comp || !g_t_cv ||
+        !g_m_cv_init || !g_m_uobj_inst1 || !g_m_go_get_tf || !g_m_go_set_active ||
+        !g_m_tf_set_parent || !g_f_pl_char_visual || !g_f_pl_anim || !g_f_pl_visual_tf ||
+        !g_f_cv_anim || !s_field_set || !s_field_get) {
+        diag_log("CB_SWAP", "fallback: missing core syms");
+        return 0;
+    }
+
+    int32_t cur_char = 0;
+    if (g_f_pl_char) s_field_get(pl, g_f_pl_char, &cur_char);
+
+    void* anim_ctrl = cb_get_ref_field(pl, g_f_pl_anim_ctrl);
+    if (!is_unity_obj_alive(anim_ctrl)) {
+        void* orig_anim = cb_get_ref_field(orig_cv, g_f_cv_anim);
+        if (is_unity_obj_alive(orig_anim) && g_m_anim_get_ctrl) {
+            void* ec = NULL;
+            void* ac = s_runtime_invoke(g_m_anim_get_ctrl, orig_anim, NULL, &ec);
+            if (!ec && is_unity_obj_alive(ac)) anim_ctrl = ac;
+        }
+    }
+    if (!is_unity_obj_alive(anim_ctrl)) {
+        diag_log("CB_SWAP", "fallback: animatorController=NULL");
+        return 0;
+    }
+
+    void* vis_parent = NULL;
+    if (g_m_tf_get_parent) {
+        void* ep = NULL;
+        void* pt = s_runtime_invoke(g_m_tf_get_parent, orig_cv_tf, NULL, &ep);
+        if (!ep && is_unity_obj_alive(pt)) vis_parent = pt;
+    }
+    void* pl_tf = cb_get_ref_field(pl, g_f_pl_tf);
+    if (!is_unity_obj_alive(pl_tf)) pl_tf = cb_get_go_tf(pl);
+    if (!is_unity_obj_alive(vis_parent) && is_unity_obj_alive(pl_tf) && g_m_tf_get_child) {
+        int32_t z = 0; void* za[1] = { &z }; void* ec = NULL;
+        void* ch = s_runtime_invoke(g_m_tf_get_child, pl_tf, za, &ec);
+        if (!ec && is_unity_obj_alive(ch)) vis_parent = ch;
+    }
+    if (!is_unity_obj_alive(vis_parent)) {
+        diag_log("CB_SWAP", "fallback: vis_parent=NULL");
+        return 0;
+    }
+
+    uint8_t is_ai = 0;
+    if (g_f_pl_is_ai) s_field_get(pl, g_f_pl_is_ai, &is_ai);
+    uint8_t ik_on = is_ai ? 0 : 1;
+
+    float ground_limit = 45.0f;
+    void* motor = cb_get_ref_field(pl, g_f_pl_motor);
+    if (is_obj_alive(motor) && s_object_get_class && s_class_get_field) {
+        void* mk = s_object_get_class(motor);
+        void* f_gd = s_class_get_field(mk, "groundDetection");
+        if (f_gd) {
+            void* gd = cb_get_ref_field(motor, f_gd);
+            if (is_obj_alive(gd)) {
+                void* gk = s_object_get_class(gd);
+                void* f_gl = s_class_get_field(gk, "groundLimit");
+                if (f_gl) {
+                    float gl_tmp = 45.0f;
+                    s_field_get(gd, f_gl, &gl_tmp);
+                    if (isfinite(gl_tmp) && gl_tmp > 0.0f) ground_limit = gl_tmp;
+                }
+            }
+        }
+    }
+
+    /* 1. CustomCharacter.CreateVisual(): empty wrapper GameObject (inactive) + instantiated CrewBoom prefab */
+    set_crash_step("cb_swap_create_wrapper");
+    void* wrapper = s_object_new(g_k_gameobject);
+    if (!wrapper) {
+        diag_log("CB_SWAP", "fallback: object_new(GameObject)=NULL");
+        return 0;
+    }
+    void* wname = s_string_new ? s_string_new("CrewBoom Custom Visuals") : NULL;
+    void* exc = NULL;
+    if (wname) {
+        void* ca[1] = { wname };
+        s_runtime_invoke(g_m_go_ctor1, wrapper, ca, &exc);
+    }
+    if (exc || !is_unity_obj_alive(wrapper)) {
+        diag_log("CB_SWAP", "fallback: wrapper ctor failed");
+        return 0;
+    }
+    {
+        uint8_t off = 0; void* sa[1] = { &off }; void* e2 = NULL;
+        s_runtime_invoke(g_m_go_set_active, wrapper, sa, &e2);
+    }
+    void* wrap_tf = cb_get_go_tf(wrapper);
+    void* dfn = g_m_uobj_destroy_imm1 ? g_m_uobj_destroy_imm1 : g_m_uobj_destroy1;
+    if (!is_unity_obj_alive(wrap_tf)) {
+        if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
+        diag_log("CB_SWAP", "fallback: wrap_tf=NULL");
+        return 0;
+    }
+
+    set_crash_step("cb_swap_inst_model");
+    void* ia[1] = { prefab_asset };
+    exc = NULL;
+    void* model = s_runtime_invoke(g_m_uobj_inst1, NULL, ia, &exc);
+    if (exc || !is_unity_obj_alive(model)) {
+        if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
+        diag_log("CB_SWAP", "fallback: instantiate model failed");
+        return 0;
+    }
+    void* model_tf = cb_get_go_tf(model);
+    if (is_unity_obj_alive(model_tf)) {
+        uint8_t st = 0; void* pa[2] = { wrap_tf, &st }; void* e2 = NULL;
+        s_runtime_invoke(g_m_tf_set_parent, model_tf, pa, &e2);
+        Vec3 p0 = {0.0f, 0.0f, 0.0f};
+        Quat q0 = {0.0f, 0.0f, 0.0f, 1.0f};
+        Vec3 s1 = {1.0f, 1.0f, 1.0f};
+        if (g_m_tf_set_lpos) { void* a1[1] = { &p0 }; void* e3 = NULL; s_runtime_invoke(g_m_tf_set_lpos, model_tf, a1, &e3); }
+        if (g_m_tf_set_lrot) { void* a1[1] = { &q0 }; void* e3 = NULL; s_runtime_invoke(g_m_tf_set_lrot, model_tf, a1, &e3); }
+        if (g_m_tf_set_lscale) { void* a1[1] = { &s1 }; void* e3 = NULL; s_runtime_invoke(g_m_tf_set_lscale, model_tf, a1, &e3); }
+    }
+    {
+        uint8_t on = 1; void* sa[1] = { &on }; void* e2 = NULL;
+        s_runtime_invoke(g_m_go_set_active, model, sa, &e2);
+    }
+    if (is_unity_obj_alive(model_tf)) set_layer_recursive(model_tf, cv_layer, 0);
+
+    /* Ensure Humanoid Animator (PC CrewBoom requires Humanoid Animator!) */
+    void* model_anim = NULL;
+    if (g_t_animator && g_m_go_get_comp) {
+        void* aa[1] = { g_t_animator }; void* ea = NULL;
+        model_anim = s_runtime_invoke(g_m_go_get_comp, model, aa, &ea);
+        if (ea || !is_unity_obj_alive(model_anim)) model_anim = NULL;
+    }
+    if (!model_anim && g_t_animator && g_m_go_get_comps_children) {
+        uint8_t inc = 1; void* aa[2] = { g_t_animator, &inc }; void* ea = NULL;
+        void* aarr = s_runtime_invoke(g_m_go_get_comps_children, model, aa, &ea);
+        if (!ea && aarr && *(const int32_t*)((const uint8_t*)aarr + 0x18) > 0) {
+            model_anim = ((void**)((uint8_t*)aarr + 0x20))[0];
+        }
+    }
+    int is_human = 0;
+    if (is_unity_obj_alive(model_anim) && g_m_anim_get_is_human) {
+        void* eh = NULL;
+        void* hbox = s_runtime_invoke(g_m_anim_get_is_human, model_anim, NULL, &eh);
+        if (!eh && hbox && *(const uint8_t*)((const uint8_t*)hbox + 0x10) != 0) is_human = 1;
+    }
+    if (!is_human) {
+        if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
+        diag_log("CB_SWAP", "fallback: non-humanoid animator=%p", model_anim);
+        return 0;
+    }
+    if (g_m_anim_set_root_mot) {
+        uint8_t off = 0; void* a1[1] = { &off }; void* e2 = NULL;
+        s_runtime_invoke(g_m_anim_set_root_mot, model_anim, a1, &e2);
+    }
+    cb_set_receive_shadows_off(model);
+    cb_set_smr_offscreen(model);
+    apply_outfit_and_mats_to_inst(model, ab, man, outfit_idx, sh_ambient, sh_cutoff, active_rends);
+
+    /* Pre-check head bone before replacing CharacterVisual so Player.LateUpdateAnimation cannot NRE */
+    void* new_head = is_unity_obj_alive(model_tf) ? find_tf_by_name_ci(model_tf, NULL, "head", 0) : NULL;
+    if (!is_unity_obj_alive(new_head)) new_head = get_anim_bone_safe(model_anim, 10 /* Head */);
+    if (!is_unity_obj_alive(new_head)) {
+        if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
+        diag_log("CB_SWAP", "fallback: missing head bone on custom rig");
+        return 0;
+    }
+    void* new_phone_dir = is_unity_obj_alive(model_tf) ? find_tf_by_name_ci(model_tf, NULL, "phoneDirection", 0) : NULL;
+    if (!is_unity_obj_alive(new_phone_dir)) new_phone_dir = new_head;
+
+    /* 2. ConstructorCreateVisualPatch: AddComponent<CharacterVisual>() + Init(...) + SetActive(true) */
+    set_crash_step("cb_swap_add_cv");
+    exc = NULL;
+    void* aca[1] = { g_t_cv };
+    void* new_cv = s_runtime_invoke(g_m_go_add_comp, wrapper, aca, &exc);
+    if (exc || !is_unity_obj_alive(new_cv)) {
+        char eb[128]; format_il2cpp_exc(exc, eb, sizeof(eb));
+        if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
+        diag_log("CB_SWAP", "fallback: AddComponent<CharacterVisual> failed %s", eb);
+        return 0;
+    }
+
+    set_crash_step("cb_swap_cv_init");
+    exc = NULL;
+    void* init_a[4] = { &cur_char, anim_ctrl, &ik_on, &ground_limit };
+    s_runtime_invoke(g_m_cv_init, new_cv, init_a, &exc);
+    if (exc) {
+        char eb[128]; format_il2cpp_exc(exc, eb, sizeof(eb));
+        if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
+        diag_log("CB_SWAP", "fallback: CharacterVisual.Init threw %s", eb);
+        return 0;
+    }
+
+    {
+        uint8_t on = 1; void* sa[1] = { &on }; void* e2 = NULL;
+        s_runtime_invoke(g_m_go_set_active, wrapper, sa, &e2);
+    }
+
+    /* Ensure CharacterVisual.anim & mainRenderer are populated */
+    void* new_anim = cb_get_ref_field(new_cv, g_f_cv_anim);
+    if (!is_unity_obj_alive(new_anim)) {
+        new_anim = model_anim;
+        s_field_set(new_cv, g_f_cv_anim, new_anim);
+    }
+    if (g_m_behav_set_en) {
+        uint8_t on = 1; void* ea[1] = { &on }; void* e2 = NULL;
+        s_runtime_invoke(g_m_behav_set_en, new_anim, ea, &e2);
+    }
+    if (g_m_anim_set_root_mot) {
+        uint8_t off = 0; void* a1[1] = { &off }; void* e2 = NULL;
+        s_runtime_invoke(g_m_anim_set_root_mot, new_anim, a1, &e2);
+    }
+    if (g_m_anim_set_cull) {
+        int32_t cm = 0; void* a1[1] = { &cm }; void* e2 = NULL;
+        s_runtime_invoke(g_m_anim_set_cull, new_anim, a1, &e2);
+    }
+
+    void* first_smr = cb_find_first_active_smr(model);
+    void* cur_mr = cb_get_ref_field(new_cv, g_f_cv_main_rend);
+    if (!is_unity_obj_alive(cur_mr) && is_unity_obj_alive(first_smr) && g_f_cv_main_rend) {
+        s_field_set(new_cv, g_f_cv_main_rend, first_smr);
+        cur_mr = first_smr;
+    }
+
+    /* Apply CrewBoom manifest flags: canBlink, freestyleAnim, bounceAnim */
+    if (man && man->valid) {
+        if (man->has_can_blink && g_f_cv_can_blink) {
+            uint8_t nb = man->can_blink ? 1 : 0;
+            s_field_set(new_cv, g_f_cv_can_blink, &nb);
+        }
+        if (man->has_freestyle_anim && man->freestyle_anim >= 0 && man->freestyle_anim < 32 &&
+            g_m_cv_get_freestyle && g_f_cv_fs_hash) {
+            int32_t fh = invoke_cv_anim_getter(g_m_cv_get_freestyle, new_cv, (int32_t)man->freestyle_anim);
+            if (fh != 0) s_field_set(new_cv, g_f_cv_fs_hash, &fh);
+        }
+        if (man->has_bounce_anim && man->bounce_anim >= 0 && man->bounce_anim < 32 &&
+            g_m_cv_get_bounce && g_f_cv_bn_hash) {
+            int32_t bh = invoke_cv_anim_getter(g_m_cv_get_bounce, new_cv, (int32_t)man->bounce_anim);
+            if (bh != 0) s_field_set(new_cv, g_f_cv_bn_hash, &bh);
+        }
+    }
+
+    /* 3. PlayerStreamingComponent.UpdateCharacterModel(): save originals, deactivate old CV, reparent & bind new CV */
+    set_crash_step("cb_swap_reparent");
+    cb_clear_swap_handles();
+    g_cb_swap_pl = pl;
+    g_cb_orig_cv = orig_cv;
+    g_cb_orig_cv_gc = s_gchandle_new ? s_gchandle_new(orig_cv, 0) : 0;
+    g_cb_orig_cv_go = orig_cv_go;
+    g_cb_orig_cv_go_gc = s_gchandle_new ? s_gchandle_new(orig_cv_go, 0) : 0;
+    g_cb_new_cv = new_cv;
+    g_cb_new_cv_gc = s_gchandle_new ? s_gchandle_new(new_cv, 0) : 0;
+    g_cb_new_cv_go = wrapper;
+    g_cb_new_cv_go_gc = s_gchandle_new ? s_gchandle_new(wrapper, 0) : 0;
+    g_cb_orig_visual_tf = cb_get_ref_field(pl, g_f_pl_visual_tf);
+    g_cb_orig_anim = cb_get_ref_field(pl, g_f_pl_anim);
+    g_cb_orig_head_tf = cb_get_ref_field(pl, g_f_pl_head_tf);
+    g_cb_orig_phone_dir = cb_get_ref_field(pl, g_f_pl_phone_dir);
+    g_cb_orig_char_mesh = cb_get_ref_field(pl, g_f_pl_char_mesh);
+    if (g_f_pl_is_girl) s_field_get(pl, g_f_pl_is_girl, &g_cb_orig_is_girl);
+    if (g_f_pl_height_to_head) s_field_get(pl, g_f_pl_height_to_head, &g_cb_orig_hth);
+    g_cb_orig_bp_trail = cb_get_ref_field(pl, g_f_pl_boost_trail);
+    if (g_f_pl_bp_trail_w) s_field_get(pl, g_f_pl_bp_trail_w, &g_cb_orig_bp_w);
+    if (g_f_pl_bp_trail_t) s_field_get(pl, g_f_pl_bp_trail_t, &g_cb_orig_bp_t);
+    g_cb_orig_spray_ps = cb_get_ref_field(pl, g_f_pl_spray_ps);
+    g_cb_orig_ring_ps = cb_get_ref_field(pl, g_f_pl_ring_ps);
+
+    int32_t saved_cur_anim = 0;
+    if (g_f_pl_cur_anim) s_field_get(pl, g_f_pl_cur_anim, &saved_cur_anim);
+    uint8_t was_eq = 0;
+    if (g_f_pl_using_eq_ms) s_field_get(pl, g_f_pl_using_eq_ms, &was_eq);
+    int32_t eq_ms = 0;
+    if (g_f_pl_move_style_eq) s_field_get(pl, g_f_pl_move_style_eq, &eq_ms);
+
+    /* Deactivate old vanilla CharacterVisual (kept intact for clean instant restore on skin disable) */
+    {
+        uint8_t off = 0; void* sa[1] = { &off }; void* e2 = NULL;
+        s_runtime_invoke(g_m_go_set_active, orig_cv_go, sa, &e2);
+    }
+
+    /* Parent newCV under player.transform.GetChild(0), zero localPosition, LookRotation(player.forward) */
+    {
+        uint8_t st = 0; void* pa[2] = { vis_parent, &st }; void* e2 = NULL;
+        s_runtime_invoke(g_m_tf_set_parent, wrap_tf, pa, &e2);
+        Vec3 p0 = {0.0f, 0.0f, 0.0f};
+        if (g_m_tf_set_lpos) { void* a1[1] = { &p0 }; void* e3 = NULL; s_runtime_invoke(g_m_tf_set_lpos, wrap_tf, a1, &e3); }
+        Quat rot_set = {0.0f, 0.0f, 0.0f, 1.0f};
+        int have_rot = 0;
+        if (is_unity_obj_alive(pl_tf) && g_m_tf_get_fwd && g_m_quat_look_rot) {
+            Vec3 fwd;
+            if (tf_get_vec3(g_m_tf_get_fwd, pl_tf, &fwd) && vec3_len(fwd) > 0.001f) {
+                void* la[1] = { &fwd }; void* er = NULL;
+                void* qb = s_runtime_invoke(g_m_quat_look_rot, NULL, la, &er);
+                if (!er && qb) {
+                    memcpy(&rot_set, (const uint8_t*)qb + 0x10, sizeof(Quat));
+                    have_rot = 1;
+                }
+            }
+        }
+        if (!have_rot && is_unity_obj_alive(orig_cv_tf)) {
+            have_rot = tf_get_quat(g_m_tf_get_rot, orig_cv_tf, &rot_set);
+        }
+        if (have_rot && g_m_tf_set_rot) {
+            void* a1[1] = { &rot_set }; void* e3 = NULL;
+            s_runtime_invoke(g_m_tf_set_rot, wrap_tf, a1, &e3);
+        }
+    }
+
+    /* Update Player fields to point at newCV */
+    set_crash_step("cb_swap_pl_fields");
+    s_field_set(pl, g_f_pl_char_visual, new_cv);
+    s_field_set(pl, g_f_pl_visual_tf, wrap_tf);
+    s_field_set(pl, g_f_pl_anim, new_anim);
+    if (g_f_pl_char_mesh && is_unity_obj_alive(cur_mr) && g_m_smr_get_mesh) {
+        void* em = NULL;
+        void* sm = s_runtime_invoke(g_m_smr_get_mesh, cur_mr, NULL, &em);
+        if (!em && is_unity_obj_alive(sm)) s_field_set(pl, g_f_pl_char_mesh, sm);
+    }
+    if (g_f_pl_head_tf) s_field_set(pl, g_f_pl_head_tf, new_head);
+    if (g_f_pl_phone_dir) s_field_set(pl, g_f_pl_phone_dir, new_phone_dir);
+    float new_hth = -1.0f;
+    {
+        Vec3 hp, vp;
+        if (tf_get_vec3(g_m_tf_get_pos, new_head, &hp) && tf_get_vec3(g_m_tf_get_pos, wrap_tf, &vp)) {
+            float d = hp.y - vp.y;
+            if (isfinite(d) && d > 0.3f && d < 5.0f) {
+                new_hth = d;
+                if (g_f_pl_height_to_head) s_field_set(pl, g_f_pl_height_to_head, &new_hth);
+            }
+        }
+    }
+    if (g_f_cv_is_girl && g_f_pl_is_girl) {
+        uint8_t ig = 0;
+        s_field_get(new_cv, g_f_cv_is_girl, &ig);
+        s_field_set(pl, g_f_pl_is_girl, &ig);
+    }
+
+    /* 4. AddComponent<AnimationEventRelay>().Init() on new_cv.anim.gameObject (critical for spray/IK/SFX events!) */
+    set_crash_step("cb_swap_aer");
+    int aer_ok = 0;
+    if (g_t_aer && g_m_aer_init && g_m_comp_get_go && is_unity_obj_alive(new_anim)) {
+        void* eg = NULL;
+        void* anim_go = s_runtime_invoke(g_m_comp_get_go, new_anim, NULL, &eg);
+        if (!eg && is_unity_obj_alive(anim_go)) {
+            void* aer = NULL;
+            if (g_m_go_get_comp) {
+                void* ga[1] = { g_t_aer }; void* ge = NULL;
+                aer = s_runtime_invoke(g_m_go_get_comp, anim_go, ga, &ge);
+                if (ge || !is_unity_obj_alive(aer)) aer = NULL;
+            }
+            if (!aer) {
+                void* aa[1] = { g_t_aer }; void* ae = NULL;
+                aer = s_runtime_invoke(g_m_go_add_comp, anim_go, aa, &ae);
+                if (ae || !is_unity_obj_alive(aer)) aer = NULL;
+            }
+            if (aer) {
+                void* ie = NULL;
+                s_runtime_invoke(g_m_aer_init, aer, NULL, &ie);
+                if (!ie) aer_ok = 1;
+                else {
+                    char eb[128]; format_il2cpp_exc(ie, eb, sizeof(eb));
+                    diag_log("CB_SWAP", "AER.Init exc: %s", eb);
+                }
+            }
+        }
+    }
+
+    /* 5. Replay curAnim on new single Animator */
+    if (saved_cur_anim != 0 && g_f_pl_cur_anim && g_m_pl_play_anim) {
+        int32_t z = 0;
+        s_field_set(pl, g_f_pl_cur_anim, &z);
+        uint8_t f0 = 0, f1 = 0;
+        float t_neg = -1.0f;
+        void* pa[4] = { &saved_cur_anim, &f0, &f1, &t_neg };
+        void* ep = NULL;
+        s_runtime_invoke(g_m_pl_play_anim, pl, pa, &ep);
+    }
+
+    /* 6. InitVFX, InitMoveStyleProps, SetMoveStyleSkinsForCharacter */
+    set_crash_step("cb_swap_vfx_msp");
+    int vfx_ok = 0, msp_ok = 0, skins_ok = 0;
+    cb_invoke_prefab_init(g_m_cv_init_vfx, new_cv, pl, g_f_pl_vfx_prefabs, &vfx_ok);
+    cb_invoke_prefab_init(g_m_cv_init_msp, new_cv, pl, g_f_pl_msp_prefabs, &msp_ok);
+    if (g_m_cc_set_ms_skins && g_f_pl_char_ctor) {
+        void* cc_obj = cb_get_ref_field(pl, g_f_pl_char_ctor);
+        if (is_unity_obj_alive(cc_obj)) {
+            void* sa[2] = { pl, &cur_char }; void* es = NULL;
+            s_runtime_invoke(g_m_cc_set_ms_skins, cc_obj, sa, &es);
+            if (!es) skins_ok = 1;
+        }
+    }
+
+    /* 7. Rebind VFX refs (boostpackTrail, spraypaintParticles, ringParticles) */
+    set_crash_step("cb_swap_rebind_vfx");
+    int rebind_ok = 0;
+    void* vfx_obj = cb_get_ref_field(new_cv, g_f_cv_vfx);
+    if (is_obj_alive(vfx_obj) && s_object_get_class && s_class_get_field) {
+        void* vk = s_object_get_class(vfx_obj);
+        void* f_bt = s_class_get_field(vk, "boostpackTrail");
+        void* f_sp = s_class_get_field(vk, "spraypaint");
+        void* f_rg = s_class_get_field(vk, "ring");
+        if (f_bt) {
+            void* bt_go = cb_get_ref_field(vfx_obj, f_bt);
+            if (is_unity_obj_alive(bt_go) && g_t_trail_rend && g_m_go_get_comp && g_f_pl_boost_trail) {
+                void* ta[1] = { g_t_trail_rend }; void* et = NULL;
+                void* tr = s_runtime_invoke(g_m_go_get_comp, bt_go, ta, &et);
+                if (!et && is_unity_obj_alive(tr)) {
+                    s_field_set(pl, g_f_pl_boost_trail, tr);
+                    if (g_m_trail_get_sw && g_f_pl_bp_trail_w) {
+                        void* ew = NULL; void* wb = s_runtime_invoke(g_m_trail_get_sw, tr, NULL, &ew);
+                        if (!ew && wb) { float w = *(const float*)((const uint8_t*)wb + 0x10); s_field_set(pl, g_f_pl_bp_trail_w, &w); }
+                    }
+                    if (g_m_trail_get_time && g_f_pl_bp_trail_t) {
+                        void* et2 = NULL; void* tb = s_runtime_invoke(g_m_trail_get_time, tr, NULL, &et2);
+                        if (!et2 && tb) { float t = *(const float*)((const uint8_t*)tb + 0x10); s_field_set(pl, g_f_pl_bp_trail_t, &t); }
+                    }
+                    rebind_ok |= 1;
+                }
+            }
+        }
+        if (f_sp) {
+            void* sp_go = cb_get_ref_field(vfx_obj, f_sp);
+            if (is_unity_obj_alive(sp_go)) {
+                if (g_t_particle_sys && g_m_go_get_comp && g_f_pl_spray_ps) {
+                    void* pa[1] = { g_t_particle_sys }; void* ep = NULL;
+                    void* ps = s_runtime_invoke(g_m_go_get_comp, sp_go, pa, &ep);
+                    if (!ep && is_unity_obj_alive(ps)) {
+                        s_field_set(pl, g_f_pl_spray_ps, ps);
+                        rebind_ok |= 2;
+                    }
+                }
+                void* sp_tf = cb_get_go_tf(sp_go);
+                if (is_unity_obj_alive(sp_tf) && g_m_tf_set_lscale) {
+                    Vec3 half = {0.5f, 0.5f, 0.5f}; void* sa[1] = { &half }; void* es = NULL;
+                    s_runtime_invoke(g_m_tf_set_lscale, sp_tf, sa, &es);
+                }
+            }
+        }
+        if (g_m_pl_set_dust) { int32_t z = 0; void* da[1] = { &z }; void* ed = NULL; s_runtime_invoke(g_m_pl_set_dust, pl, da, &ed); }
+        if (f_rg) {
+            void* rg_go = cb_get_ref_field(vfx_obj, f_rg);
+            if (is_unity_obj_alive(rg_go) && g_t_particle_sys && g_m_go_get_comp && g_f_pl_ring_ps) {
+                void* pa[1] = { g_t_particle_sys }; void* ep = NULL;
+                void* ps = s_runtime_invoke(g_m_go_get_comp, rg_go, pa, &ep);
+                if (!ep && is_unity_obj_alive(ps)) {
+                    s_field_set(pl, g_f_pl_ring_ps, ps);
+                    rebind_ok |= 4;
+                }
+            }
+        }
+        if (g_m_pl_set_ring) { int32_t z = 0; void* ra[1] = { &z }; void* er = NULL; s_runtime_invoke(g_m_pl_set_ring, pl, ra, &er); }
+    }
+
+    /* 8. Reset & restore MoveStyle + InitVisual() (exact PlayerStreamingComponent sequence) */
+    set_crash_step("cb_swap_movestyle");
+    if (g_m_pl_set_move_style) {
+        int32_t on_foot = 0; uint8_t b1 = 1, b2 = 1, b3 = 0;
+        void* ma[4] = { &on_foot, &b1, &b2, &b3 }; void* em = NULL;
+        s_runtime_invoke(g_m_pl_set_move_style, pl, ma, &em);
+    }
+    if (g_m_pl_set_eq_style && eq_ms > 0) {
+        uint8_t b1 = 1, b2 = 1;
+        void* ea[3] = { &eq_ms, &b1, &b2 }; void* ee = NULL;
+        s_runtime_invoke(g_m_pl_set_eq_style, pl, ea, &ee);
+    }
+    if (g_m_pl_init_visual) {
+        void* ev = NULL;
+        s_runtime_invoke(g_m_pl_init_visual, pl, NULL, &ev);
+    }
+    if (was_eq && eq_ms > 0 && g_m_pl_switch_eq_style) {
+        uint8_t set = 1, air = 0, prop = 1, eff = 0;
+        void* sa[4] = { &set, &air, &prop, &eff }; void* es = NULL;
+        s_runtime_invoke(g_m_pl_switch_eq_style, pl, sa, &es);
+    }
+
+    cb_cache_inline_skate_offsets(new_cv);
+    g_cb_swapped_active = 1;
+    g_applied_cv = new_cv;
+    g_custom_prefab_go = model;
+    if (s_gchandle_free && g_custom_prefab_gc) { s_gchandle_free(g_custom_prefab_gc); g_custom_prefab_gc = 0; }
+    g_custom_prefab_gc = s_gchandle_new ? s_gchandle_new(model, 0) : 0;
+    if (s_gchandle_free && g_custom_anim_gc) { s_gchandle_free(g_custom_anim_gc); g_custom_anim_gc = 0; }
+    g_custom_anim = new_anim;
+    g_custom_anim_gc = s_gchandle_new ? s_gchandle_new(new_anim, 0) : 0;
+    g_anim_is_human = 1;
+    __atomic_fetch_or(&g_skin_diag, (1u << 2) | (1u << 6), __ATOMIC_RELAXED);
+
+    diag_log("CB_SWAP", "OK ch=%d ik=%d gl=%.1f hth=%.3f aer=%d vfx=%d msp=%d skins=%d rebind=0x%x eq=%d/%d hl=%p hr=%p fl=%p fr=%p bp=%p",
+             (int)cur_char, (int)ik_on, ground_limit, new_hth, aer_ok, vfx_ok, msp_ok, skins_ok,
+             (unsigned)rebind_ok, (int)was_eq, (int)eq_ms,
+             cb_get_ref_field(new_cv, g_f_cv_handl), cb_get_ref_field(new_cv, g_f_cv_handr),
+             cb_get_ref_field(new_cv, g_f_cv_footl), cb_get_ref_field(new_cv, g_f_cv_footr),
+             cb_get_ref_field(new_cv, g_f_cv_boostbone));
+    set_crash_step("cb_swap_done");
+    return 1;
+}
+
 static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset, const SkinManifest* man, int outfit_idx, const char* active_rends) {
     if (!is_unity_obj_alive(pl) || !is_unity_obj_alive(prefab_asset)) return;
     if (!g_f_pl_char_visual || !g_m_comp_get_go || !g_m_uobj_inst1) {
@@ -5114,6 +6004,10 @@ static void apply_prefab_to_player_visual(void* pl, void* ab, void* prefab_asset
         exc = NULL;
         void* lbox = s_runtime_invoke(g_m_go_get_layer, cv_go, NULL, &exc);
         if (!exc && lbox) cv_layer = *(const int32_t*)((const uint8_t*)lbox + 0x10);
+    }
+    /* Primary path: faithful PC CrewBoom single-Animator CharacterVisual replacement */
+    if (try_crewboom_replace_player_visual(pl, cv, cv_go, cv_tf, cv_layer, ab, prefab_asset, man, outfit_idx, sh_ambient, sh_cutoff, active_rends)) {
+        return;
     }
 
     /* Hide ONLY original character body renderers (NEVER hide moveStyleProps, skateboard/BMX/inline, boostpack, spraycan, phone, or VFX!) */
@@ -5524,6 +6418,10 @@ static void clear_custom_skin_on_player(void) {
     }
     g_has_orig_cv_blink = 0;
     g_orig_blink_cv = NULL;
+    /* If full CrewBoom CharacterVisual swap is active, restore original CV & destroy wrapper first */
+    if (g_cb_swapped_active) {
+        cb_restore_orig_visual();
+    }
     /* IMPORTANT: restore moved props BEFORE destroying g_custom_prefab_go! */
     restore_moved_props();
     g_anim_is_human = 0;
@@ -5797,7 +6695,19 @@ static int try_inplace_outfit_switch(void* cv, const char* path, int outfit_idx,
     g_custom_mat_count = 0;
 
     apply_outfit_and_mats_to_inst(g_custom_prefab_go, g_active_bundle, &g_active_manifest, outfit_idx, sh_ambient, sh_cutoff, active_rends);
-    keep_orig_renderers_hidden();
+    if (g_cb_swapped_active && is_unity_obj_alive(g_cb_new_cv)) {
+        void* first_smr = cb_find_first_active_smr(g_custom_prefab_go);
+        if (is_unity_obj_alive(first_smr) && g_f_cv_main_rend && s_field_set) {
+            s_field_set(g_cb_new_cv, g_f_cv_main_rend, first_smr);
+            if (is_unity_obj_alive(g_cb_swap_pl) && g_f_pl_char_mesh && g_m_smr_get_mesh) {
+                void* em = NULL;
+                void* sm = s_runtime_invoke(g_m_smr_get_mesh, first_smr, NULL, &em);
+                if (!em && is_unity_obj_alive(sm)) s_field_set(g_cb_swap_pl, g_f_pl_char_mesh, sm);
+            }
+        }
+    } else {
+        keep_orig_renderers_hidden();
+    }
 
     void* dfn = g_m_uobj_destroy_imm1 ? g_m_uobj_destroy_imm1 : g_m_uobj_destroy1;
     for (int i = 0; i < prev_cnt; i++) {
@@ -5978,6 +6888,7 @@ static void tick_character_and_skin_on_main_thread(void) {
         } else {
             g_skin_apply_failed = 1;
         }
+        if (g_f_pl_char_visual) s_field_get(pl, g_f_pl_char_visual, &cv);
         g_skin_is_bound = 0;
         g_applied_pl = pl;
         g_applied_cv = cv;
@@ -6026,6 +6937,7 @@ static void tick_character_and_skin_on_main_thread(void) {
                 } else {
                     g_skin_apply_failed = 1;
                 }
+                if (g_f_pl_char_visual) s_field_get(pl, g_f_pl_char_visual, &cv);
                 g_applied_pl = pl;
                 g_applied_cv = cv;
                 g_applied_cc = (int)cc;
@@ -6092,6 +7004,7 @@ static void tick_character_and_skin_on_main_thread(void) {
             } else {
                 g_skin_apply_failed = 0;
             }
+            if (g_f_pl_char_visual) s_field_get(pl, g_f_pl_char_visual, &cv);
             g_applied_pl = pl;
             g_applied_cv = cv;
             g_applied_cc = (int)cc;
@@ -6107,7 +7020,7 @@ static void tick_character_and_skin_on_main_thread(void) {
         }
     }
 
-    if (is_unity_obj_alive(g_custom_prefab_go)) {
+    if (is_unity_obj_alive(g_custom_prefab_go) && !g_cb_swapped_active) {
         keep_orig_renderers_hidden();
         sync_custom_animator(pl, cv);
         if (__atomic_load_n(&g_late_hook_hits, __ATOMIC_RELAXED) < 2u) {
@@ -6823,6 +7736,13 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
     if (!is_unity_obj_alive(g_custom_prefab_go)) return res;
 
     g_in_late_hook = 1;
+    if (g_cb_swapped_active) {
+        set_crash_step("late_hook_cb_swap");
+        apply_cb_inline_skate_offsets();
+        set_crash_step("late_hook_done");
+        g_in_late_hook = 0;
+        return res;
+    }
     uint32_t hits = __atomic_add_fetch(&g_late_hook_hits, 1u, __ATOMIC_RELAXED);
 
     /* Sample pre-sync Animator output for diagnostics */

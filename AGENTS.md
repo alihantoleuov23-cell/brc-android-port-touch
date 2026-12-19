@@ -214,5 +214,13 @@
   - Locally verified with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 warnings) and 500-pose Python IK test (`max_err <= 0.12 mm`).
 - **Next step on device**: install new CI APK in-place, record short `REC` log testing **spray** (near graffiti wall) and **BMX** riding, inspect `[ANIM_LAYERS]`, `[ANIM_SYNC]`, `[ANIM_PARAMS]`, `[BMX_IK]`, `[SCALE_CMP]`, and `[LATE_SYNC]`.
 
+##### Latest Handoff (2026-12-19 — CrewBoom Single-Animator CharacterVisual Replacement)
+- **Previous push note**: Termux commit `1a28b9e` succeeded locally; `git push` failed only due to a paste typo (`git 'push'`).
+- **Root cause (all CrewBoom skins)**: Dual-Animator mode ran two separate Animators with no native `OnAnimatorIK` on the custom rig and auto-scaled by `head_h`, breaking spray animations/spraycan, BMX handlebar hands, skateboard feet, and authored proportions.
+- **Changed (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - Ported upstream PC `LD-CrewBoom-Plugin` single-Animator swap (`try_crewboom_replace_player_visual`, `cb_restore_orig_visual`, `apply_cb_inline_skate_offsets`): replaces `Player.characterVisual` with an initialized `CharacterVisual` at authored `1.0x` scale, attaches `AnimationEventRelay` and calls `Init()`, runs `InitVFX`/`InitMoveStyleProps`/`SetMoveStyleSkinsForCharacter`, rebinds `boostpackTrail`/`spraypaintParticles`/`ringParticles`, resets/restores `MoveStyle`, applies manifest `canBlink`/`freestyleAnim`/`bounceAnim`, handles outfit switching (`mainRenderer`/`characterMesh`), re-reads `pl.characterVisual` after apply, and falls back to dual-Animator on non-Humanoid rigs or missing symbols.
+  - Verified locally with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 errors, 0 warnings).
+- **Next steps on-device**: install new CI APK in-place, test spray (wall + spraycan), BMX hands IK, skateboard feet, boostpack, outfit switch, skin toggle off/on; inspect `[CB_SWAP_SYMS]` and `[CB_SWAP] OK ...` (or `fallback`) in the `REC` diagnostic log.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
