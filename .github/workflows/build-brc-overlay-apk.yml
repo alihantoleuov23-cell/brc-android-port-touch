@@ -12,9 +12,9 @@ permissions:
   contents: read
 
 env:
-  BRC_APK_VERSION: "v1.1.0-touch-v2.13"
+  BRC_APK_VERSION: "v1.2.0-crewboom"
   BRC_VC_BUMP: "1"
-  BRC_VERSION_NAME: "1.1.0-touch-v2.13"
+  BRC_VERSION_NAME: "1.2.0-crewboom"
 
 jobs:
   build:

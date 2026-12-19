@@ -10,7 +10,7 @@ Built on top of a complete custom touchscreen overlay, live HUD & button customi
 
 ## Screenshots
 
-### Latest Version (`v1.1.0-touch-v2.13` — CrewBoom 3D Skins & Prop Sync)
+### Latest Version (`v1.2.0-crewboom` — CrewBoom 3D Skins & Prop Sync)
 
 | Main Menu (Cutout Fix & Auto-Hide) | HUD Editor (`BTN`, `RU·EN` & Key Badges) |
 | :---: | :---: |
@@ -91,8 +91,8 @@ Built on top of a complete custom touchscreen overlay, live HUD & button customi
 
 ### Step 1: Download the APK & Converter
 Go to the **[Releases](https://github.com/alihantoleuov23-cell/brc-android-port-touch/releases)** page (or grab the converter from the [upstream v1.1.0 release](https://github.com/cyberhead-dev/brc-android-port/releases/tag/v1.1.0)) and download:
-1. **The Android APK** (`brc-android-v1.1.0-touch-v2.13.apk`) — install this on your phone.
-   > **Updating from an older APK:** Export your saves first via **`SAV` → Export** if you are upgrading from `v1.1.0-touch` (`2026-12-17`). Starting from `v1.1.0-touch-v2.13`, CI supports a persistent signing key (`ANDROID_KEYSTORE_BASE64`) and bumps `versionCode` automatically so all future releases install directly **over** the previous APK without uninstalling.
+1. **The Android APK** (`brc-android-v1.2.0-crewboom.apk`) — install this on your phone.
+   > **Updating from an older APK:** Export your saves first via **`SAV` → Export** if you are upgrading from `v1.1.0-touch` (`2026-12-17`). Starting from `v1.2.0-crewboom`, CI supports a persistent signing key (`ANDROID_KEYSTORE_BASE64`) and bumps `versionCode` automatically so all future releases install directly **over** the previous APK without uninstalling.
 2. **The Converter for your PC** (no Python required for the standalone builds):
    * **Windows:** `brc-android-convert-1.2.0-win64.zip`
    * **Linux:** `brc-android-convert-1.2.0-linux-x86_64.zip`

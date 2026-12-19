@@ -1,4 +1,4 @@
-# v1.1.0-touch-v2.13 — CrewBoom 3D Skins Overhaul & Persistent APK Updates
+# v1.2.0-crewboom — CrewBoom 3D Skins Overhaul & Persistent APK Updates
 
 ## Headline: Universal On-Device CrewBoom 3D Character Modding (`.cbb` / `.zip`)
 
@@ -17,14 +17,14 @@ This release puts **CrewBoom custom 3D characters** front and center on Android 
   - Throttled `keep_orig_renderers_hidden()` (every 12 frames), `watch_orig_props_diag()` (every 15 frames), and `sync_custom_animator()` phase drift checks (every 6 frames when the animator state hash is unchanged).
 
 ## In-Place APK Updates & Versioning
-- **`versionCode` & `versionName` bump:** `patch_apk.py` now bumps `versionCode` (`+1` via `BRC_VC_BUMP`) and sets `versionName` to `1.1.0-touch-v2.13` in `apktool.yml`.
+- **`versionCode` & `versionName` bump:** `patch_apk.py` now bumps `versionCode` (`+1` via `BRC_VC_BUMP`) and sets `versionName` to `1.2.0-crewboom` in `apktool.yml`.
 - **Persistent signing key support in CI:** `.github/workflows/build-brc-overlay-apk.yml` now signs with repository secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) so future releases can install directly **over** the previous APK.
-- **Important note when upgrading from `v1.1.0-touch` (`2026-12-17`):** The earlier `v1.1.0-touch` APK was signed with an ephemeral CI debug key that cannot be reused. Please **export your saves first (`SAV` → Export)**, uninstall the old APK once, install `brc-android-v1.1.0-touch-v2.13.apk`, and re-import your saves. All future updates signed with the same keystore will install directly over this build.
+- **Important note when upgrading from `v1.1.0-touch` (`2026-12-17`):** The earlier `v1.1.0-touch` APK was signed with an ephemeral CI debug key that cannot be reused. Please **export your saves first (`SAV` → Export)**, uninstall the old APK once, install `brc-android-v1.2.0-crewboom.apk`, and re-import your saves. All future updates signed with the same keystore will install directly over this build.
 
 ## Known Scope / Next Steps
 - **Not yet ported from PC CrewBoom:** custom voice/SFX banks, custom graffiti art textures, and custom `freestyleAnim` / `bounceAnim` clip overrides.
 - If a specific skin's special skateboard or prop still looks hidden or misplaced, capture a short **`REC`** log and attach `brc-diag-*.log`.
 
 ## Assets
-- **Android APK:** `brc-android-v1.1.0-touch-v2.13.apk` *(upload manually from GitHub Actions artifact `BRC-Android-TouchOverlay`)*
+- **Android APK:** `brc-android-v1.2.0-crewboom.apk` *(upload manually from GitHub Actions artifact `BRC-Android-TouchOverlay`)*
 - **Converter (unchanged):** grab `brc-android-convert-1.2.0-*.zip` from the `v1.0.0-touch` release (or upstream `v1.1.0`).
