@@ -120,6 +120,20 @@
     - Root cause of giant crooked inline skates: `skateOffsetL/R` are authored in the custom rig's `footl/footr` space (e.g. `ws=0.32`, `lscale=1.87/2.07 -> world 0.60/0.66`); applying those local values onto BRC's `ws=1.00` `skateLeft/Right(Clone)` blew them up ~3x and twisted them. Fixed universally by matching `skateLeft/Right(Clone)` in world space (`set_position`/`set_rotation` + parent-compensated `localScale`) to custom `skateOffsetL/R` (or position-only fallback to custom `footl/footr` if no offset exists), with full restore on clear.
     - Root cause of detached boostpack flame/trail on skateboard: original `jetpackPos` (`s2`) and custom `jetpackPos` (`spine middle`) differ in proportions/lean, with a fixed `(-0.5,-0.5,-0.5,0.5)` basis permutation between BRC and Humanoid axes. Fixed universally by syncing `orig_jetpack_tf.position` to `custom_jetpack_tf.position` (preserving BRC's axis basis and `1.0x` VFX scale).
     - Reflected `CharacterVisual.moveStyleProps` (class or valuetype struct) to protect all move-style props (including `specialSkateboard`) by exact Transform pointer (`g_msp_tfs[]`), logged `[MSP]` once, raised `[KEEP]`/`[HIDE]` caps (`48`/`24`), deduplicated `g_orig_rends[]`, bumped `MAX_ORIG_RENDS` to `128`, guarded `do_look` against redundant `SetCharacter`/`InitVisual` calls on the same character (avoiding `+5 meshHandcuffs`/apply), and throttled `keep_orig_renderers_hidden()`, `watch_orig_props_diag()`, and `sync_custom_animator()` phase polling.
+  - **2026-12-19 (`d46d2e7`, `86339bd`, `90cda96`, `4359979`, `9710ea3`) — Boostpack/Hand/Anim parity, CI persistent signing & `LateUpdate` post-Animator fix**:
+    - `61df108` / `9850a16` / `45ca957` / `6b92e46`: Set version to `v1.2.0-crewboom`, added persistent keystore signing logic in `.github/workflows/build-brc-overlay-apk.yml`, added `docs/cc_grind.jpg`, `docs/cc_skate.jpg`, `docs/yuya_1.jpg`, `docs/yuya_2.jpg`, and added `## Mods & Skins` section to `README.md` (keep `README.md` in English).
+    - `d46d2e7`: Added `CharacterVisual.boostpackBone` priority + fallback back-bone chain (`jetpack` -> `jetpackPos` -> `UpperChest(54)` -> `Chest(8)` -> `Spine(7)` -> name search) scaled by `g_custom_rig_scale`, `Player.heightToHead` update + restore, `nativeSetBoostVfxConfig(hideVfx, offY, offZ)` + `enforce_boost_vfx_visibility()` (hides only boostpack flame/trail renderers while keeping grind sparks), plus `Hide Boostpack VFX` switch + per-skin `Y` (`-0.60..+0.60m`) / `Z` (`-0.50..+0.50m`) sliders + Auto-reset in `showCharacterSkinDialog()` (`TouchControlsView.java` + `BrcTouchActivity.java`).
+    - `86339bd`: Added world-space `pos`/`rot` (no scale) sync for `propL`/`propR` / `handL`/`handR` (fallback `LeftHand(17)` / `RightHand(18)`), `Player.headTf` & `Player.phoneDirBone` update + restore, `dlsym` lookup for `il2cpp_method_get_flags`, and `Animator.Play` overrides for `GetCharacterFreestyleAnim` & `GetCharacterBounceAnim` in `sync_custom_animator()` (compares `shortNameHash` when `is_cb_override == 1` so dance animations do not restart every 6 frames).
+    - `90cda96`: Rotated both `total_up` and `-total_back` by `cv_rot` instead of adding `total_up` to world `tp.y`; added `g_boost_sync_tfs[]` + `[BOOST_VFX_TF]` log for any boost VFX transform not descended from `g_orig_jetpack_tf`.
+    - `4359979`: Fixed in-place APK update versioning (`BRC_VC_BUMP: "0"`, `export BRC_VERSION_CODE=$((100 + BRC_RUN_NUM))` in `.github/workflows/build-brc-overlay-apk.yml`). Before this, `BRC_VC_BUMP: "1"` always produced `versionCode = 3` (`2 + 1`).
+    - **Persistent CI signing (verified working on run #69 -> `versionCode = 169`)**:
+      - Owner added all 4 GitHub Repository Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) — **NOT** Environment secrets! Never store keystores or passwords in the repo or `AGENTS.md`.
+      - Common gotcha if `apksigner` throws `java.io.EOFException` in `PKCS12KeyStore.engineLoad`: `ANDROID_KEYSTORE_BASE64` was truncated when copied from Termux.
+      - Owner uninstalled old `(3)` (temp debug key) once and installed `(169)` signed with the persistent key; all future builds (`170+`) install cleanly in-place via "Update" with saves preserved.
+    - `9710ea3` (**CRITICAL ROOT-CAUSE FIX — needs on-device verification**):
+      - **Why previous `jetpack`/`hand`/`skate` fixes had zero visible effect**: `mod_tick_on_main_thread()` ran inside `Input.GetAxisRaw("MouseAxis1")` / `Input.get_touchCount()` (Input/`Update()` phase — **BEFORE** Unity evaluates `Animator`!). Every frame Unity's `Animator` ran right after and **overwrote** `orig_jetpack_tf`, `orig_hand_l/r`, and `orig_skate_l/r` back onto the invisible vanilla `metalHead(Clone)` skeleton!
+      - Added `hook_late_update_invoker()` + `install_late_update_hook()` hooking `LateUpdate` via writable IL2CPP `MethodInfo` offset `+0x08` (`invoker_method`), verified at runtime against `MethodInfo` v29 layout (`[0x00]=methodPointer`, `[0x08]=invoker_method`, `[0x10]=name == s_method_get_name(mi)`). Uses an ARM64 ABI-safe 5-arg `void*` wrapper (`(mp, mi, obj, args, ret)`), tries `Reptile.Player` -> `CharacterVisual` -> `GameplayCamera` -> `WorldHandler`, skips `Update()` prop sync once `g_late_hook_hits >= 2`.
+      - Added `Animator.get_humanScale` lookup + `[SCALE_CMP]` log (`cv_hs`, `cust_hs`, `ratio`, `rig_scale`, `inst_ls`, `cv_ls`), `[LATE_HOOK]`, `[LATE_SYNC]` (measures `jp_anim` vs `jp_cust` `drift`), and `[BOARD_LATE]` (`orig` `skateboard` pos vs `custom` `foot_l/r` midpoint & `custom_skateboard_tf`).
 ## Verified BRC / CrewBoom Runtime Facts (Device: Xiaomi M2007J3SG, Android 12, SDK 31)
 - **`CharacterVisual.moveStyleProps`** is NOT a `UnityEngine.Object` (`msp_ref=0`). Always gate `s_field_get` + `Component`/`GameObject` calls with `is_field_unity_obj_ref()`.
 - **`CharacterVisual.boostpackBone` IS `jetpack`**, which lives under `jetpackPos`. `boostPos` (with `boostMesh`, `sparkMesh`, `ParticleIdle`, `ParticleSparks`) and temporarily stowed `skateboard(Clone)` are children of `jetpack`. Never hook or flatten an ancestor/descendant pair (`is_tf_descendant_or_same`).
@@ -132,13 +146,52 @@
   - Auto crash logs: `Download/brc-crash-YYYYMMDD-HHmmss.log` (Java + ring buffer) and `Download/brc-crash-last.log` (native signal handler).
   - Key tags: `[SKIN]`, `[KEEP]`, `[HIDE]`, `[PROP]`, `[PROP_SKIP]`, `[MAT]`, `[PREFAB]`, `[CBB]`, `[DISP]`, `[TOUCH_SCALE]`.
 
-## Open Items & Next Steps (after `b4188c3`)
-1. Test `b4188c3` APK on device (with `REC` on):
-   - Confirm `[PROP_SKIP] cv_bone 'jetpack' already under custom inst` appears, `boostPos` and `skateboard(Clone)` are NOT moved onto `jetpackPos`, and `f1l..f10r` are NOT moved onto `handl`/`handr`.
-   - Test riding skateboard, jumping, grinding, boosting (with & without infinite boost), and toggling `BRD` / other moveStyles (inline skates, BMX).
-   - If the skateboard or any prop is STILL rotated 90° or misplaced, inspect `[PROP] ... lrot=(...) lscale=(...)` in the new `brc-diag-*.log` to see whether a specific socket's local axes on the custom `.cbb` rig differ from BRC's `metalHead` rig (potential fix: compute relative rotation offset from `orig` bone or keep stowed/active `skateboard` parented cleanly to its animated bone).
-2. If the user asks about alpha-cutout hair/edges looking solid, inspect which cutout shader actually exists inside `brc-android-v1.1.0.apk` rather than guessing `Shader.Find` names.
-3. If the user reports the giant yellow horizontal beam from rail grinding again (seen in `21:11:40` screenshot), capture a `REC` log right when it happens and check whether `boostpackTrail(Clone)` / `sparkMesh` / `boostMesh` is stretching when `boostPos` stays inside `jetpack`.
+## Additional Verified Runtime Facts (`brc-diag-20261219-203122.log`, skin `mixamoyuya.cbb`)
+- **All 4 boost VFX transforms are children of `orig jetpack`**:
+  - `Player.boostpackTrail`, `boostpackEffect`, `boostpackBlueEffect` all logged `under_jp=1 par=[boost<-boostPos<-jetpack]`, `sync_tfs=0`.
+- **Vanilla vs `mixamoyuya` `jetpack` / `boostPos` discrepancy**:
+  - Vanilla `metalHead`: `jetpack` `lpos=(0.06,0.11,-0.34)` `wrot=(0.03,0.71,0.71,-0.03)` (90°-permuted rig axis); `boostPos` `lpos=(-0.12,0.00,-0.01)`.
+  - `mixamoyuya`: `jetpackPos`/`jetpack` `lpos=(0,0,0)` on `mixamorig:Spine1` `wrot=(-0.04,0.64,-0.01,-0.76)`; **`boostPos` `lpos=(0,-0.84,0)`** (0.84m away — do NOT blindly copy custom `boostPos`!).
+  - Do NOT blindly copy `custom_jetpack_tf`'s raw world rotation onto `orig_jetpack_tf` because of the 90° axis difference (flame fires sideways).
+- **Stowed vs riding skateboard (`[PROP_WATCH]`)**:
+  - Stowed (`children 1->0`): `skateboard(Clone)` is reparented onto `orig jetpack` (`lscale=(0.63,0.63,0.63)`).
+  - Riding (`children 0->1`): `skateboard(Clone)` is reparented onto `metalHead(Clone)/skateboard` (`ws=(1.00,1.00,1.00)`).
+- **Yuya size vs PC screenshot (`mixamoyuya`)**:
+  - On `mixamoyuya`, `rig_scale=0.81` (`h = head.y - root.y ≈ 1.26m`). In BMX comparison screenshots, PC (`sgi_common_thumbs`) looks slightly bigger relative to the BMX (partly tighter portrait crop vs Android `2400x1080` wide camera, possibly real `humanScale` mismatch too — check `[SCALE_CMP]` in the next log before adding any auto-scaling!).
+- **Core architectural gap vs PC `LazyDuchess/LD-CrewBoom-Plugin` (`PlayerStreamingComponent.cs`)**:
+  - PC CrewBoom completely replaces `Player.characterVisual` (single `Animator`, calls `InitVFX` & `InitMoveStyleProps` directly on the custom prefab).
+  - Current Android port runs **two parallel `Animator`s**: invisible vanilla `metalHead(Clone)` (owns `skateboard`, `BMX`, `jetpack`, `boostpackTrail`, `spraycan`, `phone`) + `mixamoyuya_character(Clone)` mirroring `Play(sh_hash)`. Because `g_orig_skateboard_tf` is NOT synced to Yuya's feet, sharp poses (`Andrecht Invert`, `Wallride`) leave feet misaligned with the board.
+- **Minor harmless log quirk**: `[SKIN] inst=... human=0` prints *before* `Animator.isHuman` is checked; the real result is `[SKIN] apply ok ... human=1`.
+- **Other harmless warnings**: `Tayx.Graphy` `ArgumentNullException: shader`, `Desired shader compiler platform 18 is not available`, `The referenced script (CrewBoomMono.*) ... is missing!`, `BoxColliders does not support negative scale`, `Cheese1` LODGroup warnings, and `Material ... doesn't have a texture property '_Emission'`.
+- **Key diagnostic tags**: `[LATE_HOOK]`, `[LATE_SYNC]`, `[BOARD_LATE]`, `[SCALE_CMP]`, `[BOOST_VFX_TF]`, `[JETPACK_SYNC]`, `[HAND_SYNC]`, `[SKATE_SYNC]`, `[SKATE_OFF]`, `[CB_ANIM]`, `[MSP]`, `[PROP_WATCH]`, `[PROP_TF]`, `[MAT_CLONE]`, `[SKIN]`, `[KEEP]`, `[HIDE]`, `[CBB]`.
+- **CI minor non-blocking warnings**: `cbb_convert.c:622` `-Wunterminated-string-initialization` (`strbuf[12]="Object\0Base\0"`) and `cbb_convert.c:65` unused `bbi64l`.
+- **UI & build notes**:
+  - CrewBoom/mod dialogs live in `tools/brc-overlay/java/red/cyberhead/brc/TouchControlsView.java` (`M3Ui.sliderCard`, `M3Ui.SwitchRow`, `M3Ui.pillButton`, `M3Ui.BTN_OUTLINED`).
+  - Shared prefs (`brc_touch_layout_v1`) & JNI bridges live in `tools/brc-overlay/java/red/cyberhead/brc/BrcTouchActivity.java`.
+  - `javac` may not exist in AI sandbox containers — be extra careful with Java 8 syntax. Always test `brc_overlay.c` with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only -I/tmp/jni_stub`.
+  - **Local repo files warning**: Do NOT touch AI Studio web app template files (`/app/applet`) — work via `/tmp/brc-check` and deliver Termux bash blocks.
+  - **External reference repo**: `https://github.com/LazyDuchess/LD-CrewBoom-Plugin` (shallow clone into `/tmp/cb-upstream` when comparing CrewBoom behavior).
+
+## Open Items & Next Steps (after `9710ea3`)
+1. **Verify `9710ea3` (build `#70` / `versionCode = 170`) on device (install in-place over `169`!)**:
+   - Record a short 3–5 sec `REC` log (`brc-diag-*.log`) on **Yuya with skateboard** (riding, boosting, grinding, wallride/invert) + send screenshot(s).
+   - Check in log:
+     - `[LATE_HOOK] installed ...` (confirm it hooked `Reptile.Player::LateUpdate` or fallback).
+     - `[LATE_SYNC] hits=... drift=...` (confirm `drift > 0` proves `Animator` was overwriting us and `jp_after` matches `jp_cust`).
+     - `[SCALE_CMP] cv_hs=... cust_hs=... ratio=...` (decide whether to auto-match or add a per-skin `Scale` slider if `ratio != ~1.0`).
+     - `[BOARD_LATE] orig=... foot_mid=... d_mid=...` (exact data needed to fix feet-off-skateboard on `Andrecht Invert` / `Wallride` without guessing!).
+2. **Fix Yuya's feet-off-skateboard & boostpack alignment based on `[LATE_SYNC]` + `[BOARD_LATE]`**:
+   - If `boostpack` flame moves properly now, fine-tune Y/Z offset or check if `orig boostPos` (`-0.12, 0, -0.01`) still causes any slight offset on `Frontside 50-50`.
+   - If `skateboard` is still offset on `Andrecht Invert` / `Wallride`, use `[BOARD_LATE]` data to decide between syncing `g_orig_skateboard_tf` in `LateUpdate` vs evaluating single-`Animator` `CharacterVisual` replacement (`PlayerStreamingComponent.cs` parity).
+   - If `LATE_HOOK` did **not** install (e.g. `raw_name != api_name` or `hits == 0`), inspect actual `MethodInfo` layout / hook another post-Animator callback instead of guessing.
+3. **Remaining PC CrewBoom parity features (after feet/boostpack/scale are solid)**:
+   - Custom character names / `isGirl` flag (`NamePatches`).
+   - Custom graffiti art (`charGraffiti` / `GraffitiArt`).
+   - Custom voice/SFX banks (`VoicePatches` / `AudioManager` / `SfxCollection`).
+   - Standalone extra character slots (`27+`) instead of replacing one of the 26 vanilla slots.
+4. **Other minor pending items**:
+   - Alpha-cutout shader lookup (`Reptile/celShaderAlphaCutoff` fallback check) if a skin needs cutout hair/clothes.
+   - Optional reply follow-up for YouTube user (`@Janwintapic`, Redmi 15C / Helio G81 Ultra freeze after "95 files converted") if they reply.
 
 ## Local Verification Recipe (before sending Termux patch)
 - **Strict C syntax check** (no NDK needed, catches warnings/typos/type bugs):
