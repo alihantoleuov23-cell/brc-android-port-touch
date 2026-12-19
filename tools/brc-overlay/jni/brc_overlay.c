@@ -839,6 +839,13 @@ static void* g_cb_skate_off_r_tf = NULL;
 static int g_cb_skate_off_logged = 0;
 static void* g_cb_skate_l_go = NULL;
 static void* g_cb_skate_r_go = NULL;
+static int g_cb_bmx_rig_logged = 0;
+static void* g_cb_jp_move_tf = NULL;
+static void* g_cb_jp_back_tf = NULL;
+static int g_cb_jp_is_fallback = 0;
+static float g_cb_jp_base_up = 0.0f;
+static float g_cb_jp_base_back = 0.0f;
+static int g_cb_jp_logged = 0;
 static void* g_skate_search_cv_tf = NULL;
 static void* g_skate_skip_inst_tf = NULL;
 #define MAX_MSP_TFS 32
@@ -5288,6 +5295,226 @@ static void cb_cache_inline_skate_offsets(void* new_cv) {
     }
 }
 
+static int cb_is_tf_human_bone(void* anim, void* tf) {
+    if (!is_unity_obj_alive(anim) || !is_unity_obj_alive(tf)) return 0;
+    static const int32_t ids[] = { 0, 7, 8, 54, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 1, 2, 3, 4, 5, 6 };
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+        if (get_anim_bone_safe(anim, ids[i]) == tf) return 1;
+    }
+    return 0;
+}
+
+static void cb_log_jp_children_rec(void* tf, int depth, int* budget) {
+    if (!is_unity_obj_alive(tf) || depth > 3 || *budget <= 0 || !g_m_tf_child_cnt || !g_m_tf_get_child) return;
+    void* ec = NULL;
+    void* cbox = s_runtime_invoke(g_m_tf_child_cnt, tf, NULL, &ec);
+    if (ec || !cbox) return;
+    int32_t cc = *(const int32_t*)((const uint8_t*)cbox + 0x10);
+    for (int32_t i = 0; i < cc && *budget > 0; i++) {
+        void* ca[1] = { &i }; void* e2 = NULL;
+        void* ch = s_runtime_invoke(g_m_tf_get_child, tf, ca, &e2);
+        if (e2 || !is_unity_obj_alive(ch)) continue;
+        char nm[64];
+        get_obj_name_safe(ch, nm, sizeof(nm));
+        Vec3 lp = {0.0f, 0.0f, 0.0f}, wp = {0.0f, 0.0f, 0.0f};
+        tf_get_vec3(g_m_tf_get_lpos, ch, &lp);
+        tf_get_vec3(g_m_tf_get_pos, ch, &wp);
+        diag_log("CB_JP_DIAG", "  d=%d '%s' lpos=(%.3f,%.3f,%.3f) wpos=(%.3f,%.3f,%.3f)",
+                 depth, nm, lp.x, lp.y, lp.z, wp.x, wp.y, wp.z);
+        (*budget)--;
+        cb_log_jp_children_rec(ch, depth + 1, budget);
+    }
+}
+
+/* Re-enables origin-stuck jetpack / boost VFX offset & visibility inside CB_SWAP
+   for any CrewBoom skin WITHOUT ever moving a Humanoid skeleton bone. */
+static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void* model_tf, void* new_anim, float rig_scale) {
+    g_cb_jp_move_tf = NULL;
+    g_cb_jp_back_tf = NULL;
+    g_cb_jp_is_fallback = 0;
+    g_cb_jp_base_up = 0.0f;
+    g_cb_jp_base_back = 0.0f;
+    g_cb_jp_logged = 0;
+    g_orig_jetpack_tf = NULL;
+    g_custom_jetpack_tf = NULL;
+    g_custom_rig_scale = (isfinite(rig_scale) && rig_scale > 0.4f && rig_scale < 2.0f) ? rig_scale : 1.0f;
+    g_boost_vfx_logged = 0;
+
+    void* bp_tf = cb_get_ref_field(new_cv, g_f_cv_boostbone);
+    if (!is_unity_obj_alive(bp_tf) && is_unity_obj_alive(wrap_tf)) {
+        bp_tf = find_tf_by_name_ci(wrap_tf, NULL, "jetpack", 0);
+        if (!is_unity_obj_alive(bp_tf)) bp_tf = find_tf_by_name_ci(wrap_tf, NULL, "jetpackPos", 0);
+        if (!is_unity_obj_alive(bp_tf)) bp_tf = find_tf_by_name_ci(wrap_tf, NULL, "boostPos", 0);
+    }
+    g_orig_jetpack_tf = bp_tf;
+    collect_boost_vfx_renderers(pl, new_cv);
+
+    char bpnm[64] = "(null)", pnm[64] = "(null)";
+    Vec3 blp = {0.0f, 0.0f, 0.0f}, plp = {0.0f, 0.0f, 0.0f};
+    float jlen = 99.0f, plen = 99.0f;
+    void* bpar = NULL;
+    if (is_unity_obj_alive(bp_tf)) {
+        get_obj_name_safe(bp_tf, bpnm, sizeof(bpnm));
+        if (tf_get_vec3(g_m_tf_get_lpos, bp_tf, &blp)) {
+            jlen = sqrtf(blp.x * blp.x + blp.y * blp.y + blp.z * blp.z);
+        }
+        if (g_m_tf_get_parent) {
+            void* ep = NULL;
+            void* pr = s_runtime_invoke(g_m_tf_get_parent, bp_tf, NULL, &ep);
+            if (!ep && is_unity_obj_alive(pr)) {
+                bpar = pr;
+                get_obj_name_safe(pr, pnm, sizeof(pnm));
+                if (tf_get_vec3(g_m_tf_get_lpos, pr, &plp)) {
+                    plen = sqrtf(plp.x * plp.x + plp.y * plp.y + plp.z * plp.z);
+                }
+            }
+        }
+        diag_log("CB_JP_DIAG", "bp='%s'(%p) par='%s' lpos=(%.3f,%.3f,%.3f) plen=%.3f jlen=%.3f rig_scale=%.2f",
+                 bpnm, bp_tf, pnm, blp.x, blp.y, blp.z, plen, jlen, g_custom_rig_scale);
+        int budget = 18;
+        cb_log_jp_children_rec(bp_tf, 1, &budget);
+    } else {
+        diag_log("CB_JP_DIAG", "bp=(null) vfx_rends=%d", g_boost_vfx_count);
+    }
+
+    void* move_tf = NULL;
+    if (is_unity_obj_alive(bp_tf)) {
+        if (!cb_is_tf_human_bone(new_anim, bp_tf)) {
+            move_tf = bp_tf;
+        } else {
+            void* bp_child = find_tf_by_name_ci(bp_tf, NULL, "boostPos", 0);
+            if (!is_unity_obj_alive(bp_child)) bp_child = find_tf_by_name_ci(bp_tf, NULL, "jetpack", 0);
+            if (is_unity_obj_alive(bp_child) && !cb_is_tf_human_bone(new_anim, bp_child)) {
+                move_tf = bp_child;
+            }
+        }
+    }
+
+    void* back_tf = NULL;
+    float base_up = 0.0f, base_back = 0.0f;
+    int is_fb = 0;
+    if (jlen < 0.04f && plen < 0.04f) {
+        is_fb = 1;
+        base_up = 0.00f;
+        base_back = 0.17f;
+        back_tf = get_anim_bone_safe(new_anim, 54 /* UpperChest */);
+        if (!is_unity_obj_alive(back_tf)) {
+            back_tf = get_anim_bone_safe(new_anim, 8 /* Chest */);
+            if (is_unity_obj_alive(back_tf)) { base_up = 0.06f; base_back = 0.16f; }
+        }
+        if (!is_unity_obj_alive(back_tf)) {
+            back_tf = get_anim_bone_safe(new_anim, 7 /* Spine */);
+            if (is_unity_obj_alive(back_tf)) { base_up = 0.16f; base_back = 0.16f; }
+        }
+        if (!is_unity_obj_alive(back_tf) && is_unity_obj_alive(model_tf)) {
+            static const char* const bns[] = { "upperchest", "chest", "spine2", "spine1", "spine", NULL };
+            for (int bi = 0; bns[bi]; bi++) {
+                void* bt = find_tf_by_name_ci(model_tf, NULL, bns[bi], 0);
+                if (is_unity_obj_alive(bt)) {
+                    back_tf = bt;
+                    base_up = (bi >= 3) ? 0.14f : 0.04f;
+                    base_back = 0.16f;
+                    break;
+                }
+            }
+        }
+    } else if (is_unity_obj_alive(bpar)) {
+        back_tf = bpar;
+    }
+
+    g_cb_jp_move_tf = move_tf;
+    g_cb_jp_back_tf = back_tf;
+    g_cb_jp_is_fallback = is_fb;
+    g_cb_jp_base_up = base_up;
+    g_cb_jp_base_back = base_back;
+    g_custom_jetpack_tf = back_tf;
+    g_custom_jetpack_is_fallback = is_fb;
+    diag_log("CB_JP_DIAG", "plan move=%p back=%p fb=%d up=%.2f back=%.2f vfx=%d sync_tfs=%d",
+             move_tf, back_tf, is_fb, base_up, base_back, g_boost_vfx_count, g_boost_sync_tf_count);
+}
+
+static void apply_cb_jetpack_back_offset(void) {
+    if (!g_cb_swapped_active || !g_m_tf_get_pos || !g_m_tf_set_pos) return;
+    enforce_boost_vfx_visibility();
+    if (!is_unity_obj_alive(g_cb_jp_move_tf) || !is_unity_obj_alive(g_cb_jp_back_tf)) return;
+    float off_y = 0.0f, off_z = 0.0f;
+    pthread_mutex_lock(&g_skin_lock);
+    off_y = g_boost_off_y;
+    off_z = g_boost_off_z;
+    pthread_mutex_unlock(&g_skin_lock);
+    if (!g_cb_jp_is_fallback && fabsf(off_y) < 1e-4f && fabsf(off_z) < 1e-4f) return;
+
+    Vec3 wp = {0.0f, 0.0f, 0.0f};
+    if (!tf_get_vec3(g_m_tf_get_pos, g_cb_jp_back_tf, &wp)) return;
+    float total_up = (g_cb_jp_is_fallback ? (g_cb_jp_base_up * g_custom_rig_scale) : 0.0f) + off_y;
+    float total_back = (g_cb_jp_is_fallback ? (g_cb_jp_base_back * g_custom_rig_scale) : 0.0f) + off_z;
+    Quat cv_rot = {0.0f, 0.0f, 0.0f, 1.0f};
+    if (is_unity_obj_alive(g_cb_new_cv_go)) {
+        void* wtf = cb_get_go_tf(g_cb_new_cv_go);
+        if (is_unity_obj_alive(wtf)) tf_get_quat(g_m_tf_get_rot, wtf, &cv_rot);
+    }
+    Vec3 local_off = { 0.0f, total_up, -total_back };
+    Vec3 w_off = quat_rotate_vec3(cv_rot, local_off);
+    Vec3 tp = { wp.x + w_off.x, wp.y + w_off.y, wp.z + w_off.z };
+    void* a[1] = { &tp }; void* e = NULL;
+    s_runtime_invoke(g_m_tf_set_pos, g_cb_jp_move_tf, a, &e);
+    if (!g_cb_jp_logged) {
+        g_cb_jp_logged = 1;
+        diag_log("CB_JP_SYNC", "moved=%p back=%p fb=%d (%.3f,%.3f,%.3f)->(%.3f,%.3f,%.3f) off=(%.2f,%.2f)",
+                 g_cb_jp_move_tf, g_cb_jp_back_tf, g_cb_jp_is_fallback,
+                 wp.x, wp.y, wp.z, tp.x, tp.y, tp.z, off_y, off_z);
+    }
+}
+
+static void cb_log_bmx_children_rec(void* tf, int depth, int* budget) {
+    if (!is_unity_obj_alive(tf) || depth > 4 || *budget <= 0 || !g_m_tf_child_cnt || !g_m_tf_get_child) return;
+    void* ec = NULL;
+    void* cbox = s_runtime_invoke(g_m_tf_child_cnt, tf, NULL, &ec);
+    if (ec || !cbox) return;
+    int32_t cc = *(const int32_t*)((const uint8_t*)cbox + 0x10);
+    for (int32_t i = 0; i < cc && *budget > 0; i++) {
+        void* ca[1] = { &i }; void* e2 = NULL;
+        void* ch = s_runtime_invoke(g_m_tf_get_child, tf, ca, &e2);
+        if (e2 || !is_unity_obj_alive(ch)) continue;
+        char nm[64];
+        get_obj_name_safe(ch, nm, sizeof(nm));
+        Vec3 wp = {0.0f, 0.0f, 0.0f};
+        tf_get_vec3(g_m_tf_get_pos, ch, &wp);
+        diag_log("BMX_RIG", "  d=%d '%s' pos=(%.3f,%.3f,%.3f)", depth, nm, wp.x, wp.y, wp.z);
+        (*budget)--;
+        cb_log_bmx_children_rec(ch, depth + 1, budget);
+    }
+}
+
+static void log_cb_bmx_rig_once(void) {
+    if (g_cb_bmx_rig_logged || !g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
+    if (!g_f_pl_move_style || !s_field_get) return;
+    int32_t ms = -1;
+    s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
+    if (ms != 1 /* MoveStyle.BMX */) return;
+    g_cb_bmx_rig_logged = 1;
+    Vec3 hl = {0.0f, 0.0f, 0.0f}, hr = {0.0f, 0.0f, 0.0f};
+    if (is_unity_obj_alive(g_custom_hand_l_tf)) tf_get_vec3(g_m_tf_get_pos, g_custom_hand_l_tf, &hl);
+    if (is_unity_obj_alive(g_custom_hand_r_tf)) tf_get_vec3(g_m_tf_get_pos, g_custom_hand_r_tf, &hr);
+    diag_log("BMX_RIG", "hands L=(%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f)", hl.x, hl.y, hl.z, hr.x, hr.y, hr.z);
+    void* msp = cb_get_ref_field(g_cb_new_cv, g_f_cv_move_style_props);
+    if (!is_obj_alive(msp) || !s_object_get_class || !s_class_get_fields || !s_field_get_name) return;
+    void* mk = s_object_get_class(msp);
+    void* iter = NULL;
+    void* f = NULL;
+    while ((f = s_class_get_fields(mk, &iter)) != NULL) {
+        const char* fn = s_field_get_name(f);
+        if (!fn || (!str_contains_ci(fn, "bmx") && !str_contains_ci(fn, "handle") && !str_contains_ci(fn, "grip"))) continue;
+        void* go = cb_get_ref_field(msp, f);
+        void* tf = cb_get_go_tf(go);
+        Vec3 wp = {0.0f, 0.0f, 0.0f};
+        if (is_unity_obj_alive(tf)) tf_get_vec3(g_m_tf_get_pos, tf, &wp);
+        diag_log("BMX_RIG", "field '%s' tf=%p pos=(%.3f,%.3f,%.3f)", fn, tf, wp.x, wp.y, wp.z);
+        int budget = 24;
+        if (is_unity_obj_alive(tf)) cb_log_bmx_children_rec(tf, 1, &budget);
+    }
+}
+
 /* Replicates CrewBoom CharacterPatches.InlineSkatesTransformPatch */
 static void apply_cb_inline_skate_offsets(void) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
@@ -5350,6 +5577,13 @@ static void cb_clear_swap_handles(void) {
     g_cb_skate_l_go = NULL;
     g_cb_skate_r_go = NULL;
     g_cb_skate_off_logged = 0;
+    g_cb_bmx_rig_logged = 0;
+    g_cb_jp_move_tf = NULL;
+    g_cb_jp_back_tf = NULL;
+    g_cb_jp_is_fallback = 0;
+    g_cb_jp_base_up = 0.0f;
+    g_cb_jp_base_back = 0.0f;
+    g_cb_jp_logged = 0;
 }
 
 static void cb_restore_orig_visual(void) {
@@ -5618,6 +5852,17 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     cb_set_receive_shadows_off(model);
     cb_set_smr_offscreen(model);
     apply_outfit_and_mats_to_inst(model, ab, man, outfit_idx, sh_ambient, sh_cutoff, active_rends);
+
+    /* Keep original height matching to vanilla character (e.g. Red) */
+    {
+        void* prev_ca = g_custom_anim;
+        int prev_ih = g_anim_is_human;
+        g_custom_anim = model_anim;
+        g_anim_is_human = 1;
+        auto_match_custom_scale_to_cv(pl, orig_cv, model_tf, orig_cv_tf);
+        g_custom_anim = prev_ca;
+        g_anim_is_human = prev_ih;
+    }
 
     /* Pre-check head bone before replacing CharacterVisual so Player.LateUpdateAnimation cannot NRE */
     void* new_head = is_unity_obj_alive(model_tf) ? find_tf_by_name_ci(model_tf, NULL, "head", 0) : NULL;
@@ -5936,6 +6181,14 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     }
 
     cb_cache_inline_skate_offsets(new_cv);
+    float swap_rs = (isfinite(new_hth) && new_hth > 0.35f) ? (new_hth / 1.55f) : 1.0f;
+    cb_setup_jetpack_and_vfx(pl, new_cv, wrap_tf, model_tf, new_anim, swap_rs);
+    g_custom_l_upper_tf = get_anim_bone_safe(new_anim, 13 /* LeftUpperArm */);
+    g_custom_l_lower_tf = get_anim_bone_safe(new_anim, 15 /* LeftLowerArm */);
+    g_custom_hand_l_tf = get_anim_bone_safe(new_anim, 17 /* LeftHand */);
+    g_custom_r_upper_tf = get_anim_bone_safe(new_anim, 14 /* RightUpperArm */);
+    g_custom_r_lower_tf = get_anim_bone_safe(new_anim, 16 /* RightLowerArm */);
+    g_custom_hand_r_tf = get_anim_bone_safe(new_anim, 18 /* RightHand */);
     g_cb_swapped_active = 1;
     g_applied_cv = new_cv;
     g_custom_prefab_go = model;
@@ -7738,7 +7991,9 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
     g_in_late_hook = 1;
     if (g_cb_swapped_active) {
         set_crash_step("late_hook_cb_swap");
+        apply_cb_jetpack_back_offset();
         apply_cb_inline_skate_offsets();
+        log_cb_bmx_rig_once();
         set_crash_step("late_hook_done");
         g_in_late_hook = 0;
         return res;

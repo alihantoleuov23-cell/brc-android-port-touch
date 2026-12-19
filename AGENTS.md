@@ -222,5 +222,15 @@
   - Verified locally with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 errors, 0 warnings).
 - **Next steps on-device**: install new CI APK in-place, test spray (wall + spraycan), BMX hands IK, skateboard feet, boostpack, outfit switch, skin toggle off/on; inspect `[CB_SWAP_SYMS]` and `[CB_SWAP] OK ...` (or `fallback`) in the `REC` diagnostic log.
 
+##### Latest Handoff (2026-12-19 — Re-apply CB_SWAP with Red Height Scaling, Jetpack Offset & BMX Probe)
+- **Rule from user**: ALL skin fixes must stay universal for every CrewBoom skin (never per-skin hacks).
+- **Changed (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - Reverted `9d68c6b` to restore `929e243` (single-Animator `CB_SWAP` + `AnimationEventRelay` + spray/VFX/MoveStyle parity).
+  - Restored `auto_match_custom_scale_to_cv` inside `try_crewboom_replace_player_visual` so custom skins match the replaced character's height (e.g. Red).
+  - Added `cb_setup_jetpack_and_vfx()` + `apply_cb_jetpack_back_offset()` (offsets non-bone `jetpack`/`boostPos` behind `UpperChest`/`Chest`/`Spine` with `0.17 * rig_scale` + `offY`/`offZ`, runs `enforce_boost_vfx_visibility()`, logs `[CB_JP_DIAG]` and `[CB_JP_SYNC]`).
+  - Cached custom Humanoid arm bones and added one-shot `[BMX_RIG]` logger in `LateUpdate` on `MoveStyle.BMX`.
+  - Verified locally with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 errors, 0 warnings).
+- **Next step on-device**: install new CI APK, test standing height vs Red, boostpack/boost VFX, and BMX riding with `REC`; inspect `[SCALE_AUTO]`, `[CB_JP_DIAG]`, `[CB_JP_SYNC]`, and `[BMX_RIG]`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
