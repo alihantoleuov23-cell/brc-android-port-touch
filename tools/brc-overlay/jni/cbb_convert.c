@@ -62,7 +62,7 @@ static inline int bb16b(BB* b,uint16_t v){uint8_t t[2];wr16b(t,v);return bb_add(
 static inline int bb32b(BB* b,uint32_t v){uint8_t t[4];wr32b(t,v);return bb_add(b,t,4);}
 static inline int bb64b(BB* b,uint64_t v){uint8_t t[8];wr64b(t,v);return bb_add(b,t,8);}
 static inline int bb32l(BB* b,uint32_t v){uint8_t t[4];wr32l(t,v);return bb_add(b,t,4);}
-static inline int bbi64l(BB* b,int64_t v){uint64_t u=(uint64_t)v;uint8_t t[8];wr32l(t,(uint32_t)u);wr32l(t+4,(uint32_t)(u>>32));return bb_add(b,t,8);}
+/* bbi64l removed */
 
 static int lz4_dec(const uint8_t* s,size_t sl,uint8_t* d,size_t dl){
  size_t sp=0,dp=0;
@@ -621,7 +621,7 @@ static int cab_needs_android_rewrite(const uint8_t* d,size_t sz,CabInfo* out_ci)
 }
 
 static void bb_emit_dummy_typetree(BB* m){
- static const char strbuf[12]="Object\0Base\0";
+ static const char strbuf[12]={'O','b','j','e','c','t','\0','B','a','s','e','\0'};
  bb32l(m,1u);
  bb32l(m,(uint32_t)sizeof(strbuf));
  uint8_t node[32];
@@ -866,6 +866,7 @@ static int64_t find_material_maintex_pid(const uint8_t* o,uint32_t oz){
   if(dc>64u)return 0;
   for(uint32_t i=0;i<dc;i++){if(rd_unity_str(o,oz,&op,NULL,0)!=0)return 0;}
  }
+ int64_t fallback_pid=0;
  if(op+4u<=oz){
   uint32_t tec=rd32l(o+op);op+=4u;
   if(tec>128u)return 0;
@@ -875,10 +876,17 @@ static int64_t find_material_maintex_pid(const uint8_t* o,uint32_t oz){
    int32_t tfid=rdi32l(o+op);
    int64_t tpid=rdi64l(o+op+4u);
    op+=28u;
-   if(tfid==0&&tpid!=0&&strcmp(tn,"_MainTex")==0)return tpid;
+   if(tfid==0&&tpid!=0){
+    if(strcmp(tn,"_MainTex")==0)return tpid;
+    if(!fallback_pid&&(strcmp(tn,"_BaseMap")==0||strcmp(tn,"_BaseColorMap")==0||
+       strcmp(tn,"_Albedo")==0||strcmp(tn,"_AlbedoMap")==0||
+       strcmp(tn,"_Diffuse")==0||strcmp(tn,"_Tex")==0)){
+     fallback_pid=tpid;
+    }
+   }
   }
  }
- return 0;
+ return fallback_pid;
 }
 static int add_container_extra(ContainerExtra** out_extras,int* out_extra_cnt,CabObj* objs,int32_t oc,int64_t pid,const char* key){
  int oi=find_obj_idx(objs,oc,pid);
@@ -974,33 +982,36 @@ static int try_parse_chardef_body(
     int gi=find_obj_idx(objs,oc,gpid);
     if(gi>=0&&objs[gi].cid==21){
      char gkey[256];
+     int g_extra_ok=1;
      if(objs[gi].container_key)snprintf(gkey,sizeof(gkey),"%s",objs[gi].container_key);
      else{
       snprintf(gkey,sizeof(gkey),"__brc_graf/graffiti.mat");
-      add_container_extra(out_extras,out_extra_cnt,objs,oc,gpid,gkey);
+      g_extra_ok=add_container_extra(out_extras,out_extra_cnt,objs,oc,gpid,gkey);
      }
-     snprintf(cb->graf_mat_key,sizeof(cb->graf_mat_key),"%s",gkey);
+     if(g_extra_ok)snprintf(cb->graf_mat_key,sizeof(cb->graf_mat_key),"%s",gkey);
      int64_t tpid=find_material_maintex_pid(d+df+ents[gi].obs,ents[gi].obz);
      if(tpid!=0){
       int ti=find_obj_idx(objs,oc,tpid);
       if(ti>=0&&objs[ti].cid==28){
        char tkey[256];
+       int t_ok=1;
        if(objs[ti].container_key)snprintf(tkey,sizeof(tkey),"%s",objs[ti].container_key);
        else{
         snprintf(tkey,sizeof(tkey),"__brc_graf/graffiti.tex");
-        add_container_extra(out_extras,out_extra_cnt,objs,oc,tpid,tkey);
+        t_ok=add_container_extra(out_extras,out_extra_cnt,objs,oc,tpid,tkey);
        }
-       snprintf(cb->graf_tex_key,sizeof(cb->graf_tex_key),"%s",tkey);
+       if(t_ok)snprintf(cb->graf_tex_key,sizeof(cb->graf_tex_key),"%s",tkey);
       }
      }
     }else if(gi>=0&&objs[gi].cid==28){
      char tkey[256];
+     int t_ok=1;
      if(objs[gi].container_key)snprintf(tkey,sizeof(tkey),"%s",objs[gi].container_key);
      else{
       snprintf(tkey,sizeof(tkey),"__brc_graf/graffiti.tex");
-      add_container_extra(out_extras,out_extra_cnt,objs,oc,gpid,tkey);
+      t_ok=add_container_extra(out_extras,out_extra_cnt,objs,oc,gpid,tkey);
      }
-     snprintf(cb->graf_tex_key,sizeof(cb->graf_tex_key),"%s",tkey);
+     if(t_ok)snprintf(cb->graf_tex_key,sizeof(cb->graf_tex_key),"%s",tkey);
     }
    }
    static const char* const v_slot_names[CB_VOICE_SLOTS]={"die","diefall","talk","boosttrick","combo","gethit","jump"};
@@ -1017,6 +1028,7 @@ static int try_parse_chardef_body(
       int vi=find_obj_idx(objs,oc,vpid);
       if(vi>=0&&objs[vi].cid==83){
        char vkey[128];
+       int v_extra_ok=1;
        if(objs[vi].container_key){
         snprintf(vkey,sizeof(vkey),"%s",objs[vi].container_key);
        }else{
@@ -1024,10 +1036,12 @@ static int try_parse_chardef_body(
         sanitize_name(objs[vi].name[0]?objs[vi].name:"clip",vsn,sizeof(vsn));
         for(char* c=vsn;*c;c++)*c=(char)tolower((unsigned char)*c);
         snprintf(vkey,sizeof(vkey),"__brc_voice/%s_%d_%s.clip",v_slot_names[v],saved,vsn);
-        add_container_extra(out_extras,out_extra_cnt,objs,oc,vpid,vkey);
+        v_extra_ok=add_container_extra(out_extras,out_extra_cnt,objs,oc,vpid,vkey);
        }
-       snprintf(cb->voice_keys[v][saved],sizeof(cb->voice_keys[v][saved]),"%s",vkey);
-       saved++;
+       if(v_extra_ok){
+        snprintf(cb->voice_keys[v][saved],sizeof(cb->voice_keys[v][saved]),"%s",vkey);
+        saved++;
+       }
       }
      }
     }

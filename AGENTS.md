@@ -404,3 +404,16 @@ User needs to record a short `REC` log + screenshots covering all 3 items:
 
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
+
+---
+
+## CrewBoom Audit & Fixes (after `84b6267`)
+- **`tools/brc-overlay/jni/brc_overlay.c`**:
+  - Fixed GC handle leak in `try_inplace_outfit_switch()` (always free `prev_gcs[i]` even when material pointer is reused).
+  - Converted `g_cb_custom_voice_gcs` to per-slot tracking (`[SM_VOICE_SLOTS][SM_MAX_VOICE_CLIPS]`) so re-applying voices never leaks/overflows handles; guarded `ov->containers_arr` with `is_obj_alive()` and non-NULL `orig_clips[s]` on restore; added `miss=` count and container `clipID` dump when `slots==0` in `[CB_VOICE]`.
+  - Hardened graffiti: resolved `g_t_graf_loader` fallback (`GraffitiLoader.graffitiArtInfo`), added `is_unity_obj_alive(og->art)` guard on restore, added `_BaseMap`/`_BaseColorMap`/`_Albedo`/`_AlbedoMap`/`_Diffuse`/`_Tex` fallback when loading from Material, and set/restored `"_MainTex"` via `SetTexture`.
+  - Hardened `try_crewboom_replace_player_visual()`: moved `head` pre-check before cloning materials, added `cb_rollback_mats_from()` on `AddComponent`/`Init` failure, invoked `cb_ensure_special_skateboard()` immediately when `was_eq && eq_ms == 4`, and logged `blink`/`fs`/`bn`/`dms` in `[CB_SWAP] OK`.
+- **`tools/brc-overlay/jni/cbb_convert.c`**:
+  - Removed unused `bbi64l()` and fixed `-Wunterminated-string-initialization` on `strbuf[12]`.
+  - Extended `find_material_maintex_pid()` with fallback texture aliases (`_BaseMap`, `_BaseColorMap`, `_Albedo`, `_AlbedoMap`, `_Diffuse`, `_Tex`).
+  - Checked `add_container_extra()` return value before storing graffiti/voice asset keys in `skin_manifest.json`.

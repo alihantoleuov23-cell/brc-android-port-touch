@@ -601,6 +601,7 @@ static void* g_m_core_get_bm = NULL;
 /* [PATCH:voices-graffiti-runtime] */
 static void* g_m_core_get_audio = NULL;
 static void* g_k_graf_loader = NULL;
+static void* g_t_graf_loader = NULL;
 static void* g_f_gl_info = NULL;
 static void* g_k_graf_art_info = NULL;
 static void* g_t_graf_art_info = NULL;
@@ -1691,7 +1692,10 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     }
     if (k_player) g_f_pl_audio_mgr = s_class_get_field(k_player, "audioManager");
     g_k_graf_loader = s_class_from_name(g_asm_csharp_img, "Reptile", "GraffitiLoader");
-    if (g_k_graf_loader) g_f_gl_info = s_class_get_field(g_k_graf_loader, "graffitiArtInfo");
+    if (g_k_graf_loader) {
+        g_t_graf_loader = get_refl_type(g_k_graf_loader);
+        g_f_gl_info = s_class_get_field(g_k_graf_loader, "graffitiArtInfo");
+    }
     g_k_graf_art_info = s_class_from_name(g_asm_csharp_img, "Reptile", "GraffitiArtInfo");
     if (g_k_graf_art_info) {
         g_t_graf_art_info = get_refl_type(g_k_graf_art_info);
@@ -7826,6 +7830,22 @@ static void cb_set_receive_shadows_off(void* root_go) {
     }
 }
 
+static void cb_rollback_mats_from(int start_idx) {
+    if (start_idx < 0) start_idx = 0;
+    void* dfn = g_m_uobj_destroy_imm1 ? g_m_uobj_destroy_imm1 : g_m_uobj_destroy1;
+    while (g_custom_mat_count > start_idx) {
+        int i = --g_custom_mat_count;
+        if (dfn && is_unity_obj_alive(g_custom_mats[i])) {
+            void* a[1] = { g_custom_mats[i] };
+            void* e = NULL;
+            s_runtime_invoke(dfn, NULL, a, &e);
+        }
+        if (s_gchandle_free && g_custom_mat_gcs[i]) s_gchandle_free(g_custom_mat_gcs[i]);
+        g_custom_mat_gcs[i] = 0;
+        g_custom_mats[i] = NULL;
+    }
+}
+
 static void cb_set_smr_offscreen(void* root_go) {
     if (!is_unity_obj_alive(root_go) || !g_t_skinned_rend || !g_m_go_get_comps_children || !g_m_smr_set_offscr) return;
     uint8_t inc = 1;
@@ -8022,6 +8042,18 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
             }
         }
     }
+    /* Pre-check head bone before cloning materials or replacing CharacterVisual */
+    void* new_head = is_unity_obj_alive(model_tf) ? find_tf_by_name_ci(model_tf, NULL, "head", 0) : NULL;
+    if (!is_unity_obj_alive(new_head)) new_head = get_anim_bone_safe(model_anim, 10 /* Head */);
+    if (!is_unity_obj_alive(new_head)) {
+        if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
+        diag_log("CB_SWAP", "fallback: missing head bone on custom rig");
+        return 0;
+    }
+    void* new_phone_dir = is_unity_obj_alive(model_tf) ? find_tf_by_name_ci(model_tf, NULL, "phoneDirection", 0) : NULL;
+    if (!is_unity_obj_alive(new_phone_dir)) new_phone_dir = new_head;
+
+    int pre_mat_cnt = g_custom_mat_count;
     apply_outfit_and_mats_to_inst(model, ab, man, outfit_idx, sh_ambient, sh_cutoff, active_rends);
 
     /* Keep original height matching to vanilla character (e.g. Red) */
@@ -8035,17 +8067,6 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
         g_anim_is_human = prev_ih;
     }
 
-    /* Pre-check head bone before replacing CharacterVisual so Player.LateUpdateAnimation cannot NRE */
-    void* new_head = is_unity_obj_alive(model_tf) ? find_tf_by_name_ci(model_tf, NULL, "head", 0) : NULL;
-    if (!is_unity_obj_alive(new_head)) new_head = get_anim_bone_safe(model_anim, 10 /* Head */);
-    if (!is_unity_obj_alive(new_head)) {
-        if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
-        diag_log("CB_SWAP", "fallback: missing head bone on custom rig");
-        return 0;
-    }
-    void* new_phone_dir = is_unity_obj_alive(model_tf) ? find_tf_by_name_ci(model_tf, NULL, "phoneDirection", 0) : NULL;
-    if (!is_unity_obj_alive(new_phone_dir)) new_phone_dir = new_head;
-
     /* 2. ConstructorCreateVisualPatch: AddComponent<CharacterVisual>() + Init(...) + SetActive(true) */
     set_crash_step("cb_swap_add_cv");
     exc = NULL;
@@ -8053,6 +8074,7 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     void* new_cv = s_runtime_invoke(g_m_go_add_comp, wrapper, aca, &exc);
     if (exc || !is_unity_obj_alive(new_cv)) {
         char eb[128]; format_il2cpp_exc(exc, eb, sizeof(eb));
+        cb_rollback_mats_from(pre_mat_cnt);
         if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
         diag_log("CB_SWAP", "fallback: AddComponent<CharacterVisual> failed %s", eb);
         return 0;
@@ -8064,6 +8086,7 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     s_runtime_invoke(g_m_cv_init, new_cv, init_a, &exc);
     if (exc) {
         char eb[128]; format_il2cpp_exc(exc, eb, sizeof(eb));
+        cb_rollback_mats_from(pre_mat_cnt);
         if (dfn) { void* da[1] = { wrapper }; void* ed = NULL; s_runtime_invoke(dfn, NULL, da, &ed); }
         diag_log("CB_SWAP", "fallback: CharacterVisual.Init threw %s", eb);
         return 0;
@@ -8349,6 +8372,7 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
         uint8_t set = 1, air = 0, prop = 1, eff = 0;
         void* sa[4] = { &set, &air, &prop, &eff }; void* es = NULL;
         s_runtime_invoke(g_m_pl_switch_eq_style, pl, sa, &es);
+        if (was_eq && eq_ms == 4) cb_ensure_special_skateboard(pl, new_cv);
     }
 
     cb_cache_inline_skate_offsets(new_cv);
@@ -8379,9 +8403,13 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
 
     Vec3 msc = {1.0f, 1.0f, 1.0f};
     if (is_unity_obj_alive(model_tf)) tf_get_vec3(g_m_tf_get_lscale, model_tf, &msc);
-    diag_log("CB_SWAP", "OK ch=%d ik=%d gl=%.1f hth=%.3f sc=%.3f own_r=%d aer=%d vfx=%d msp=%d skins=%d rebind=0x%x eq=%d/%d hl=%p hr=%p fl=%p fr=%p bp=%p",
+    diag_log("CB_SWAP", "OK ch=%d ik=%d gl=%.1f hth=%.3f sc=%.3f own_r=%d aer=%d vfx=%d msp=%d skins=%d rebind=0x%x eq=%d/%d blink=%d fs=%d bn=%d dms=%d hl=%p hr=%p fl=%p fr=%p bp=%p",
              (int)cur_char, (int)ik_on, ground_limit, new_hth, msc.y, g_cb_own_rend_count, aer_ok, vfx_ok, msp_ok, skins_ok,
              (unsigned)rebind_ok, (int)was_eq, (int)eq_ms,
+             (man && man->valid && man->has_can_blink) ? man->can_blink : -1,
+             (man && man->valid && man->has_freestyle_anim) ? man->freestyle_anim : -1,
+             (man && man->valid && man->has_bounce_anim) ? man->bounce_anim : -1,
+             (man && man->valid) ? man->default_movestyle : -1,
              cb_get_ref_field(new_cv, g_f_cv_handl), cb_get_ref_field(new_cv, g_f_cv_handr),
              cb_get_ref_field(new_cv, g_f_cv_footl), cb_get_ref_field(new_cv, g_f_cv_footr),
              cb_get_ref_field(new_cv, g_f_cv_boostbone));
@@ -8867,8 +8895,8 @@ static int g_cb_graf_applied_char = -1;
 static uint32_t g_cb_custom_graf_tex_gc = 0;
 static CbOrigVoice g_cb_orig_voice[MAX_BOUND_CHARS];
 static int g_cb_voice_applied_char = -1;
-static uint32_t g_cb_custom_voice_gcs[SM_VOICE_SLOTS * SM_MAX_VOICE_CLIPS];
-static int g_cb_custom_voice_gc_cnt = 0;
+static uint32_t g_cb_custom_voice_gcs[SM_VOICE_SLOTS][SM_MAX_VOICE_CLIPS];
+static int g_cb_custom_voice_cnt[SM_VOICE_SLOTS];
 static uint32_t g_cb_custom_voice_arr_gcs[SM_VOICE_SLOTS];
 static int g_cb_media_pending_graf = 0;
 static int g_cb_media_pending_voice = 0;
@@ -8893,15 +8921,25 @@ static void cb_restore_graffiti(void) {
     int ch = g_cb_graf_applied_char;
     if (ch >= 0 && ch < MAX_BOUND_CHARS && g_cb_orig_graf[ch].saved) {
         CbOrigGraf* og = &g_cb_orig_graf[ch];
-        if (is_unity_obj_alive(og->mat) && g_m_mat_set_tex && og->orig_tex) {
-            void* a[1] = { og->orig_tex };
-            void* exc = NULL;
-            s_runtime_invoke(g_m_mat_set_tex, og->mat, a, &exc);
+        if (is_unity_obj_alive(og->mat) && og->orig_tex) {
+            if (g_m_mat_set_tex) {
+                void* a[1] = { og->orig_tex };
+                void* exc = NULL;
+                s_runtime_invoke(g_m_mat_set_tex, og->mat, a, &exc);
+            }
+            if (g_m_mat_set_tex_n && s_string_new) {
+                void* ms = s_string_new("_MainTex");
+                if (ms) {
+                    void* a2[2] = { ms, og->orig_tex };
+                    void* e2 = NULL;
+                    s_runtime_invoke(g_m_mat_set_tex_n, og->mat, a2, &e2);
+                }
+            }
         }
-        if (og->art && g_f_ga_title && s_field_set) {
+        if (is_unity_obj_alive(og->art) && g_f_ga_title && s_field_set) {
             s_field_set(og->art, g_f_ga_title, og->orig_title);
         }
-        if (og->art && g_f_ga_artist && s_field_set) {
+        if (is_unity_obj_alive(og->art) && g_f_ga_artist && s_field_set) {
             s_field_set(og->art, g_f_ga_artist, og->orig_artist);
         }
         if (s_gchandle_free) {
@@ -8924,7 +8962,7 @@ static void cb_restore_voices(void) {
     int ch = g_cb_voice_applied_char;
     if (ch >= 0 && ch < MAX_BOUND_CHARS && g_cb_orig_voice[ch].saved) {
         CbOrigVoice* ov = &g_cb_orig_voice[ch];
-        if (ov->containers_arr && s_field_set) {
+        if (is_obj_alive(ov->containers_arr) && s_field_set) {
             int32_t clen = *(const int32_t*)((const uint8_t*)ov->containers_arr + 0x18);
             void** items = (void**)((uint8_t*)ov->containers_arr + 0x20);
             for (int s = 0; s < SM_VOICE_SLOTS; s++) {
@@ -8933,7 +8971,7 @@ static void cb_restore_voices(void) {
                     void* k_cont = s_object_get_class ? s_object_get_class(items[idx]) : NULL;
                     void* f_clips = k_cont ? s_class_get_field(k_cont, "clips") : NULL;
                     void* f_last = k_cont ? s_class_get_field(k_cont, "lastRandomClip") : NULL;
-                    if (f_clips) s_field_set(items[idx], f_clips, ov->orig_clips[s]);
+                    if (f_clips && ov->orig_clips[s]) s_field_set(items[idx], f_clips, ov->orig_clips[s]);
                     if (f_last) { int32_t z = 0; s_field_set(items[idx], f_last, &z); }
                 }
                 if (s_gchandle_free && ov->orig_clips_gc[s]) s_gchandle_free(ov->orig_clips_gc[s]);
@@ -8942,19 +8980,19 @@ static void cb_restore_voices(void) {
         if (s_gchandle_free && ov->containers_gc) s_gchandle_free(ov->containers_gc);
         memset(ov, 0, sizeof(*ov));
     }
-    if (s_gchandle_free) {
-        for (int i = 0; i < g_cb_custom_voice_gc_cnt; i++) {
-            if (g_cb_custom_voice_gcs[i]) s_gchandle_free(g_cb_custom_voice_gcs[i]);
-            g_cb_custom_voice_gcs[i] = 0;
-        }
-        for (int s = 0; s < SM_VOICE_SLOTS; s++) {
+    for (int s = 0; s < SM_VOICE_SLOTS; s++) {
+        if (s_gchandle_free) {
+            for (int k = 0; k < g_cb_custom_voice_cnt[s]; k++) {
+                if (g_cb_custom_voice_gcs[s][k]) s_gchandle_free(g_cb_custom_voice_gcs[s][k]);
+                g_cb_custom_voice_gcs[s][k] = 0;
+            }
             if (g_cb_custom_voice_arr_gcs[s]) {
                 s_gchandle_free(g_cb_custom_voice_arr_gcs[s]);
                 g_cb_custom_voice_arr_gcs[s] = 0;
             }
         }
+        g_cb_custom_voice_cnt[s] = 0;
     }
-    g_cb_custom_voice_gc_cnt = 0;
     g_cb_voice_applied_char = -1;
 }
 
@@ -8974,7 +9012,12 @@ static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
     s_field_get(pl, g_f_pl_char, &ch);
     if (ch < 0 || ch >= MAX_BOUND_CHARS) return 1;
 
+    /* [PATCH:cb-graf-enh] */
     void* gai = find_first_unity_obj_of_type(g_t_graf_art_info);
+    if (!is_unity_obj_alive(gai) && is_unity_obj_alive(g_t_graf_loader) && g_f_gl_info) {
+        void* gl = find_first_unity_obj_of_type(g_t_graf_loader);
+        if (is_unity_obj_alive(gl)) gai = cb_get_ref_field(gl, g_f_gl_info);
+    }
     if (!is_unity_obj_alive(gai)) return 0;
 
     void* fa[1] = { &ch };
@@ -9009,7 +9052,14 @@ static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
             if (!e2 && is_unity_obj_alive(cm)) {
                 void* e3 = NULL;
                 void* t = s_runtime_invoke(g_m_mat_get_tex, cm, NULL, &e3);
-                if (!e3 && is_unity_obj_alive(t)) custom_tex = t;
+                if (e3 || !is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_MainTex");
+                if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_BaseMap");
+                if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_BaseColorMap");
+                if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_Albedo");
+                if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_AlbedoMap");
+                if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_Diffuse");
+                if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_Tex");
+                if (is_unity_obj_alive(t)) custom_tex = t;
             }
         }
     }
@@ -9049,8 +9099,17 @@ static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
         if (s_gchandle_new) g_cb_custom_graf_tex_gc = s_gchandle_new(custom_tex, 0);
         void* sa[1] = { custom_tex };
         void* e5 = NULL;
+        void* e6 = (void*)1;
         s_runtime_invoke(g_m_mat_set_tex, mat, sa, &e5);
-        tex_ok = (!e5) ? 1 : 0;
+        if (g_m_mat_set_tex_n && s_string_new) {
+            void* ms = s_string_new("_MainTex");
+            if (ms) {
+                void* sa2[2] = { ms, custom_tex };
+                e6 = NULL;
+                s_runtime_invoke(g_m_mat_set_tex_n, mat, sa2, &e6);
+            }
+        }
+        tex_ok = (!e5 || !e6) ? 1 : 0;
     }
     if (man->graf_title[0] && g_f_ga_title && s_field_set) {
         void* ts = s_string_new(man->graf_title);
@@ -9132,7 +9191,7 @@ static int cb_try_apply_voices(void* pl, void* ab, const SkinManifest* man) {
     }
     g_cb_voice_applied_char = (int)ch;
 
-    int slots_patched = 0, clips_total = 0;
+    int slots_patched = 0, clips_total = 0, clips_miss = 0;
     for (int s = 0; s < SM_VOICE_SLOTS; s++) {
         int want_n = man->voice_counts[s];
         int32_t want_id = g_cb_voice_clip_ids[s];
@@ -9165,7 +9224,7 @@ static int cb_try_apply_voices(void* pl, void* ab, const SkinManifest* man) {
             const char* key = man->voice_keys[s][k];
             if (!key[0]) continue;
             void* ks = s_string_new(key);
-            if (!ks) continue;
+            if (!ks) { clips_miss++; continue; }
             void* la[2] = { ks, g_t_audioclip };
             void* e2 = NULL;
             void* clip = s_runtime_invoke(g_m_ab_load_asset, ab, la, &e2);
@@ -9174,10 +9233,9 @@ static int cb_try_apply_voices(void* pl, void* ab, const SkinManifest* man) {
                     void* e3 = NULL;
                     s_runtime_invoke(g_m_ac_load_data, clip, NULL, &e3);
                 }
-                if (s_gchandle_new && g_cb_custom_voice_gc_cnt < SM_VOICE_SLOTS * SM_MAX_VOICE_CLIPS) {
-                    g_cb_custom_voice_gcs[g_cb_custom_voice_gc_cnt++] = s_gchandle_new(clip, 0);
-                }
                 loaded[lc++] = clip;
+            } else {
+                clips_miss++;
             }
         }
         if (lc <= 0) continue;
@@ -9194,14 +9252,48 @@ static int cb_try_apply_voices(void* pl, void* ab, const SkinManifest* man) {
         if (!new_arr) continue;
         void** dst = (void**)((uint8_t*)new_arr + 0x20);
         for (int k = 0; k < lc; k++) dst[k] = loaded[k];
-        if (s_gchandle_free && g_cb_custom_voice_arr_gcs[s]) s_gchandle_free(g_cb_custom_voice_arr_gcs[s]);
-        if (s_gchandle_new) g_cb_custom_voice_arr_gcs[s] = s_gchandle_new(new_arr, 0);
+        if (s_gchandle_free) {
+            for (int k = 0; k < g_cb_custom_voice_cnt[s]; k++) {
+                if (g_cb_custom_voice_gcs[s][k]) s_gchandle_free(g_cb_custom_voice_gcs[s][k]);
+                g_cb_custom_voice_gcs[s][k] = 0;
+            }
+            if (g_cb_custom_voice_arr_gcs[s]) {
+                s_gchandle_free(g_cb_custom_voice_arr_gcs[s]);
+                g_cb_custom_voice_arr_gcs[s] = 0;
+            }
+        }
+        g_cb_custom_voice_cnt[s] = 0;
+        if (s_gchandle_new) {
+            for (int k = 0; k < lc; k++) {
+                g_cb_custom_voice_gcs[s][k] = s_gchandle_new(loaded[k], 0);
+            }
+            g_cb_custom_voice_cnt[s] = lc;
+            g_cb_custom_voice_arr_gcs[s] = s_gchandle_new(new_arr, 0);
+        }
         s_field_set(cont, f_clips, new_arr);
         if (f_last) { int32_t z = 0; s_field_set(cont, f_last, &z); }
         slots_patched++;
         clips_total += lc;
     }
-    diag_log("CB_VOICE", "char=%d col_id=%d slots=%d clips=%d", (int)ch, (int)col_id, slots_patched, clips_total);
+    if (slots_patched == 0) {
+        char ids_buf[192];
+        int pos = 0;
+        ids_buf[0] = '\0';
+        for (int32_t i = 0; i < clen && i < 24 && pos < (int)sizeof(ids_buf) - 16; i++) {
+            void* cont = items[i];
+            if (!cont || (uintptr_t)cont < 0x10000u) continue;
+            void* k_cont = s_object_get_class ? s_object_get_class(cont) : NULL;
+            void* f_id = k_cont ? s_class_get_field(k_cont, "clipID") : NULL;
+            int32_t cid = -9999;
+            if (f_id) s_field_get(cont, f_id, &cid);
+            pos += snprintf(ids_buf + pos, sizeof(ids_buf) - (size_t)pos, "%s%d", pos ? "," : "", (int)cid);
+        }
+        diag_log("CB_VOICE", "char=%d col_id=%d slots=0 clips=0 miss=%d clen=%d ids=[%s]",
+                 (int)ch, (int)col_id, clips_miss, (int)clen, ids_buf);
+    } else {
+        diag_log("CB_VOICE", "char=%d col_id=%d slots=%d clips=%d miss=%d",
+                 (int)ch, (int)col_id, slots_patched, clips_total, clips_miss);
+    }
     return 1;
 }
 
@@ -9580,7 +9672,7 @@ static int try_inplace_outfit_switch(void* cv, const char* path, int outfit_idx,
             void* a[1] = { prev_mats[i] }; void* e2 = NULL;
             s_runtime_invoke(dfn, NULL, a, &e2);
         }
-        if (!used && s_gchandle_free && prev_gcs[i]) s_gchandle_free(prev_gcs[i]);
+        if (s_gchandle_free && prev_gcs[i]) s_gchandle_free(prev_gcs[i]);
     }
     return 1;
 }
