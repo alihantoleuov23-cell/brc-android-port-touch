@@ -681,6 +681,12 @@ static void* g_m_rend_get_shmat = NULL;
 static void* g_m_rend_get_shmats = NULL;
 static void* g_m_rend_set_shmats = NULL;
 static void* g_m_rend_get_bounds = NULL;
+/* [PATCH:skate-verts-or-cy+board-diag] */
+static void* g_t_mesh_filter = NULL;
+static void* g_m_mf_get_shmesh = NULL;
+static void* g_m_mesh_get_readable = NULL;
+static void* g_m_mesh_get_verts = NULL;
+static void* g_m_mesh_get_bounds = NULL;
 static void* g_m_smr_get_bones = NULL;
 static void* g_m_smr_set_bones = NULL;
 static void* g_m_smr_get_root = NULL;
@@ -1529,6 +1535,17 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_rend_set_shmats = s_class_get_method(k_rend, "set_sharedMaterials", 1);
         g_m_rend_set_recv_sh = s_class_get_method(k_rend, "set_receiveShadows", 1);
         g_m_rend_get_bounds = s_class_get_method(k_rend, "get_bounds", 0);
+    }
+    void* k_mf = find_class_any(asms, count, "UnityEngine", "MeshFilter");
+    if (k_mf) {
+        g_t_mesh_filter = get_refl_type(k_mf);
+        g_m_mf_get_shmesh = s_class_get_method(k_mf, "get_sharedMesh", 0);
+    }
+    void* k_mesh_sk = find_class_any(asms, count, "UnityEngine", "Mesh");
+    if (k_mesh_sk) {
+        g_m_mesh_get_readable = s_class_get_method(k_mesh_sk, "get_isReadable", 0);
+        g_m_mesh_get_verts = s_class_get_method(k_mesh_sk, "get_vertices", 0);
+        g_m_mesh_get_bounds = s_class_get_method(k_mesh_sk, "get_bounds", 0);
     }
     g_k_mesh_rend = find_class_any(asms, count, "UnityEngine", "MeshRenderer");
     g_k_psr = find_class_any(asms, count, "UnityEngine", "ParticleSystemRenderer");
@@ -5410,8 +5427,97 @@ static int g_cb_skate_lift_calm = 0;
 static int g_cb_skate_lift_updates = 0;
 static int g_cb_skate_lift_chk_frames = 0;
 static int g_cb_skate_lift_chk_logged = 0;
+static int g_cb_skate_mesh_logged[2] = { 0, 0 };
+static int g_cb_skate_rechk_done = 0;
+static int g_cb_board_pos_logged[2] = { 0, 0 }; /* [0]=ms2, [1]=ms4 */
 
-static int cb_go_get_min_max_y(void* go, float* out_min_y, float* out_max_y, int log_side) {
+static int cb_go_try_mesh_verts_y(void* go, float* out_min_y, float* out_max_y,
+                                int log_side, float w_cy, float w_ey) {
+    int do_log = (log_side >= 0 && log_side < 2 && !g_cb_skate_mesh_logged[log_side]);
+    if (do_log) g_cb_skate_mesh_logged[log_side] = 1;
+    if (!is_unity_obj_alive(go) || !g_t_mesh_filter || !g_m_go_get_comps_children ||
+        !g_m_mf_get_shmesh || !g_m_comp_get_tf || !g_m_tf_get_pos || !g_m_tf_get_rot) {
+        if (do_log) diag_log("SKATE_MESH", "%s syms_missing", log_side == 0 ? "L" : "R");
+        return 0;
+    }
+    uint8_t inc = 1;
+    void* a[2] = { g_t_mesh_filter, &inc };
+    void* e = NULL;
+    void* arr = s_runtime_invoke(g_m_go_get_comps_children, go, a, &e);
+    if (e || !arr) return 0;
+    int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+    if (len <= 0) return 0;
+    void** items = (void**)((uint8_t*)arr + 0x20);
+    int found = 0;
+    float gmin = 0.0f, gmax = 0.0f;
+    int32_t tot_v = 0;
+    int any_read = 0;
+    float lb_cy = 0.0f, lb_ey = 0.0f;
+    for (int32_t i = 0; i < len; i++) {
+        void* mf = items[i];
+        if (!is_unity_obj_alive(mf)) continue;
+        void* em = NULL;
+        void* mesh = s_runtime_invoke(g_m_mf_get_shmesh, mf, NULL, &em);
+        if (em || !is_unity_obj_alive(mesh)) continue;
+        if (g_m_mesh_get_bounds) {
+            void* ebb = NULL;
+            void* bb = s_runtime_invoke(g_m_mesh_get_bounds, mesh, NULL, &ebb);
+            if (!ebb && bb) {
+                UnityBounds lbd;
+                memcpy(&lbd, (const uint8_t*)bb + 0x10, sizeof(lbd));
+                lb_cy = lbd.center.y;
+                lb_ey = lbd.extents.y;
+            }
+        }
+        int readable = 0;
+        if (g_m_mesh_get_readable) {
+            void* er = NULL;
+            void* rb = s_runtime_invoke(g_m_mesh_get_readable, mesh, NULL, &er);
+            if (!er && rb) readable = *(const uint8_t*)((const uint8_t*)rb + 0x10) ? 1 : 0;
+        }
+        if (!readable || !g_m_mesh_get_verts) continue;
+        any_read = 1;
+        void* ev = NULL;
+        void* varr = s_runtime_invoke(g_m_mesh_get_verts, mesh, NULL, &ev);
+        if (ev || !varr) continue;
+        int32_t vlen = *(const int32_t*)((const uint8_t*)varr + 0x18);
+        if (vlen <= 0 || vlen > 20000) continue;
+        void* et = NULL;
+        void* mtf = s_runtime_invoke(g_m_comp_get_tf, mf, NULL, &et);
+        if (et || !is_unity_obj_alive(mtf)) continue;
+        Vec3 wpos = { 0.0f, 0.0f, 0.0f }, ws = { 1.0f, 1.0f, 1.0f };
+        Quat wrot = { 0.0f, 0.0f, 0.0f, 1.0f };
+        if (!tf_get_vec3(g_m_tf_get_pos, mtf, &wpos) || !tf_get_quat(g_m_tf_get_rot, mtf, &wrot)) continue;
+        if (g_m_tf_get_lossy_scale) tf_get_vec3(g_m_tf_get_lossy_scale, mtf, &ws);
+        const Vec3* vs = (const Vec3*)((const uint8_t*)varr + 0x20);
+        for (int32_t vi = 0; vi < vlen; vi++) {
+            Vec3 v = vs[vi];
+            if (!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.z)) continue;
+            Vec3 sv = { v.x * ws.x, v.y * ws.y, v.z * ws.z };
+            Vec3 wv = vec3_add(wpos, quat_rotate_vec3(wrot, sv));
+            if (!isfinite(wv.y)) continue;
+            if (!found || wv.y < gmin) gmin = wv.y;
+            if (!found || wv.y > gmax) gmax = wv.y;
+            found = 1;
+        }
+        tot_v += vlen;
+    }
+    if (do_log) {
+        diag_log("SKATE_MESH", "%s mf=%d read=%d verts=%d ok=%d lb=(%.3f,%.3f) wb=(%.3f,%.3f) vy=(%.3f,%.3f)",
+                 log_side == 0 ? "L" : "R", (int)len, any_read, (int)tot_v, found,
+                 lb_cy, lb_ey, w_cy, w_ey, gmin, gmax);
+    }
+    if (found && (gmax - gmin) > 0.04f && (gmax - gmin) < 0.70f) {
+        if (out_min_y) *out_min_y = gmin;
+        if (out_max_y) *out_max_y = gmax;
+        return 1;
+    }
+    return 0;
+}
+
+static int cb_go_get_min_max_y(void* go, float* out_min_y, float* out_max_y,
+                               int log_side, const char** out_src) {
+    if (out_src) *out_src = "none";
     if (!is_unity_obj_alive(go) || !g_t_renderer || !g_m_go_get_comps_children || !g_m_rend_get_bounds) return 0;
     uint8_t inc = 1;
     void* a[2] = { g_t_renderer, &inc };
@@ -5424,9 +5530,21 @@ static int cb_go_get_min_max_y(void* go, float* out_min_y, float* out_max_y, int
     int do_log = (log_side >= 0 && log_side < 2 && !g_cb_skate_bounds_logged[log_side]);
     if (do_log) g_cb_skate_bounds_logged[log_side] = 1;
     int has_mesh_cls = (g_k_mesh_rend || g_k_smr) ? 1 : 0;
-    int found_en = 0, found_any = 0;
+    int found_en = 0, found_any = 0, used_cy_clamp = 0;
     float en_min = 0.0f, en_max = 0.0f;
     float any_min = 0.0f, any_max = 0.0f;
+    float first_cy = 0.0f, first_ey = 0.0f;
+    float avg_ws = 1.0f;
+    void* go_tf = cb_get_go_tf(go);
+    if (is_unity_obj_alive(go_tf) && g_m_tf_get_lossy_scale) {
+        Vec3 ws = { 1.0f, 1.0f, 1.0f };
+        if (tf_get_vec3(g_m_tf_get_lossy_scale, go_tf, &ws)) {
+            float m = (fabsf(ws.x) + fabsf(ws.y) + fabsf(ws.z)) * (1.0f / 3.0f);
+            if (isfinite(m) && m > 0.5f && m < 2.0f) avg_ws = m;
+        }
+    }
+    const float real_ey_thresh = 0.135f * avg_ws;
+    const float real_ey_cap    = 0.088f * avg_ws;
     for (int32_t i = 0; i < len; i++) {
         void* r = items[i];
         if (!is_unity_obj_alive(r)) continue;
@@ -5453,17 +5571,26 @@ static int cb_go_get_min_max_y(void* go, float* out_min_y, float* out_max_y, int
                 ok_b = 1;
             }
         }
-        float lo = ok_b ? (bd.center.y - fabsf(bd.extents.y)) : 0.0f;
-        float hi = ok_b ? (bd.center.y + fabsf(bd.extents.y)) : 0.0f;
+        float raw_ey = fabsf(bd.extents.y);
+        float eff_ey = raw_ey;
+        int clamped = 0;
+        if (ok_b && !is_vfx && is_mesh && raw_ey > real_ey_thresh) {
+            eff_ey = real_ey_cap;
+            clamped = 1;
+        }
+        float lo = ok_b ? (bd.center.y - eff_ey) : 0.0f;
+        float hi = ok_b ? (bd.center.y + eff_ey) : 0.0f;
         if (do_log && i < 8) {
             char rn[64] = "?", rc[32] = "?";
             get_obj_name_safe(r, rn, sizeof(rn));
             get_obj_class_name_safe(r, rc, sizeof(rc));
-            diag_log("SKATE_BOUNDS", "%s [%d] '%s' (%s) en=%d vfx=%d mesh=%d ok=%d cy=%.3f ey=%.3f lo=%.3f hi=%.3f",
+            diag_log("SKATE_BOUNDS", "%s [%d] '%s' (%s) en=%d vfx=%d mesh=%d ok=%d cy=%.3f ey=%.3f eff=%.3f cl=%d lo=%.3f hi=%.3f",
                      log_side == 0 ? "L" : "R", (int)i, rn, rc, is_en, is_vfx, is_mesh, ok_b,
-                     bd.center.y, bd.extents.y, lo, hi);
+                     bd.center.y, raw_ey, eff_ey, clamped, lo, hi);
         }
         if (is_vfx || !is_mesh || !ok_b) continue;
+        if (!found_any) { first_cy = bd.center.y; first_ey = raw_ey; }
+        if (clamped) used_cy_clamp = 1;
         if (!found_any || lo < any_min) any_min = lo;
         if (!found_any || hi > any_max) any_max = hi;
         found_any = 1;
@@ -5473,14 +5600,24 @@ static int cb_go_get_min_max_y(void* go, float* out_min_y, float* out_max_y, int
             found_en = 1;
         }
     }
+    /* Prefer exact transformed mesh vertices when readable (zero AABB inflation) */
+    float vmin = 0.0f, vmax = 0.0f;
+    if (cb_go_try_mesh_verts_y(go, &vmin, &vmax, log_side, first_cy, first_ey)) {
+        if (out_min_y) *out_min_y = vmin;
+        if (out_max_y) *out_max_y = vmax;
+        if (out_src) *out_src = "verts";
+        return 1;
+    }
     if (found_en) {
         if (out_min_y) *out_min_y = en_min;
         if (out_max_y) *out_max_y = en_max;
+        if (out_src) *out_src = used_cy_clamp ? "bounds_cy" : "bounds";
         return 1;
     }
     if (found_any) {
         if (out_min_y) *out_min_y = any_min;
         if (out_max_y) *out_max_y = any_max;
+        if (out_src) *out_src = used_cy_clamp ? "bounds_cy" : "bounds";
         return 1;
     }
     return 0;
@@ -5611,6 +5748,7 @@ static void cb_cache_inline_skate_offsets(void* new_cv) {
         g_cb_skate_fb_logged[i] = 0;
         g_cb_skate_fb_lift_logged[i] = 0;
         g_cb_skate_bounds_logged[i] = 0;
+        g_cb_skate_mesh_logged[i] = 0;
         g_cb_skate_lift_prev_lfh[i] = -99.0f;
     }
     g_cb_model_skate_lift = 0.0f;
@@ -5621,6 +5759,7 @@ static void cb_cache_inline_skate_offsets(void* new_cv) {
     g_cb_skate_lift_updates = 0;
     g_cb_skate_lift_chk_frames = 0;
     g_cb_skate_lift_chk_logged = 0;
+    g_cb_skate_rechk_done = 0;
     cb_sample_orig_inline_skate_basis();
     if (!is_unity_obj_alive(new_cv)) return;
     void* cv_tf = cb_get_go_tf(new_cv);
@@ -6531,6 +6670,14 @@ static void cb_ensure_special_skateboard(void* pl, void* cv) {
                     }
                     Vec3 p0 = {0.0f, 0.0f, 0.0f}, s1 = {1.0f, 1.0f, 1.0f};
                     Quat q0 = {0.0f, 0.0f, 0.0f, 1.0f};
+                    void* ptf = cb_get_go_tf(src_prefab);
+                    if (is_unity_obj_alive(ptf)) {
+                        Vec3 tp; Quat tq; Vec3 ts;
+                        if (tf_get_vec3(g_m_tf_get_lpos, ptf, &tp)) p0 = tp;
+                        if (tf_get_quat(g_m_tf_get_lrot, ptf, &tq)) q0 = tq;
+                        if (tf_get_vec3(g_m_tf_get_lscale, ptf, &ts) &&
+                            ts.x > 0.05f && ts.y > 0.05f && ts.z > 0.05f) s1 = ts;
+                    }
                     if (g_m_tf_set_lpos) { void* a1[1] = { &p0 }; void* e1 = NULL; s_runtime_invoke(g_m_tf_set_lpos, itf, a1, &e1); }
                     if (g_m_tf_set_lrot) { void* a1[1] = { &q0 }; void* e1 = NULL; s_runtime_invoke(g_m_tf_set_lrot, itf, a1, &e1); }
                     if (g_m_tf_set_lscale) { void* a1[1] = { &s1 }; void* e1 = NULL; s_runtime_invoke(g_m_tf_set_lscale, itf, a1, &e1); }
@@ -6581,9 +6728,73 @@ static void cb_ensure_special_skateboard(void* pl, void* cv) {
     }
 }
 
+static void log_cb_skateboard_pos_once(void* pl, void* cv, int32_t ms) {
+    int slot = (ms == 2) ? 0 : (ms == 4 ? 1 : -1);
+    if (slot < 0 || g_cb_board_pos_logged[slot]) return;
+    if (!is_unity_obj_alive(pl) || !is_unity_obj_alive(cv) || !g_f_cv_move_style_props) return;
+    void* msp = cb_get_ref_field(cv, g_f_cv_move_style_props);
+    if (!is_obj_alive(msp) || !s_object_get_class || !s_class_get_field) return;
+    void* mk = s_object_get_class(msp);
+    void* f_spec = s_class_get_field(mk, "specialSkateBoard");
+    if (!f_spec) f_spec = s_class_get_field(mk, "specialSkateboard");
+    void* f_sk = s_class_get_field(mk, "skateboard");
+    void* spec_go = f_spec ? cb_obj_to_go(cb_get_ref_field(msp, f_spec)) : NULL;
+    void* sk_go = f_sk ? cb_obj_to_go(cb_get_ref_field(msp, f_sk)) : NULL;
+    void* bgo = (ms == 4 && is_unity_obj_alive(spec_go)) ? spec_go : sk_go;
+    g_cb_board_pos_logged[slot] = 1;
+    int32_t cur_anim = 0;
+    if (g_f_pl_cur_anim) s_field_get(pl, g_f_pl_cur_anim, &cur_anim);
+    if (!is_unity_obj_alive(bgo)) {
+        diag_log("SKATEBOARD_POS", "ms=%d anim=%d board=NULL spec=%p sk=%p", (int)ms, (int)cur_anim, spec_go, sk_go);
+        return;
+    }
+    char bn[64] = "?", pn[48] = "?";
+    get_obj_name_safe(bgo, bn, sizeof(bn));
+    void* btf = cb_get_go_tf(bgo);
+    void* par = NULL;
+    if (is_unity_obj_alive(btf) && g_m_tf_get_parent) {
+        void* ep = NULL;
+        par = s_runtime_invoke(g_m_tf_get_parent, btf, NULL, &ep);
+        if (!ep && is_unity_obj_alive(par)) get_obj_name_safe(par, pn, sizeof(pn));
+    }
+    Vec3 lp = {0}, ls = {1,1,1}, wp = {0}, ws = {1,1,1}, pwp = {0}, pws = {1,1,1};
+    if (is_unity_obj_alive(btf)) {
+        tf_get_vec3(g_m_tf_get_lpos, btf, &lp);
+        tf_get_vec3(g_m_tf_get_lscale, btf, &ls);
+        tf_get_vec3(g_m_tf_get_pos, btf, &wp);
+        if (g_m_tf_get_lossy_scale) tf_get_vec3(g_m_tf_get_lossy_scale, btf, &ws);
+    }
+    if (is_unity_obj_alive(par)) {
+        tf_get_vec3(g_m_tf_get_pos, par, &pwp);
+        if (g_m_tf_get_lossy_scale) tf_get_vec3(g_m_tf_get_lossy_scale, par, &pws);
+    }
+    void* cv_tf = cb_get_go_tf(cv);
+    Vec3 cv_p = {0};
+    if (is_unity_obj_alive(cv_tf)) tf_get_vec3(g_m_tf_get_pos, cv_tf, &cv_p);
+    float dFL = -1.0f, dFR = -1.0f, dyL = 0.0f, dyR = 0.0f;
+    void* fl = cb_get_ref_field(cv, g_f_cv_footl);
+    void* fr = cb_get_ref_field(cv, g_f_cv_footr);
+    Vec3 fpL = {0}, fpR = {0};
+    if (is_unity_obj_alive(fl) && tf_get_vec3(g_m_tf_get_pos, fl, &fpL)) { dFL = vec3_len(vec3_sub(fpL, wp)); dyL = fpL.y - wp.y; }
+    if (is_unity_obj_alive(fr) && tf_get_vec3(g_m_tf_get_pos, fr, &fpR)) { dFR = vec3_len(vec3_sub(fpR, wp)); dyR = fpR.y - wp.y; }
+    diag_log("SKATEBOARD_POS", "ms=%d anim=%d go='%s' act=%d/%d par='%s' lpos=(%.3f,%.3f,%.3f) lsc=(%.2f,%.2f,%.2f) wsc=(%.2f,%.2f,%.2f) pws=(%.2f,%.2f,%.2f) by_cv=%.3f dFL=%.3f(dy=%.3f) dFR=%.3f(dy=%.3f)",
+             (int)ms, (int)cur_anim, bn,
+             cb_go_get_bool(g_m_go_get_active_self, bgo),
+             cb_go_get_bool(g_m_go_get_active_hier, bgo),
+             pn, lp.x, lp.y, lp.z, ls.x, ls.y, ls.z, ws.x, ws.y, ws.z,
+             pws.x, pws.y, pws.z, wp.y - cv_p.y, dFL, dyL, dFR, dyR);
+}
+
 static void apply_cb_special_skateboard_fallback(void) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_swap_pl) || !is_unity_obj_alive(g_cb_new_cv)) return;
-    cb_ensure_special_skateboard(g_cb_swap_pl, g_cb_new_cv);
+    if (g_f_pl_move_style && s_field_get) {
+        int32_t ms = -1;
+        s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
+        if (ms == 4) cb_ensure_special_skateboard(g_cb_swap_pl, g_cb_new_cv);
+        if (ms == 2 || ms == 4) log_cb_skateboard_pos_once(g_cb_swap_pl, g_cb_new_cv, ms);
+    } else {
+        cb_ensure_special_skateboard(g_cb_swap_pl, g_cb_new_cv);
+    }
 }
 
 /* Replicates CrewBoom CharacterPatches.InlineSkatesTransformPatch */
@@ -6815,37 +7026,41 @@ static void apply_cb_inline_skate_offsets(void) {
                             g_cb_skate_lift_prev_lfh[1] = lfhR;
                             uint8_t feet_ik = 0;
                             if (g_f_cv_feet_ik) s_field_get(g_cb_new_cv, g_f_cv_feet_ik, &feet_ik);
+                            int do_rechk = (g_cb_skate_lift_have_bounds && !g_cb_skate_rechk_done &&
+                                            g_cb_skate_lift_updates < 4 && g_cb_skate_lift_calm >= 8);
                             if (g_cb_skate_lift_calm >= 3 &&
-                                (!g_cb_skate_lift_have_bounds ||
+                                (!g_cb_skate_lift_have_bounds || do_rechk ||
                                  (g_cb_skate_lift_updates < 4 && min_lfh < g_cb_skate_lift_measured_lfh - 0.015f))) {
+                                if (do_rechk) g_cb_skate_rechk_done = 1;
                                 float minL = 0.0f, maxL = 0.0f, minR = 0.0f, maxR = 0.0f;
-                                int okL = cb_go_get_min_max_y(sgos[0], &minL, &maxL, 0) &&
+                                const char* srcL = "none";
+                                const char* srcR = "none";
+                                int okL = cb_go_get_min_max_y(sgos[0], &minL, &maxL, 0, &srcL) &&
                                           (maxL - minL) > 0.04f && (maxL - minL) < 0.70f;
-                                int okR = cb_go_get_min_max_y(sgos[1], &minR, &maxR, 1) &&
+                                int okR = cb_go_get_min_max_y(sgos[1], &minR, &maxR, 1, &srcR) &&
                                           (maxR - minR) > 0.04f && (maxR - minR) < 0.70f;
                                 if (okL || okR) {
                                     float min_y = (okL && okR) ? ((minL < minR) ? minL : minR) : (okL ? minL : minR);
+                                    const char* used_src = okL ? srcL : srcR;
                                     float extra = n_cv_p.y - min_y;
                                     int first = !g_cb_skate_lift_have_bounds;
-                                    if (first || extra > 0.008f) {
-                                        float new_lift = g_cb_model_skate_lift + ((extra > 0.0f) ? extra : 0.0f);
+                                    if (first || fabsf(extra) > 0.006f) {
+                                        float new_lift = g_cb_model_skate_lift + extra;
                                         if (new_lift < 0.0f) new_lift = 0.0f;
-                                        if (new_lift > 0.18f) new_lift = 0.18f;
+                                        if (new_lift > 0.16f) new_lift = 0.16f;
                                         g_cb_model_skate_lift = new_lift;
                                         g_cb_skate_lift_have_bounds = 1;
                                         g_cb_skate_lift_measured_lfh = min_lfh;
                                         g_cb_skate_lift_updates++;
                                         g_cb_skate_lift_chk_frames = 0;
-                                        if (new_lift > 0.002f) {
-                                            Vec3 mlp = {0.0f, 0.0f, 0.0f};
-                                            tf_get_vec3(g_m_tf_get_lpos, mtf, &mlp);
-                                            mlp.y = new_lift;
-                                            void* pa[1] = { &mlp }; void* pe = NULL;
-                                            s_runtime_invoke(g_m_tf_set_lpos, mtf, pa, &pe);
-                                            g_cb_model_skate_lift_applied = 1;
-                                        }
-                                        diag_log("SKATE_LIFT", "src=bounds upd=%d ok=%d/%d lift=%.3f extra=%.3f minL=%.3f maxL=%.3f minR=%.3f maxR=%.3f cv_y=%.3f fh=(%.3f,%.3f) th=(%.3f,%.3f) lfh=(%.3f,%.3f) ik=%d",
-                                                 g_cb_skate_lift_updates, okL, okR, new_lift, extra,
+                                        Vec3 mlp = {0.0f, 0.0f, 0.0f};
+                                        tf_get_vec3(g_m_tf_get_lpos, mtf, &mlp);
+                                        mlp.y = (new_lift > 0.002f) ? new_lift : 0.0f;
+                                        void* pa[1] = { &mlp }; void* pe = NULL;
+                                        s_runtime_invoke(g_m_tf_set_lpos, mtf, pa, &pe);
+                                        g_cb_model_skate_lift_applied = (new_lift > 0.002f) ? 1 : 0;
+                                        diag_log("SKATE_LIFT", "src=%s upd=%d ok=%d/%d lift=%.3f extra=%.3f minL=%.3f maxL=%.3f minR=%.3f maxR=%.3f cv_y=%.3f fh=(%.3f,%.3f) th=(%.3f,%.3f) lfh=(%.3f,%.3f) ik=%d",
+                                                 used_src, g_cb_skate_lift_updates, okL, okR, new_lift, extra,
                                                  minL, maxL, minR, maxR, n_cv_p.y,
                                                  fhL, fhR, thL, thR, lfhL, lfhR, (int)feet_ik);
                                     }
@@ -6854,19 +7069,22 @@ static void apply_cb_inline_skate_offsets(void) {
                                     diag_log("SKATE_LIFT", "src=fail minL=%.3f maxL=%.3f minR=%.3f maxR=%.3f cv_y=%.3f fh=(%.3f,%.3f) th=(%.3f,%.3f) ik=%d",
                                              minL, maxL, minR, maxR, n_cv_p.y, fhL, fhR, thL, thR, (int)feet_ik);
                                 }
-                            } else if (g_cb_skate_lift_have_bounds && g_cb_model_skate_lift > 0.01f &&
+                            } else if (g_cb_skate_lift_have_bounds && g_cb_model_skate_lift > 0.002f &&
                                        !g_cb_skate_lift_chk_logged && g_cb_skate_lift_calm >= 3) {
                                 g_cb_skate_lift_chk_frames++;
                                 if (g_cb_skate_lift_chk_frames >= 12) {
                                     g_cb_skate_lift_chk_logged = 1;
                                     float cminL = 0.0f, cmaxL = 0.0f, cminR = 0.0f, cmaxR = 0.0f;
-                                    int cokL = cb_go_get_min_max_y(sgos[0], &cminL, &cmaxL, -1);
-                                    int cokR = cb_go_get_min_max_y(sgos[1], &cminR, &cmaxR, -1);
+                                    const char* csrcL = "none";
+                                    const char* csrcR = "none";
+                                    int cokL = cb_go_get_min_max_y(sgos[0], &cminL, &cmaxL, -1, &csrcL);
+                                    int cokR = cb_go_get_min_max_y(sgos[1], &cminR, &cmaxR, -1, &csrcR);
                                     float cmin = (cokL && cokR) ? ((cminL < cminR) ? cminL : cminR) : (cokL ? cminL : cminR);
+                                    const char* csrc = cokL ? csrcL : csrcR;
                                     Vec3 mlp = {0.0f, 0.0f, 0.0f};
                                     tf_get_vec3(g_m_tf_get_lpos, mtf, &mlp);
-                                    diag_log("SKATE_LIFT_CHK", "model_ly=%.3f lift=%.3f min_y=%.3f cv_y=%.3f sink_now=%.3f lfh=(%.3f,%.3f) ik=%d",
-                                             mlp.y, g_cb_model_skate_lift, cmin, n_cv_p.y, n_cv_p.y - cmin, lfhL, lfhR, (int)feet_ik);
+                                    diag_log("SKATE_LIFT_CHK", "src=%s model_ly=%.3f lift=%.3f min_y=%.3f cv_y=%.3f sink_now=%.3f lfh=(%.3f,%.3f) ik=%d",
+                                             csrc, mlp.y, g_cb_model_skate_lift, cmin, n_cv_p.y, n_cv_p.y - cmin, lfhL, lfhR, (int)feet_ik);
                                 }
                             }
                         } else {
@@ -7069,9 +7287,12 @@ static void cb_clear_swap_handles(void) {
         g_cb_skate_fb_logged[si] = 0;
         g_cb_skate_fb_lift_logged[si] = 0;
         g_cb_skate_bounds_logged[si] = 0;
+        g_cb_skate_mesh_logged[si] = 0;
+        g_cb_board_pos_logged[si] = 0;
         g_cb_skate_lift_prev_lfh[si] = -99.0f;
         g_cb_bmx_elbow_logged[si] = 0;
     }
+    g_cb_skate_rechk_done = 0;
     for (int i = 0; i < g_cb_own_rend_count; i++) {
         if (s_gchandle_free && g_cb_own_rend_gcs[i]) {
             s_gchandle_free(g_cb_own_rend_gcs[i]);
