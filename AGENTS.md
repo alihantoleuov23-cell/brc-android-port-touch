@@ -324,5 +324,83 @@
   - Replaced broken `sk_up` guard in `[SKATE_LIFT]` with mesh-axis-agnostic `foot->toe` flatness check (`d_ft_ay < 0.72f`, `t_h` near floor), saved `g_cb_orig_skate_fh[2]` as fallback (`src=bounds` / `src=fh_fb` / `src=fail`), and always logs `[SKATE_LIFT]`.
   - Added `cb_smoothstep()` and replaced all hard step cliffs in `cb_apply_one_bmx_elbow_tuck()` with smooth C1-continuous weights (`w_du`, `w_ext`, `w_plen`, `w_q`, `w_bar`; max `~60 deg`, `0.72f`), keeping `wd=0.0000` and logging `w=(%.2f,%.2f)` in `[BMX_STATE]`.
 
+## Master Handoff Summary (2026-12-20 — Read This First)
+
+This section consolidates everything completed through commit **`3492259`** so the next AI can continue safely without breaking working fixes or repeating solved investigations.
+
+### 1. Commit Timeline (All Applied & Pushed on `main`)
+- **`b833e97` / `96a860f`**: Fixed universal origin/pelvis-stuck `jetpack` / detached boost VFX fallback (`jlen < 0.04f || low_stuck`), logged `sc=%.3f` in `[CB_SWAP]`, guarded low `boostPos`, documented standing Red scaling rule.
+- **`cead709`**: Added separate toggle to hide only spiky boost burst flames (`boostEffect`/`boostBlueEffect`), kept trail line toggle, tightened `bpos_fix` back offset (`0.17 -> 0.12`), logged VFX quaternions.
+- **`77bdc41`**: **Fixed invisible BMX / Inline Skates / Special Skateboard / VFX** by snapshotting the custom skin prefab's own authored renderers (`g_cb_own_rends[]`) BEFORE `InitMoveStyleProps()`/`InitVFX()` attach 32 prop/VFX renderers under `g_custom_prefab_go`.
+- **`b71ef20`**: Fixed `apply_player_movestyle()` skipping `SetMoveStyle(4, 1, 1, 1)` for special skateboard (`movestyle=4`); added `[SPEC_SKATE_DIAG]`, recursive case-insensitive `skateOffsetL/R` lookup, `[SKATE_DIAG]`, and richer `[BMX_RIG]` diagnostics.
+- **`2f1c32d`**: Sampled vanilla `g_cb_orig_cv`'s `jetpack -> boostPos` relative offset and rotation (`[CB_JP_ORIG]`) and aligned `boostPos` world rotation to `cv_rot * g_cb_orig_jp_rel_rot`.
+- **`2e91bce`**: Added universal `skateOffset` basis fallback (`[SKATE_ORIG]`, `[SKATE_FB]`) for rigs without `skateOffsetL/R` (e.g. Mixamo); sampled/restored vanilla `orig_cv` `localRotation` for `boost`/`boostEffect`/`boostBlueEffect` (`[CB_JP_CHILD]`); added `apply_cb_bmx_elbow_tuck()` (`[BMX_ELBOW]`).
+- **`b4ddfcd`**: Resolved `Renderer.get_bounds` (`cb_go_get_min_max_y`) and `CharacterVisual` `handIKActiveL`/`handIKActiveR`/`feetIK`; compensated inline skate `localScale` by `o_ws / parent_lossyScale` (restores `1.0x` skate size without shrinking character); applied vanilla `o_skate` relative offset and one-shot `[SKATE_LIFT]`; gated BMX elbow tuck on `handIKActive` & `bar_d <= 0.85m`; added throttled `[BMX_STATE]` probe (max 12 snapshots).
+- **`3492259`** *(HEAD — awaiting first CI APK + on-device test)*:
+  - Fixed `[SKATE_LIFT]` upright guard (replaced broken `vec3_dot(sk_up, cv_up) > 0.88f` with mesh-axis-agnostic `foot -> toe` flatness check `d_ft_ay < 0.72f` + toe height `t_h` near floor; saved `g_cb_orig_skate_fh[2]` fallback `src=fh_fb`; always logs `[SKATE_LIFT]`).
+  - Replaced all hard step-function cliffs in `cb_apply_one_bmx_elbow_tuck()` with C1-continuous `cb_smoothstep()` weights (`w_du`, `w_ext`, `w_plen`, `w_q`, `w_bar`, `0.72f`, max `~60 deg`), keeping `wd=0.0000` and logging `w=(%.2f,%.2f)` in `[BMX_STATE]`.
+
+### 2. Confirmed FIXED on Device — DO NOT REGRESS
+- **60 FPS performance**: Confirmed steady `16.7ms` (max `21–24ms`) in `brc-diag-20261220-094742.log` and later runs. Do NOT add heavy per-frame IL2CPP scans or unbounded logging in `LateUpdate`.
+- **Prop & VFX visibility (`own_r=1` snapshot, `77bdc41`)**: BMX, inline skates, and VFX all render properly (`rlen=1 custom_mats=1`). Never let `apply_outfit_and_mats_to_inst()` iterate all child renderers of `g_custom_prefab_go` after `InitMoveStyleProps()`/`InitVFX()` run, and never disable `is_vfx_renderer(r)`.
+- **Boost burst flame orientation & toggles (`[CB_JP_ORIG]` + `[CB_JP_CHILD]`, `2e91bce`)**: Confirmed fixed on device (`10-44-19`). Both user toggles work (`skin_hide_boost_vfx` hides all, `skin_hide_boost_burst` hides only flame cones/bursts; user currently uses `offY=0.10, offZ=0.00, hide_burst=1`). **Do NOT touch `cb_setup_jetpack_and_vfx()` or `apply_cb_jetpack_back_offset()` unless a new log proves a regression.**
+- **Inline skate orientation (`[SKATE_ORIG]`, `[SKATE_FB]`, `2e91bce`)**: Confirmed fixed on device (`10-43-57`, `11-04-52`).
+- **Inline skate scale (`o_ws / parent_lossyScale`, `b4ddfcd`)**: Confirmed fixed on device (`lsc=(0.845,0.845,0.845)` on `mixamoyuya`'s `1.184x` rig -> skates render at exact vanilla `1.00x`, mid-air `11-04-52` looks right).
+- **Android shader compatibility (`clone_mat_android_ex`)**: Keep `old_mat` verbatim only when shader matches BRC's supported `sh_ambient`/`sh_cutoff`; otherwise clone to Android-supported `Reptile/Ambient Character` / cutout shader so CrewBoom skins lacking Vulkan/GLES3 (`platform 18`) blobs never turn magenta.
+- **Crash guard (`is_field_unity_obj_ref`)**: `CharacterVisual.moveStyleProps` is NOT a `UnityEngine.Object` — always guard before invoking `Component` methods on reflected fields.
+
+### 3. Critical Technical Facts & Non-Negotiable Rules
+1. **DO NOT SHRINK custom characters**: Never disable/remove `auto_match_custom_scale_to_cv()`. BRC animations/IK/grinds/props target vanilla **Red** (`ch=3`, `cv_h ≈ 1.492m`). Smaller skins (e.g. `mixamoyuya`, `cust_h ≈ 1.261m`) are intentionally scaled up (`~1.184x`). Compensate **props** (like inline skates `o_ws / pws`), NOT the character.
+2. **All fixes MUST be universal for ALL CrewBoom skins**: Never add per-skin name checks, hardcoded bone offsets for `mixamoyuya`, or skin-specific hacks.
+3. **BRC `skateLeft(Clone)` / `skateRight(Clone)` mesh axes**:
+   - Local **`+Z`** points **UP** (`wfwd.y = 0.90`).
+   - Local **`+Y`** is **HORIZONTAL** (`wup.y = 0.00`).
+   - Vanilla `orig_cv` `skate` relative quaternion is `(-0.500, 0.500, 0.500, 0.500)`.
+   - Never assume `quat_rotate_vec3(skate_rot, {0,1,0})` is world up! That exact bug prevented `[SKATE_LIFT]` from firing in `b4ddfcd`.
+4. **Why inline skates sank on `mixamoyuya`**:
+   - Vanilla Red has chunky boots (`o_fh = footl.y - cv.y = 0.150m`).
+   - `mixamoyuya` has flat dress shoes (`f_h = footl.y - cv.y = 0.077m`, `toesl.y == cv.y`).
+   - The **`0.073m` delta** exactly matched the buried green wheels in screenshots `11-04-48`, `11-04-58`, `11-06-51` vs Red `11-06-31`, `11-06-55`.
+   - Note: when standing flat, `d_ft = toes - foot` has `fabsf(d_ft.y / len) ≈ 0.55` on `mixamoyuya`, so do NOT tighten `d_ft_ay < 0.72f` below `~0.60f` or flat shoes will stop triggering lift.
+5. **Why `cb_apply_one_bmx_elbow_tuck()` looked unnatural in `b4ddfcd`**:
+   - `[BMX_STATE]` proved `ik=1/1` and `wd=0.0000` (wrist never moved!), **but** hard cliffs at `dot_up == -0.55f` (`duL=-0.51 -> +28.1°` vs `duR=-0.56 -> 0.0°`) and `plen < 0.03f` / `d_sw > 0.94*(l1+l2)` caused single-frame `28–63°` snaps and L/R flip-flopping during pedaling (`anim=1349952704`).
+   - `3492259` fixes this with `cb_smoothstep()` weights (`w_du`, `w_ext`, `w_plen`, `w_q`, `w_bar`). If BMX still looks off visually after `3492259`, **ask for BMX screenshots (idle + riding/pedaling)** and inspect `w=(...,...)`, `sw=(...,...)`, `duL/R`, and `h_vs_head` in `[BMX_STATE]` before changing anything.
+   - Rotating `upper_tf` around `chord = normalize(W - S)` and restoring `H_rot` on `hand_tf` guarantees `wd = 0.0000` (wrist locked to handlebar grips). Keep that invariant.
+6. **`UnityBounds` / `Renderer.get_bounds` layout**: `typedef struct { Vec3 center; Vec3 extents; } UnityBounds;` (24 bytes), read at boxed object offset `+0x10` on il2cpp arm64.
+7. **Always keep `cb_clear_swap_handles()` in sync** whenever adding any new `g_cb_*` state variable so toggling skins off/on or switching characters resets cleanly.
+8. **Avoid `SKATE_ORIG` false-missing assumptions**: When re-applying a skin while `orig_cv` is already deactivated, `o_skate` can be `0x0` in `[SKATE_ORIG]` (defaults cleanly to `o_ws=(1,1,1)` and `o_fh` may be `0.0f` — `src=bounds` still handles lift independently).
+9. **Local workspace & CI rules**:
+   - Build output APKs live ONLY in **GitHub Actions Artifacts** (`BRC-Android-TouchOverlay`), not Releases.
+   - CI clang command: `aarch64-linux-android24-clang -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra tools/brc-overlay/jni/brc_overlay.c tools/brc-overlay/jni/cbb_convert.c -ldl -lm -Wl,--no-undefined` (NO `-llog`).
+   - Always test C changes locally with `gcc -Wall -Wextra -Werror -std=gnu11 -fsyntax-only` (0 warnings).
+   - Deliver changes to the repo owner as ONE standalone, idempotent Termux `python3` heredoc script (verify Run 1 = `OK`, Run 2 = `SKIP`), followed by `git add`/`commit`/`push`. Never re-send scripts already committed. Respond concisely in Russian.
+
+### 4. Immediate Next Steps (After `3492259` CI APK Is Tested on Device)
+User needs to record a short `REC` log + screenshots covering all 3 items:
+1. **Inline skates (`movestyle=3`)**: standing (side + back) and mid-air jump.
+   - Verify `[SKATE_LIFT]` appears for BOTH `L` and `R`!
+   - Check `src=` (`bounds` preferred; `fh_fb` means `Renderer.get_bounds` failed or was outside `(0.05, 0.65)`), `min_y`, `max_y`, `cv_y`, `toes_y`, `sink`, `lift`, `lpos`.
+   - Expected lift on `mixamoyuya`: `~0.06–0.08m`, placing green wheels cleanly ON TOP of floor tiles like vanilla Red (`11-06-31`, `11-06-55`).
+   - If `bounds` returns `lift=0.000` while wheels still visibly sink, compare `min_y` vs `cv_y` vs `toes_y` — possibly `init_lp` or mesh local bounding box includes something unexpected, or `o_fh - f_h` (`~0.073m`) can cross-check it.
+2. **BMX (`movestyle=1`)**: normal riding/pedaling (`anim=1349952704`) + standing idle + screenshot(s).
+   - Verify in `[BMX_STATE]` that `w=(...,...)` and `sw=(...,...)` transition smoothly with no sudden `0 -> 60°` L/R spikes and `wd=(0.0000,0.0000)`.
+   - If the rider STILL looks unnatural on BMX **with smooth `sw`**, compare a screenshot vs vanilla Red BMX — likely the underlying cause is native `CharacterVisual` IK shoulder/torso posture on a scaled `1.184x` Mixamo rig (NOT elbow swivel), or `hint` direction (`cv_out=0.30, cv_up=-0.88, cv_fwd=-0.36`) pulling elbows too far in/back, or `swiv` over-tucking (`0.72f` -> try softer `0.45f–0.55f` or disabling tuck altogether if `sw=0` actually looks better!).
+3. **Special skateboard (`movestyle=4`)**: still UNTESTED in `110829.log` / `111144.log`!
+   - Inspect `[SPEC_SKATE_DIAG]` if it is still invisible: check `SetMoveStyle(4,1,1,1)` invocation, `activeSelf`/`activeInHierarchy`, `parent`, `rlen`, renderer `enabled`, `lpos`/`lscale`/`wpos` on `skate`/`board`/`special`/`hover` fields.
+
+### 5. Diagnostic Log Tags Cheat Sheet
+- `[CB_SWAP] OK ... sc=%.3f own_r=%d` — swap succeeded, applied character scale, authored renderer count.
+- `[MAT] outfit=... rlen=... custom_mats=...` — should show `rlen=1` (own renderers only, not 33!).
+- `[CB_JP_ORIG]` / `[CB_JP_CHILD]` / `[CB_JP_SYNC]` — vanilla `boostPos` offset/rot, child flame rotations, live sync.
+- `[SKATE_DIAG]` — `offL`/`offR` lookup, children, bone IDs `5,6,19,20`.
+- `[SKATE_ORIG]` — vanilla Red reference `d_cv`, `rel_q`, `o_lpos`, `o_ws`, `o_fh`.
+- `[SKATE_FB]` — fallback applied `lrot`, `lsc`, `pws`, `o_ws`, `wfwd`, `wup`.
+- `[SKATE_LIFT]` — ground-clearance lift `src`, `f_h`, `o_fh`, `t_h`, `d_fty`, `min_y`, `max_y`, `cv_y`, `sink`, `lift`, `lpos`, `init`.
+- `[BMX_ELBOW]` — one-shot first tuck per side (`dot_up`, `applied`, `w_drift`).
+- `[BMX_STATE]` — throttled snapshots (max 12): `anim`, `ik=L/R/F`, `bar_d`, `h_vs_head`, `duL/R`, `w=(L,R)`, `sw=(L,R)`, `wd=(L,R)`.
+- `[SPEC_SKATE_DIAG]` — special skateboard (`movestyle=4`) player flags, props, renderers, hierarchy.
+
+---
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
