@@ -6892,21 +6892,19 @@ static void cb_cache_bmx_bars_tf(void) {
     if (is_unity_obj_alive(tf)) g_cb_bmx_bars_tf = tf;
 }
 
-static float cb_smoothstep(float e0, float e1, float x) {
-    float denom = e1 - e0;
-    if (fabsf(denom) < 1e-6f) return (x >= e1) ? 1.0f : 0.0f;
-    float t = (x - e0) / denom;
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
-    return t * t * (3.0f - 2.0f * t);
-}
-
+/* [PATCH:bmx-restore-native-ik] */
+/* Restore pure native CharacterVisual BMX IK (matching pre-2e91bce / PC CrewBoom).
+   Elbow swivel overrides added in 2e91bce/b4ddfcd/3492259 caused inward pinning
+   and 0<->60 deg snaps during pedaling. Keep read-only diagnostics only. */
 static int cb_apply_one_bmx_elbow_tuck(int side, void* upper_tf, void* lower_tf, void* hand_tf,
                                        Vec3 cv_fwd, Vec3 cv_up, Vec3 cv_right,
                                        int ik_active, int have_bars, Vec3 bars_pos,
                                        float* out_du_before, float* out_du_after,
                                        float* out_swiv_deg, float* out_drift, float* out_bar_d,
                                        float* out_weight) {
+    (void)cv_fwd;
+    (void)cv_right;
+    (void)ik_active;
     if (out_du_before) *out_du_before = 9.0f;
     if (out_du_after) *out_du_after = 9.0f;
     if (out_swiv_deg) *out_swiv_deg = 0.0f;
@@ -6914,14 +6912,11 @@ static int cb_apply_one_bmx_elbow_tuck(int side, void* upper_tf, void* lower_tf,
     if (out_bar_d) *out_bar_d = -1.0f;
     if (out_weight) *out_weight = 0.0f;
     if (!is_unity_obj_alive(upper_tf) || !is_unity_obj_alive(lower_tf) || !is_unity_obj_alive(hand_tf)) return 0;
-    if (!g_m_tf_get_pos || !g_m_tf_get_rot || !g_m_tf_set_rot) return 0;
+    if (!g_m_tf_get_pos) return 0;
     Vec3 S, E, W;
-    Quat S_rot, H_rot;
     if (!tf_get_vec3(g_m_tf_get_pos, upper_tf, &S) ||
         !tf_get_vec3(g_m_tf_get_pos, lower_tf, &E) ||
-        !tf_get_vec3(g_m_tf_get_pos, hand_tf, &W) ||
-        !tf_get_quat(g_m_tf_get_rot, upper_tf, &S_rot) ||
-        !tf_get_quat(g_m_tf_get_rot, hand_tf, &H_rot)) return 0;
+        !tf_get_vec3(g_m_tf_get_pos, hand_tf, &W)) return 0;
     float bar_d = have_bars ? vec3_len(vec3_sub(W, bars_pos)) : -1.0f;
     if (out_bar_d) *out_bar_d = bar_d;
     Vec3 sw = vec3_sub(W, S);
@@ -6934,60 +6929,15 @@ static int cb_apply_one_bmx_elbow_tuck(int side, void* upper_tf, void* lower_tf,
     Vec3 p = vec3_sub(se, vec3_scale(chord, vec3_dot(se, chord)));
     float plen = vec3_len(p);
     if (!isfinite(plen) || plen < 0.01f) return 0;
-    Vec3 p_dir = vec3_scale(p, 1.0f / plen);
-    float dot_up = vec3_dot(p_dir, cv_up);
+    float dot_up = vec3_dot(vec3_scale(p, 1.0f / plen), cv_up);
     if (out_du_before) *out_du_before = dot_up;
     if (out_du_after) *out_du_after = dot_up;
-    /* Never swivel a free arm (one-handed pose/turn/trick) */
-    if (!ik_active) return 0;
-    Vec3 cv_out = side == 0 ? vec3_scale(cv_right, -1.0f) : cv_right;
-    Vec3 hint = vec3_norm(vec3_add(vec3_add(vec3_scale(cv_out, 0.30f), vec3_scale(cv_up, -0.88f)),
-                                   vec3_scale(cv_fwd, -0.36f)));
-    Vec3 q = vec3_sub(hint, vec3_scale(chord, vec3_dot(hint, chord)));
-    float qlen = vec3_len(q);
-    if (!isfinite(qlen) || qlen < 0.02f) return 0;
-    /* Smooth C1-continuous blending avoids hard snapping/flip-flopping during pedaling */
-    float w_du   = cb_smoothstep(-0.75f, -0.30f, dot_up);
-    float w_ext  = cb_smoothstep(0.96f, 0.86f, d_sw / (l1 + l2));
-    float w_plen = cb_smoothstep(0.025f, 0.075f, plen);
-    float w_q    = cb_smoothstep(0.05f, 0.15f, qlen);
-    float w_bar  = have_bars ? cb_smoothstep(0.92f, 0.72f, bar_d) : 1.0f;
-    float weight = w_du * w_ext * w_plen * w_q * w_bar;
-    if (out_weight) *out_weight = weight;
-    if (weight < 0.005f) return 0;
-    Vec3 q_dir = vec3_scale(q, 1.0f / qlen);
-    float cos_a = vec3_dot(p_dir, q_dir);
-    if (cos_a < -1.0f) cos_a = -1.0f;
-    if (cos_a > 1.0f) cos_a = 1.0f;
-    float sin_a = vec3_dot(vec3_cross(p_dir, q_dir), chord);
-    float ang = atan2f(sin_a, cos_a);
-    float swiv = ang * 0.72f * weight;
-    const float max_swiv = 1.05f; /* ~60 deg */
-    if (swiv > max_swiv) swiv = max_swiv;
-    if (swiv < -max_swiv) swiv = -max_swiv;
-    Quat q_sw = quat_axis_angle(chord, swiv);
-    Quat S_new = quat_mul(q_sw, S_rot);
-    if (!isfinite(S_new.x) || !isfinite(S_new.y) || !isfinite(S_new.z) || !isfinite(S_new.w)) return 0;
-    void* sa[1] = { &S_new }; void* es = NULL;
-    s_runtime_invoke(g_m_tf_set_rot, upper_tf, sa, &es);
-    void* ha[1] = { &H_rot }; void* eh = NULL;
-    s_runtime_invoke(g_m_tf_set_rot, hand_tf, ha, &eh);
-    Vec3 E_after = E, W_after = W;
-    tf_get_vec3(g_m_tf_get_pos, lower_tf, &E_after);
-    tf_get_vec3(g_m_tf_get_pos, hand_tf, &W_after);
-    Vec3 se_a = vec3_sub(E_after, S);
-    Vec3 p_a = vec3_sub(se_a, vec3_scale(chord, vec3_dot(se_a, chord)));
-    float dot_up_a = (vec3_len(p_a) > 0.02f) ? vec3_dot(vec3_norm(p_a), cv_up) : dot_up;
-    float drift = vec3_len(vec3_sub(W_after, W));
-    if (out_du_after) *out_du_after = dot_up_a;
-    if (out_swiv_deg) *out_swiv_deg = swiv * 57.29578f;
-    if (out_drift) *out_drift = drift;
     if (!g_cb_bmx_elbow_logged[side]) {
         g_cb_bmx_elbow_logged[side] = 1;
-        diag_log("BMX_ELBOW", "%s dot_up=%.2f->%.2f ang=%.1fdeg applied=%.1fdeg l1=%.3f l2=%.3f d_sw=%.3f bar_d=%.3f w_drift=%.4f",
-                 side == 0 ? "L" : "R", dot_up, dot_up_a, ang * 57.29578f, swiv * 57.29578f, l1, l2, d_sw, bar_d, drift);
+        diag_log("BMX_ELBOW", "%s native_ik_only dot_up=%.2f l1=%.3f l2=%.3f d_sw=%.3f bar_d=%.3f",
+                 side == 0 ? "L" : "R", dot_up, l1, l2, d_sw, bar_d);
     }
-    return 1;
+    return 0;
 }
 
 static void apply_cb_bmx_elbow_tuck(void) {
