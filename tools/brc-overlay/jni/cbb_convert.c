@@ -370,6 +370,7 @@ static void json_esc(FILE* fp,const char* s){
  fputc('"',fp);
 }
 
+/* [PATCH:cbb-voices-graffiti] */
 typedef struct{
  int has_stream;
  char id[64];
@@ -377,6 +378,9 @@ typedef struct{
  int32_t unlock_type;
  int32_t default_movestyle;
  int32_t idle_dance;
+ int has_graf;
+ char graf_title[128];
+ char graf_author[128];
 }StreamFooterInfo;
 
 static int rd_cs_str(const uint8_t* f,size_t end,size_t* p,char* out,size_t cap){
@@ -414,11 +418,9 @@ static void parse_stream_footer(const uint8_t* f,size_t fl,StreamFooterInfo* si)
  p+=8u;
  if(rd_cs_str(f,end,&p,si->name,sizeof(si->name))!=0)return;
  if(p+1u>end)return;
- /* uint8_t has_graf = f[p++]; */
- p+=1u;
- char tmp[128];
- if(rd_cs_str(f,end,&p,tmp,sizeof(tmp))!=0)return; /* grafTitle */
- if(rd_cs_str(f,end,&p,tmp,sizeof(tmp))!=0)return; /* grafAuthor */
+ si->has_graf=(f[p++]!=0u)?1:0;
+ if(rd_cs_str(f,end,&p,si->graf_title,sizeof(si->graf_title))!=0)return;
+ if(rd_cs_str(f,end,&p,si->graf_author,sizeof(si->graf_author))!=0)return;
  if(p+4u>end)return;
  si->idle_dance=rdi32l(f+p);p+=4u;
  si->has_stream=1;
@@ -695,6 +697,8 @@ static int cab_rebuild_for_android(const uint8_t* orig_d,size_t orig_sz,const Ca
 #define CB_MAX_OUTFITS 4
 #define CB_MAX_RENDS 64
 #define CB_MAX_MATS_PER_REND 16
+#define CB_VOICE_SLOTS 7
+#define CB_MAX_VOICE_CLIPS 16
 
 typedef struct{
  int64_t pid;
@@ -746,6 +750,10 @@ typedef struct{
  int renderer_count;
  CbOutfit outfits[CB_MAX_OUTFITS];
  int outfit_count;
+ char graf_mat_key[256]; char graf_tex_key[256];
+ char graf_title[128]; char graf_artist[128];
+ char voice_keys[CB_VOICE_SLOTS][CB_MAX_VOICE_CLIPS][128];
+ int voice_counts[CB_VOICE_SLOTS];
 }CbDef;
 
 typedef struct{
@@ -836,6 +844,55 @@ static void inspect_material_obj(const uint8_t* o,uint32_t oz,char* out_name,siz
  }
 }
 
+static int64_t find_material_maintex_pid(const uint8_t* o,uint32_t oz){
+ size_t op=0;
+ if(rd_unity_str(o,oz,&op,NULL,0)!=0)return 0;
+ if(op+12u>oz)return 0;
+ op+=12u; /* PPtr<Shader> */
+ for(int kwv=0;kwv<2&&op+4u<=oz;kwv++){
+  uint32_t kc=rd32l(o+op);if(kc>256u)return 0;
+  op+=4u;
+  for(uint32_t i=0;i<kc;i++){if(rd_unity_str(o,oz,&op,NULL,0)!=0)return 0;}
+ }
+ if(op+12u>oz)return 0;
+ op+=12u;
+ if(op+4u<=oz){
+  uint32_t tc=rd32l(o+op);op+=4u;
+  if(tc>64u)return 0;
+  for(uint32_t i=0;i<tc;i++){if(rd_unity_str(o,oz,&op,NULL,0)!=0||rd_unity_str(o,oz,&op,NULL,0)!=0)return 0;}
+ }
+ if(op+4u<=oz){
+  uint32_t dc=rd32l(o+op);op+=4u;
+  if(dc>64u)return 0;
+  for(uint32_t i=0;i<dc;i++){if(rd_unity_str(o,oz,&op,NULL,0)!=0)return 0;}
+ }
+ if(op+4u<=oz){
+  uint32_t tec=rd32l(o+op);op+=4u;
+  if(tec>128u)return 0;
+  for(uint32_t i=0;i<tec;i++){
+   char tn[64]="";
+   if(rd_unity_str(o,oz,&op,tn,sizeof(tn))!=0||op+28u>oz)return 0;
+   int32_t tfid=rdi32l(o+op);
+   int64_t tpid=rdi64l(o+op+4u);
+   op+=28u;
+   if(tfid==0&&tpid!=0&&strcmp(tn,"_MainTex")==0)return tpid;
+  }
+ }
+ return 0;
+}
+static int add_container_extra(ContainerExtra** out_extras,int* out_extra_cnt,CabObj* objs,int32_t oc,int64_t pid,const char* key){
+ int oi=find_obj_idx(objs,oc,pid);
+ if(oi<0||!key||!key[0])return 0;
+ if(objs[oi].container_key)return 1;
+ ContainerExtra* ne=realloc(*out_extras,(size_t)(*out_extra_cnt+1)*sizeof(ContainerExtra));
+ if(!ne)return 0;
+ *out_extras=ne;
+ ne[*out_extra_cnt].pid=pid;
+ snprintf(ne[*out_extra_cnt].key,sizeof(ne[*out_extra_cnt].key),"%s",key);
+ (*out_extra_cnt)++;
+ objs[oi].container_key=strdup(key);
+ return 1;
+}
 static int is_valid_outfit_obj(
   const uint8_t* d, size_t df, const CabEnt* ents, int32_t oc, CabObj* objs, int64_t opid){
  int oi=find_obj_idx(objs,oc,opid);
@@ -906,13 +963,75 @@ static int try_parse_chardef_body(
  }
  size_t o_off=p;p+=(size_t)ocnt*12u;
  if(p+12u<=obz){
+  int32_t gfid=rdi32l(obj+p);
+  int64_t gpid=rdi64l(obj+p+4u);
   p+=12u;
-  if(rd_unity_str(obj,obz,&p,NULL,0)==0&&rd_unity_str(obj,obz,&p,NULL,0)==0){
+  char gtitle[128]="",gartist[128]="";
+  if(rd_unity_str(obj,obz,&p,gtitle,sizeof(gtitle))==0&&rd_unity_str(obj,obz,&p,gartist,sizeof(gartist))==0){
+   if(gtitle[0])snprintf(cb->graf_title,sizeof(cb->graf_title),"%s",gtitle);
+   if(gartist[0])snprintf(cb->graf_artist,sizeof(cb->graf_artist),"%s",gartist);
+   if(gfid==0&&gpid!=0){
+    int gi=find_obj_idx(objs,oc,gpid);
+    if(gi>=0&&objs[gi].cid==21){
+     char gkey[256];
+     if(objs[gi].container_key)snprintf(gkey,sizeof(gkey),"%s",objs[gi].container_key);
+     else{
+      snprintf(gkey,sizeof(gkey),"__brc_graf/graffiti.mat");
+      add_container_extra(out_extras,out_extra_cnt,objs,oc,gpid,gkey);
+     }
+     snprintf(cb->graf_mat_key,sizeof(cb->graf_mat_key),"%s",gkey);
+     int64_t tpid=find_material_maintex_pid(d+df+ents[gi].obs,ents[gi].obz);
+     if(tpid!=0){
+      int ti=find_obj_idx(objs,oc,tpid);
+      if(ti>=0&&objs[ti].cid==28){
+       char tkey[256];
+       if(objs[ti].container_key)snprintf(tkey,sizeof(tkey),"%s",objs[ti].container_key);
+       else{
+        snprintf(tkey,sizeof(tkey),"__brc_graf/graffiti.tex");
+        add_container_extra(out_extras,out_extra_cnt,objs,oc,tpid,tkey);
+       }
+       snprintf(cb->graf_tex_key,sizeof(cb->graf_tex_key),"%s",tkey);
+      }
+     }
+    }else if(gi>=0&&objs[gi].cid==28){
+     char tkey[256];
+     if(objs[gi].container_key)snprintf(tkey,sizeof(tkey),"%s",objs[gi].container_key);
+     else{
+      snprintf(tkey,sizeof(tkey),"__brc_graf/graffiti.tex");
+      add_container_extra(out_extras,out_extra_cnt,objs,oc,gpid,tkey);
+     }
+     snprintf(cb->graf_tex_key,sizeof(cb->graf_tex_key),"%s",tkey);
+    }
+   }
+   static const char* const v_slot_names[CB_VOICE_SLOTS]={"die","diefall","talk","boosttrick","combo","gethit","jump"};
    int v_ok=1;
-   for(int v=0;v<7;v++){
+   for(int v=0;v<CB_VOICE_SLOTS;v++){
     if(p+4u>obz){v_ok=0;break;}
     uint32_t vc=rd32l(obj+p);p+=4u;
     if(vc>256u||p+(size_t)vc*12u>obz){v_ok=0;break;}
+    int saved=0;
+    for(uint32_t k=0;k<vc;k++){
+     int32_t vfid=rdi32l(obj+p+(size_t)k*12u);
+     int64_t vpid=rdi64l(obj+p+(size_t)k*12u+4u);
+     if(vfid==0&&vpid!=0&&saved<CB_MAX_VOICE_CLIPS){
+      int vi=find_obj_idx(objs,oc,vpid);
+      if(vi>=0&&objs[vi].cid==83){
+       char vkey[128];
+       if(objs[vi].container_key){
+        snprintf(vkey,sizeof(vkey),"%s",objs[vi].container_key);
+       }else{
+        char vsn[48];
+        sanitize_name(objs[vi].name[0]?objs[vi].name:"clip",vsn,sizeof(vsn));
+        for(char* c=vsn;*c;c++)*c=(char)tolower((unsigned char)*c);
+        snprintf(vkey,sizeof(vkey),"__brc_voice/%s_%d_%s.clip",v_slot_names[v],saved,vsn);
+        add_container_extra(out_extras,out_extra_cnt,objs,oc,vpid,vkey);
+       }
+       snprintf(cb->voice_keys[v][saved],sizeof(cb->voice_keys[v][saved]),"%s",vkey);
+       saved++;
+      }
+     }
+    }
+    cb->voice_counts[v]=saved;
     p+=(size_t)vc*12u;
    }
    if(v_ok&&p+8u<=obz){
@@ -1022,6 +1141,8 @@ static void parse_crewboom_cab(
   }else if(ents[i].cid==43&&obz>4u){
    size_t tp=0;rd_unity_str(obj,obz,&tp,objs[i].name,sizeof(objs[i].name));
    if(objs[i].name[0])sl_add(ms,objs[i].name);
+  }else if((ents[i].cid==83||ents[i].cid==28)&&obz>4u){
+   size_t tp=0;rd_unity_str(obj,obz,&tp,objs[i].name,sizeof(objs[i].name));
   }
  }
  /* Resolve renderer GameObject names + scan AssetBundle m_Container */
@@ -1186,6 +1307,8 @@ static void parse_crewboom_cab(
   if(!cb->guid[0]&&sfi->id[0])snprintf(cb->guid,sizeof(cb->guid),"%s",sfi->id);
   if(cb->default_ms<0&&sfi->default_movestyle>=0)cb->default_ms=sfi->default_movestyle;
   if(cb->bounce_anim<0&&sfi->idle_dance>=0)cb->bounce_anim=sfi->idle_dance;
+  if(!cb->graf_title[0]&&sfi->graf_title[0])snprintf(cb->graf_title,sizeof(cb->graf_title),"%s",sfi->graf_title);
+  if(!cb->graf_artist[0]&&sfi->graf_author[0])snprintf(cb->graf_artist,sizeof(cb->graf_artist),"%s",sfi->graf_author);
  }
 
  for(int32_t i=0;i<oc;i++)if(objs[i].container_key)free(objs[i].container_key);
@@ -1403,7 +1526,7 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
  char mfp[1024];snprintf(mfp,sizeof(mfp),"%s/skin_manifest.json",out_dir);
  FILE* mf=fopen(mfp,"w");
  if(mf){
-  fprintf(mf,"{\n  \"manifestVer\": 2,\n  \"name\": ");json_esc(mf,st);
+  fprintf(mf,"{\n  \"manifestVer\": 3,\n  \"name\": ");json_esc(mf,st);
   fprintf(mf,",\n  \"characterName\": ");json_esc(mf,char_disp);
   fprintf(mf,",\n  \"id\": ");json_esc(mf,guid_str);
   fprintf(mf,",\n  \"freestyleAnim\": %d",cb->freestyle_anim);
@@ -1443,9 +1566,29 @@ int brc_convert_cbb_file(const char* in_path,const char* out_dir,char* err_buf,i
   fprintf(mf,"],\n  \"primaryPrefab\": ");json_esc(mf,ppf);
   fprintf(mf,",\n  \"primaryMesh\": ");json_esc(mf,pms);
   fprintf(mf,",\n  \"primaryTexture\": ");json_esc(mf,ptx);
+  fprintf(mf,",\n  \"graffiti\": {\"asset\": ");json_esc(mf,cb->graf_mat_key);
+  fprintf(mf,", \"texAsset\": ");json_esc(mf,cb->graf_tex_key);
+  fprintf(mf,", \"title\": ");json_esc(mf,cb->graf_title);
+  fprintf(mf,", \"artist\": ");json_esc(mf,cb->graf_artist);
+  fputs("}",mf);
+  {
+   static const char* const vjk[CB_VOICE_SLOTS]={"die","dieFall","talk","boostTrick","combo","getHit","jump"};
+   fputs(",\n  \"voices\": {",mf);
+   for(int v=0;v<CB_VOICE_SLOTS;v++){
+    if(v)fputs(", ",mf);
+    fprintf(mf,"\"%s\": [",vjk[v]);
+    for(int k=0;k<cb->voice_counts[v];k++){
+     if(k)fputs(", ",mf);
+     json_esc(mf,cb->voice_keys[v][k]);
+    }
+    fputs("]",mf);
+   }
+   fputs("}",mf);
+  }
   fprintf(mf,"\n}\n");fclose(mf);
  }
- cbb_log("convert done: out=%s ppf='%s' outfits=%d rends=%d tex=%d/%d pf=%zu ms=%zu",obp,ppf,cb->outfit_count,cb->renderer_count,tex_ok,tex_fail,pf.count,ms.count);
+ {int vtot=0;for(int v=0;v<CB_VOICE_SLOTS;v++)vtot+=cb->voice_counts[v];
+  cbb_log("convert done: out=%s ppf='%s' outfits=%d rends=%d tex=%d/%d pf=%zu ms=%zu graf='%s'/'%s' voices=%d",obp,ppf,cb->outfit_count,cb->renderer_count,tex_ok,tex_fail,pf.count,ms.count,cb->graf_mat_key,cb->graf_tex_key,vtot);}
  free(cb);sl_free(&pf);sl_free(&ms);sl_free(&tx);sl_free(&ar);return 0;
 }
 
