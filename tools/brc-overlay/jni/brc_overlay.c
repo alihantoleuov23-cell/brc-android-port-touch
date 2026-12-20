@@ -5382,6 +5382,11 @@ static void cb_log_jp_children_rec(void* tf, int depth, int* budget) {
 
 /* Re-enables origin-stuck jetpack / boost VFX offset & visibility inside CB_SWAP
    for any CrewBoom skin WITHOUT ever moving a Humanoid skeleton bone. */
+static int g_cb_orig_jp_valid = 0;
+static int g_cb_jp_use_orig_off = 0;
+static Vec3 g_cb_orig_jp_rel_off = { 0.0f, 0.0f, 0.0f };
+static Quat g_cb_orig_jp_rel_rot = { 0.0f, 0.0f, 0.0f, 1.0f };
+
 static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void* model_tf, void* new_anim, float rig_scale) {
     g_cb_jp_move_tf = NULL;
     g_cb_jp_back_tf = NULL;
@@ -5389,6 +5394,10 @@ static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void
     g_cb_jp_base_up = 0.0f;
     g_cb_jp_base_back = 0.0f;
     g_cb_jp_logged = 0;
+    g_cb_orig_jp_valid = 0;
+    g_cb_jp_use_orig_off = 0;
+    g_cb_orig_jp_rel_off = (Vec3){ 0.0f, 0.0f, 0.0f };
+    g_cb_orig_jp_rel_rot = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
     g_orig_jetpack_tf = NULL;
     g_custom_jetpack_tf = NULL;
     g_custom_rig_scale = (isfinite(rig_scale) && rig_scale > 0.4f && rig_scale < 2.0f) ? rig_scale : 1.0f;
@@ -5506,6 +5515,54 @@ static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void
         }
     }
 
+    /* Sample vanilla orig_cv jetpack -> boostPos offset & rotation (universal for broken/tilted rigs). */
+    if (is_unity_obj_alive(g_cb_orig_cv)) {
+        void* o_cv_tf = cb_get_go_tf(g_cb_orig_cv);
+        void* o_bp_tf = cb_get_go_tf(cb_get_ref_field(g_cb_orig_cv, g_f_cv_boostbone));
+        if (!is_unity_obj_alive(o_bp_tf) && is_unity_obj_alive(o_cv_tf)) {
+            o_bp_tf = find_tf_by_name_ci(o_cv_tf, NULL, "jetpack", 0);
+        }
+        void* o_bpos_tf = NULL;
+        if (is_unity_obj_alive(o_bp_tf)) o_bpos_tf = cb_find_tf_direct_child(o_bp_tf, "boostPos");
+        if (!is_unity_obj_alive(o_bpos_tf) && is_unity_obj_alive(o_cv_tf)) {
+            o_bpos_tf = find_tf_by_name_ci(o_cv_tf, NULL, "boostPos", 0);
+        }
+        if (is_unity_obj_alive(o_cv_tf) && is_unity_obj_alive(o_bp_tf) && is_unity_obj_alive(o_bpos_tf)) {
+            Quat o_cv_q = {0.0f, 0.0f, 0.0f, 1.0f}, o_bpos_q = {0.0f, 0.0f, 0.0f, 1.0f};
+            Vec3 o_bp_wp = {0.0f, 0.0f, 0.0f}, o_bpos_wp = {0.0f, 0.0f, 0.0f};
+            if (tf_get_quat(g_m_tf_get_rot, o_cv_tf, &o_cv_q) &&
+                tf_get_vec3(g_m_tf_get_pos, o_bp_tf, &o_bp_wp) &&
+                tf_get_vec3(g_m_tf_get_pos, o_bpos_tf, &o_bpos_wp) &&
+                tf_get_quat(g_m_tf_get_rot, o_bpos_tf, &o_bpos_q)) {
+                Quat inv_cv_q = quat_normalize((Quat){ -o_cv_q.x, -o_cv_q.y, -o_cv_q.z, o_cv_q.w });
+                Vec3 dw = { o_bpos_wp.x - o_bp_wp.x, o_bpos_wp.y - o_bp_wp.y, o_bpos_wp.z - o_bp_wp.z };
+                Vec3 roff = quat_rotate_vec3(inv_cv_q, dw);
+                float rlen = sqrtf(roff.x * roff.x + roff.y * roff.y + roff.z * roff.z);
+                float sr = (isfinite(g_cb_orig_hth) && g_cb_orig_hth > 0.5f && est_hth > 0.5f)
+                               ? (est_hth / g_cb_orig_hth) : 1.0f;
+                if (sr < 0.5f) sr = 0.5f;
+                if (sr > 2.0f) sr = 2.0f;
+                if (isfinite(rlen) && rlen <= 0.45f) {
+                    g_cb_orig_jp_rel_off = (Vec3){ roff.x * sr, roff.y * sr, roff.z * sr };
+                    g_cb_orig_jp_rel_rot = quat_normalize(quat_mul(inv_cv_q, o_bpos_q));
+                    g_cb_orig_jp_valid = 1;
+                    if (bpos_fix) g_cb_jp_use_orig_off = 1;
+                }
+                char obn[48] = "?", obpn[48] = "?";
+                get_obj_name_safe(o_bp_tf, obn, sizeof(obn));
+                get_obj_name_safe(o_bpos_tf, obpn, sizeof(obpn));
+                diag_log("CB_JP_ORIG", "valid=%d use_off=%d bp='%s' bpos='%s' sr=%.2f rel_off=(%.3f,%.3f,%.3f) rel_q=(%.2f,%.2f,%.2f,%.2f) o_cv_q=(%.2f,%.2f,%.2f,%.2f) o_bpos_q=(%.2f,%.2f,%.2f,%.2f)",
+                         g_cb_orig_jp_valid, g_cb_jp_use_orig_off, obn, obpn, sr,
+                         g_cb_orig_jp_rel_off.x, g_cb_orig_jp_rel_off.y, g_cb_orig_jp_rel_off.z,
+                         g_cb_orig_jp_rel_rot.x, g_cb_orig_jp_rel_rot.y, g_cb_orig_jp_rel_rot.z, g_cb_orig_jp_rel_rot.w,
+                         o_cv_q.x, o_cv_q.y, o_cv_q.z, o_cv_q.w,
+                         o_bpos_q.x, o_bpos_q.y, o_bpos_q.z, o_bpos_q.w);
+            }
+        } else {
+            diag_log("CB_JP_ORIG", "valid=0 cv=%p bp=%p bpos=%p", o_cv_tf, o_bp_tf, o_bpos_tf);
+        }
+    }
+
     g_cb_jp_move_tf = move_tf;
     g_cb_jp_back_tf = back_tf;
     g_cb_jp_is_fallback = is_fb;
@@ -5536,20 +5593,39 @@ static void apply_cb_jetpack_back_offset(void) {
 
     Vec3 wp = {0.0f, 0.0f, 0.0f};
     if (!tf_get_vec3(g_m_tf_get_pos, g_cb_jp_back_tf, &wp)) return;
-    float total_up = (g_cb_jp_is_fallback ? (g_cb_jp_base_up * g_custom_rig_scale) : 0.0f) + off_y;
-    float total_back = (g_cb_jp_is_fallback ? (g_cb_jp_base_back * g_custom_rig_scale) : 0.0f) + off_z;
+    float total_up = 0.0f, total_back = 0.0f;
     Quat cv_rot = {0.0f, 0.0f, 0.0f, 1.0f};
     if (is_unity_obj_alive(g_cb_new_cv_go)) {
         void* wtf = cb_get_go_tf(g_cb_new_cv_go);
         if (is_unity_obj_alive(wtf)) tf_get_quat(g_m_tf_get_rot, wtf, &cv_rot);
     }
-    Vec3 local_off = { 0.0f, total_up, -total_back };
+    Vec3 local_off = { 0.0f, 0.0f, 0.0f };
+    if (g_cb_jp_use_orig_off && g_cb_orig_jp_valid) {
+        local_off.x = g_cb_orig_jp_rel_off.x;
+        local_off.y = g_cb_orig_jp_rel_off.y + off_y;
+        local_off.z = g_cb_orig_jp_rel_off.z - off_z;
+        total_up = local_off.y;
+        total_back = -local_off.z;
+    } else {
+        total_up = (g_cb_jp_is_fallback ? (g_cb_jp_base_up * g_custom_rig_scale) : 0.0f) + off_y;
+        total_back = (g_cb_jp_is_fallback ? (g_cb_jp_base_back * g_custom_rig_scale) : 0.0f) + off_z;
+        local_off.y = total_up;
+        local_off.z = -total_back;
+    }
     Vec3 w_off = quat_rotate_vec3(cv_rot, local_off);
     Vec3 tp = { wp.x + w_off.x, wp.y + w_off.y, wp.z + w_off.z };
     void* a[1] = { &tp };
+    Quat target_rot = {0.0f, 0.0f, 0.0f, 1.0f};
+    int apply_rot = (g_cb_jp_is_fallback && g_cb_orig_jp_valid && g_m_tf_set_rot);
+    if (apply_rot) target_rot = quat_normalize(quat_mul(cv_rot, g_cb_orig_jp_rel_rot));
+    void* ra[1] = { &target_rot };
     if (has_move) {
         void* e = NULL;
         s_runtime_invoke(g_m_tf_set_pos, g_cb_jp_move_tf, a, &e);
+        if (apply_rot) {
+            void* re = NULL;
+            s_runtime_invoke(g_m_tf_set_rot, g_cb_jp_move_tf, ra, &re);
+        }
     }
     for (int bti = 0; bti < g_boost_sync_tf_count; bti++) {
         void* btf = g_boost_sync_tfs[bti];
@@ -5557,6 +5633,10 @@ static void apply_cb_jetpack_back_offset(void) {
         if (has_move && is_tf_descendant_of(btf, g_cb_jp_move_tf)) continue;
         void* be = NULL;
         s_runtime_invoke(g_m_tf_set_pos, btf, a, &be);
+        if (apply_rot) {
+            void* re = NULL;
+            s_runtime_invoke(g_m_tf_set_rot, btf, ra, &re);
+        }
     }
     if (!g_cb_jp_logged) {
         g_cb_jp_logged = 1;
@@ -5960,6 +6040,10 @@ static void cb_clear_swap_handles(void) {
     g_cb_jp_base_up = 0.0f;
     g_cb_jp_base_back = 0.0f;
     g_cb_jp_logged = 0;
+    g_cb_orig_jp_valid = 0;
+    g_cb_jp_use_orig_off = 0;
+    g_cb_orig_jp_rel_off = (Vec3){ 0.0f, 0.0f, 0.0f };
+    g_cb_orig_jp_rel_rot = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
     for (int i = 0; i < g_cb_own_rend_count; i++) {
         if (s_gchandle_free && g_cb_own_rend_gcs[i]) {
             s_gchandle_free(g_cb_own_rend_gcs[i]);

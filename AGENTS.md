@@ -288,5 +288,10 @@
   - `cb_cache_inline_skate_offsets()`: upgraded `skateOffsetL`/`skateOffsetR` lookup to recursive case-insensitive `find_tf_by_name_ci()` (under `footL`/`footR`, fallback to `cv_tf`), and added one-shot `[SKATE_DIAG]` logging offsets (even when NULL), `footL`/`footR` direct children, `skateL`/`skateR` transforms/activity/renderers, `HumanBodyBones` `5,6,19,20`, and `cv.wfwd`.
   - `log_cb_bmx_rig_once()`: added parent names/activity/renderers for `bmx*`/`handle*`/`grip*`, plus `cv.handL`/`handR`/`footL`/`footR`, `propL`/`propR`, and bool `*ik*` fields on `CharacterVisual`.
 
+#### Latest Handoff (2026-12-20 — Vanilla `orig_cv` `boostPos` Offset & Rotation)
+- **Changed (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - In `cb_setup_jetpack_and_vfx()`, sample `g_cb_orig_cv`'s `jetpack -> boostPos` relative offset and rotation in `orig_cv` space (height-scaled by `est_hth / g_cb_orig_hth`, clamped to `<= 0.45m`) and log `[CB_JP_ORIG]`.
+  - In `apply_cb_jetpack_back_offset()`, when `bpos_fix` is active (`g_cb_jp_use_orig_off && g_cb_orig_jp_valid`), apply vanilla's exact relative offset (plus user slider `offY`/`offZ`); whenever `g_cb_jp_is_fallback && g_cb_orig_jp_valid`, also align `boostPos` world rotation to `cv_rot * g_cb_orig_jp_rel_rot`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
