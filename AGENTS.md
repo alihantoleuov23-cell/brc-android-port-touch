@@ -293,5 +293,15 @@
   - In `cb_setup_jetpack_and_vfx()`, sample `g_cb_orig_cv`'s `jetpack -> boostPos` relative offset and rotation in `orig_cv` space (height-scaled by `est_hth / g_cb_orig_hth`, clamped to `<= 0.45m`) and log `[CB_JP_ORIG]`.
   - In `apply_cb_jetpack_back_offset()`, when `bpos_fix` is active (`g_cb_jp_use_orig_off && g_cb_orig_jp_valid`), apply vanilla's exact relative offset (plus user slider `offY`/`offZ`); whenever `g_cb_jp_is_fallback && g_cb_orig_jp_valid`, also align `boostPos` world rotation to `cv_rot * g_cb_orig_jp_rel_rot`.
 
+#### Latest Handoff (2026-12-20 — Inline Skate Fallback, Boost VFX Children & BMX Elbow Tuck)
+- **Confirmed on `brc-diag-20261220-102446.log` + 7 screenshots (`2f1c32d`)**:
+  - Inline skates (`movestyle=3`): `offL=NULL, offR=NULL` on `mixamoyuya`; both skates sit upright but rotated sideways across Mixamo's `footl`/`footr` rest axes (`+Z` up, `+Y` toe).
+  - Boost VFX (`CB_JP_ORIG`): `o_bpos_q=(-0.50,0.50,0.50,0.50)` (`rel_q=(-0.50,-0.50,-0.50,0.50)`) matched on `boostPos`, user set `offZ=0.00` (trail line right), but flame cone still points wrong.
+  - BMX (`movestyle=1`): neither `b71ef20` nor `2f1c32d` touched BMX logic; change stems from `e1d0466` (`CB_SWAP` native `CharacterVisual` IK vs legacy `1a28b9e` 2-bone IK pole), causing flared horizontal elbows on broad/scaled rigs (`mixamoyuya`, `sc=1.184`).
+- **Changed (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - Added universal `skateOffset` fallback (`[SKATE_ORIG]`, `[SKATE_FB]`): samples vanilla `orig_cv` `(foot->toes, up)` orthonormal basis vs `skateLeft`/`skateRight` (or `foot` fallback) and cancels custom foot-bone rest-axis roll via `set_localRotation` only when `offL`/`offR` are missing.
+  - Enriched `[CB_JP_DIAG]` with `lrot`/`wrot`/`lsc`/`ws` and added `[CB_JP_CHILD]` sampling/restoring vanilla `orig_cv` `localRotation` for `boost`, `boostEffect`, and `boostBlueEffect` in `apply_cb_jetpack_back_offset()`.
+  - Added universal `apply_cb_bmx_elbow_tuck()` in `LateUpdate` (`CB_SWAP`, `ms == 1`): swivels flared elbows (`dot_up > -0.35`) smoothly down/back around the `Shoulder -> Wrist` chord (keeping hands 0mm locked on grips and preserving wrist rotation; logs `[BMX_ELBOW]`).
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
