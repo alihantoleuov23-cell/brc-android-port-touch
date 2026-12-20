@@ -261,5 +261,20 @@
   - Added `skin_hide_boost_burst` pref and second switch directly under `hideBoostSw`.
   - Tightened `bpos_fix` `base_back` from `0.17f` to `0.12f` and added `tot`, `cv_q`, `mv_q` to `[CB_JP_SYNC]`.
 
+#### Latest Handoff (2026-12-20 — Separate Boost Burst Toggle + Tighter `bpos_fix` & Rotation Probe)
+- **User request**: keep existing toggle hiding both trail & bursts, add a second toggle hiding **only** the spiky flame/burst effects (`boostEffect` / `boostBlueEffect`), tighten `bpos_fix` `base_back` (`0.17f` -> `0.12f`), and log `tot`, `cv_q`, `mv_q` in `[CB_JP_SYNC]`.
+- **Changed (`brc_overlay.c`, `BrcTouchActivity.java`, `TouchControlsView.java`)**: packed bitflags into `nativeSetBoostVfxConfig(int, float, float)` (bit 0 = hide all, bit 1 = hide bursts only), tracked `g_boost_vfx_is_trail[]`/`g_boost_vfx_forced_off[]`, added `skin_hide_boost_burst` pref and `hideBoostBurstSw`.
+
+#### Latest Handoff (2026-12-20 — Fix Invisible BMX / Inline Skates / Special Skateboard / VFX)
+- **Root cause confirmed in `brc-diag-20261220-093256.log` (`movestyle=1` BMX, `3` Inline, `4` Special Skateboard)**:
+  - On initial `CB_SWAP`: `[MAT] outfit=0 ... rlen=1 custom_mats=1`.
+  - Every MoveStyle switch called `nativeSetPlayerLook(ch, 0, st)` (`ch>=0` -> `g_skin_gen++`), triggering `try_inplace_outfit_switch()` -> `apply_outfit_and_mats_to_inst(g_custom_prefab_go, ...)` (same path as legitimate outfit switches `0->1->2->3`).
+  - Because `InitMoveStyleProps()` and `InitVFX()` parent all 32 runtime prop/VFX renderers under `g_custom_prefab_go`, `GetComponentsInChildren<Renderer>(true)` returned `rlen=33` and disabled ALL 32 BMX / inline / special skateboard / VFX renderers.
+  - Also confirmed in the same log: `96a860f`'s `bpos_fix=1` worked, while saved `offZ=0.50` was still active (`0.663m` offset in `[CB_JP_SYNC]`).
+- **Universal fix (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - Snapshot the skin prefab's **own authored renderers** (`g_cb_own_rends[]` + GC handles, cleared in `cb_clear_swap_handles()`) BEFORE `InitMoveStyleProps()`/`InitVFX()` run.
+  - In `apply_outfit_and_mats_to_inst()` and `try_inplace_outfit_switch()` `first_smr` lookup, when `inst == g_custom_prefab_go && g_cb_swapped_active && g_cb_own_rend_count > 0`, iterate ONLY `g_cb_own_rends[]`.
+  - Fallback guard: never disable `is_vfx_renderer(r)` even when `g_cb_own_rend_count == 0`. Logged `own_r=%d` in `[CB_SWAP] OK`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.

@@ -843,6 +843,10 @@ static int g_cb_skate_off_logged = 0;
 static void* g_cb_skate_l_go = NULL;
 static void* g_cb_skate_r_go = NULL;
 static int g_cb_bmx_rig_logged = 0;
+#define MAX_CB_OWN_RENDS 128
+static void* g_cb_own_rends[MAX_CB_OWN_RENDS];
+static uint32_t g_cb_own_rend_gcs[MAX_CB_OWN_RENDS];
+static int g_cb_own_rend_count = 0;
 static void* g_cb_jp_move_tf = NULL;
 static void* g_cb_jp_back_tf = NULL;
 static int g_cb_jp_is_fallback = 0;
@@ -4793,13 +4797,21 @@ static void keep_orig_renderers_hidden(void) {
 static void apply_outfit_and_mats_to_inst(void* inst, void* ab, const SkinManifest* man, int outfit_idx, void* sh_ambient, void* sh_cutoff, const char* active_rends) {
     if (!is_unity_obj_alive(inst) || !g_t_renderer || !g_m_go_get_comps_children) return;
     g_mat_clone_log_count = 0;
-    uint8_t inc = 1;
-    void* a2[2] = { g_t_renderer, &inc };
-    void* e2 = NULL;
-    void* rarr = s_runtime_invoke(g_m_go_get_comps_children, inst, a2, &e2);
-    if (e2 || !rarr) return;
-    int32_t rlen = *(const int32_t*)((const uint8_t*)rarr + 0x18);
-    void** ritems = (void**)((uint8_t*)rarr + 0x20);
+    int use_cb_own = (inst == g_custom_prefab_go && g_cb_swapped_active && g_cb_own_rend_count > 0);
+    int32_t rlen = 0;
+    void** ritems = NULL;
+    if (use_cb_own) {
+        rlen = (int32_t)g_cb_own_rend_count;
+        ritems = g_cb_own_rends;
+    } else {
+        uint8_t inc = 1;
+        void* a2[2] = { g_t_renderer, &inc };
+        void* e2 = NULL;
+        void* rarr = s_runtime_invoke(g_m_go_get_comps_children, inst, a2, &e2);
+        if (e2 || !rarr) return;
+        rlen = *(const int32_t*)((const uint8_t*)rarr + 0x18);
+        ritems = (void**)((uint8_t*)rarr + 0x20);
+    }
 
     const SmOutfit* co = NULL;
     if (man && man->valid && man->outfit_count > 0) {
@@ -4855,6 +4867,10 @@ static void apply_outfit_and_mats_to_inst(void* inst, void* ab, const SkinManife
             }
         } else if (legacy_matched > 0) {
             enable_r = name_in_pipe_list(rname, active_rends);
+        }
+        /* Never let outfit switching hide runtime game VFX renderers (fallback guard) */
+        if (!use_cb_own && !rm && !enable_r && is_vfx_renderer(r)) {
+            enable_r = 1;
         }
 
         if (g_m_comp_get_go && g_m_go_set_active) {
@@ -5661,6 +5677,14 @@ static void cb_clear_swap_handles(void) {
     g_cb_jp_base_up = 0.0f;
     g_cb_jp_base_back = 0.0f;
     g_cb_jp_logged = 0;
+    for (int i = 0; i < g_cb_own_rend_count; i++) {
+        if (s_gchandle_free && g_cb_own_rend_gcs[i]) {
+            s_gchandle_free(g_cb_own_rend_gcs[i]);
+        }
+        g_cb_own_rend_gcs[i] = 0;
+        g_cb_own_rends[i] = NULL;
+    }
+    g_cb_own_rend_count = 0;
 }
 
 static void cb_restore_orig_visual(void) {
@@ -5928,6 +5952,24 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     }
     cb_set_receive_shadows_off(model);
     cb_set_smr_offscreen(model);
+    /* Snapshot authored skin renderers BEFORE InitMoveStyleProps/InitVFX parent game props/VFX under model */
+    void* own_rends[MAX_CB_OWN_RENDS];
+    int own_rend_cnt = 0;
+    if (g_t_renderer && g_m_go_get_comps_children) {
+        uint8_t inc_own = 1;
+        void* oa[2] = { g_t_renderer, &inc_own };
+        void* eo = NULL;
+        void* oarr = s_runtime_invoke(g_m_go_get_comps_children, model, oa, &eo);
+        if (!eo && oarr) {
+            int32_t olen = *(const int32_t*)((const uint8_t*)oarr + 0x18);
+            void** oitems = (void**)((uint8_t*)oarr + 0x20);
+            for (int32_t oi = 0; oi < olen && own_rend_cnt < MAX_CB_OWN_RENDS; oi++) {
+                if (is_unity_obj_alive(oitems[oi])) {
+                    own_rends[own_rend_cnt++] = oitems[oi];
+                }
+            }
+        }
+    }
     apply_outfit_and_mats_to_inst(model, ab, man, outfit_idx, sh_ambient, sh_cutoff, active_rends);
 
     /* Keep original height matching to vanilla character (e.g. Red) */
@@ -6266,6 +6308,12 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     g_custom_r_upper_tf = get_anim_bone_safe(new_anim, 14 /* RightUpperArm */);
     g_custom_r_lower_tf = get_anim_bone_safe(new_anim, 16 /* RightLowerArm */);
     g_custom_hand_r_tf = get_anim_bone_safe(new_anim, 18 /* RightHand */);
+    for (int oi = 0; oi < own_rend_cnt; oi++) {
+        if (!is_unity_obj_alive(own_rends[oi])) continue;
+        g_cb_own_rends[g_cb_own_rend_count] = own_rends[oi];
+        g_cb_own_rend_gcs[g_cb_own_rend_count] = s_gchandle_new ? s_gchandle_new(own_rends[oi], 0) : 0;
+        g_cb_own_rend_count++;
+    }
     g_cb_swapped_active = 1;
     g_applied_cv = new_cv;
     g_custom_prefab_go = model;
@@ -6279,8 +6327,8 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
 
     Vec3 msc = {1.0f, 1.0f, 1.0f};
     if (is_unity_obj_alive(model_tf)) tf_get_vec3(g_m_tf_get_lscale, model_tf, &msc);
-    diag_log("CB_SWAP", "OK ch=%d ik=%d gl=%.1f hth=%.3f sc=%.3f aer=%d vfx=%d msp=%d skins=%d rebind=0x%x eq=%d/%d hl=%p hr=%p fl=%p fr=%p bp=%p",
-             (int)cur_char, (int)ik_on, ground_limit, new_hth, msc.y, aer_ok, vfx_ok, msp_ok, skins_ok,
+    diag_log("CB_SWAP", "OK ch=%d ik=%d gl=%.1f hth=%.3f sc=%.3f own_r=%d aer=%d vfx=%d msp=%d skins=%d rebind=0x%x eq=%d/%d hl=%p hr=%p fl=%p fr=%p bp=%p",
+             (int)cur_char, (int)ik_on, ground_limit, new_hth, msc.y, g_cb_own_rend_count, aer_ok, vfx_ok, msp_ok, skins_ok,
              (unsigned)rebind_ok, (int)was_eq, (int)eq_ms,
              cb_get_ref_field(new_cv, g_f_cv_handl), cb_get_ref_field(new_cv, g_f_cv_handr),
              cb_get_ref_field(new_cv, g_f_cv_footl), cb_get_ref_field(new_cv, g_f_cv_footr),
@@ -7028,7 +7076,26 @@ static int try_inplace_outfit_switch(void* cv, const char* path, int outfit_idx,
 
     apply_outfit_and_mats_to_inst(g_custom_prefab_go, g_active_bundle, &g_active_manifest, outfit_idx, sh_ambient, sh_cutoff, active_rends);
     if (g_cb_swapped_active && is_unity_obj_alive(g_cb_new_cv)) {
-        void* first_smr = cb_find_first_active_smr(g_custom_prefab_go);
+        void* first_smr = NULL;
+        if (g_cb_own_rend_count > 0 && g_k_smr) {
+            void* first_alive_smr = NULL;
+            for (int oi = 0; oi < g_cb_own_rend_count; oi++) {
+                void* r = g_cb_own_rends[oi];
+                if (!is_unity_obj_alive(r) || !is_obj_instance_of(r, g_k_smr)) continue;
+                if (!first_alive_smr) first_alive_smr = r;
+                if (g_m_rend_get_en) {
+                    void* ee = NULL;
+                    void* eb = s_runtime_invoke(g_m_rend_get_en, r, NULL, &ee);
+                    if (!ee && eb && *(const uint8_t*)((const uint8_t*)eb + 0x10) != 0) { first_smr = r; break; }
+                } else {
+                    first_smr = r;
+                    break;
+                }
+            }
+            if (!first_smr) first_smr = first_alive_smr;
+        } else {
+            first_smr = cb_find_first_active_smr(g_custom_prefab_go);
+        }
         if (is_unity_obj_alive(first_smr) && g_f_cv_main_rend && s_field_set) {
             s_field_set(g_cb_new_cv, g_f_cv_main_rend, first_smr);
             if (is_unity_obj_alive(g_cb_swap_pl) && g_f_pl_char_mesh && g_m_smr_get_mesh) {
