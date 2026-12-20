@@ -738,11 +738,14 @@ static void* g_orig_hth_pl = NULL;
 static float g_orig_height_to_head = 0.0f;
 static int g_has_orig_hth = 0;
 static int g_hide_boost_vfx = 0;
+static int g_hide_boost_burst = 0;
 static float g_boost_off_y = 0.0f;
 static float g_boost_off_z = 0.0f;
 #define MAX_BOOST_VFX 32
 static void* g_boost_vfx_rends[MAX_BOOST_VFX];
 static uint8_t g_boost_vfx_orig_en[MAX_BOOST_VFX];
+static uint8_t g_boost_vfx_is_trail[MAX_BOOST_VFX];
+static uint8_t g_boost_vfx_forced_off[MAX_BOOST_VFX];
 static int g_boost_vfx_count = 0;
 static int g_boost_vfx_was_hidden = 0;
 static int g_boost_vfx_logged = 0;
@@ -3417,11 +3420,12 @@ static void restore_moved_props(void) {
     g_skate_sync_logged_r = 0;
     if (g_m_rend_set_en && g_boost_vfx_was_hidden) {
         for (int bi = 0; bi < g_boost_vfx_count; bi++) {
-            if (is_unity_obj_alive(g_boost_vfx_rends[bi])) {
+            if (g_boost_vfx_forced_off[bi] && is_unity_obj_alive(g_boost_vfx_rends[bi])) {
                 uint8_t on = g_boost_vfx_orig_en[bi];
                 void* a[1] = { &on }; void* e = NULL;
                 s_runtime_invoke(g_m_rend_set_en, g_boost_vfx_rends[bi], a, &e);
             }
+            g_boost_vfx_forced_off[bi] = 0;
         }
     }
     if (g_m_tf_set_lpos) {
@@ -3893,6 +3897,14 @@ static int is_boost_vfx_name_safe(const char* nm) {
            str_contains_ci(nm, "trail");
 }
 
+static int is_boost_trail_rend(void* r) {
+    if (!is_unity_obj_alive(r)) return 0;
+    if (g_k_trail && is_obj_instance_of(r, g_k_trail)) return 1;
+    char rnm[64];
+    get_obj_name_safe(r, rnm, sizeof(rnm));
+    return str_contains_ci(rnm, "trail");
+}
+
 static void add_boost_vfx_rend(void* r) {
     if (!is_unity_obj_alive(r) || g_boost_vfx_count >= MAX_BOOST_VFX) return;
     for (int i = 0; i < g_boost_vfx_count; i++) {
@@ -3906,6 +3918,8 @@ static void add_boost_vfx_rend(void* r) {
     }
     g_boost_vfx_rends[g_boost_vfx_count] = r;
     g_boost_vfx_orig_en[g_boost_vfx_count] = en;
+    g_boost_vfx_is_trail[g_boost_vfx_count] = is_boost_trail_rend(r) ? 1 : 0;
+    g_boost_vfx_forced_off[g_boost_vfx_count] = 0;
     g_boost_vfx_count++;
 }
 
@@ -4045,42 +4059,56 @@ static void collect_boost_vfx_renderers(void* pl, void* cv) {
     g_boost_sync_tf_logged = 1;
     if (!g_boost_vfx_logged) {
         g_boost_vfx_logged = 1;
-        int hide_now = __atomic_load_n(&g_hide_boost_vfx, __ATOMIC_RELAXED);
-        diag_log("BOOST_VFX", "collected=%d sync_tfs=%d hide=%d", g_boost_vfx_count, g_boost_sync_tf_count, hide_now);
+        int n_trails = 0;
+        for (int ti = 0; ti < g_boost_vfx_count; ti++) {
+            if (g_boost_vfx_is_trail[ti]) n_trails++;
+        }
+        int hide_all = __atomic_load_n(&g_hide_boost_vfx, __ATOMIC_RELAXED);
+        int hide_burst = __atomic_load_n(&g_hide_boost_burst, __ATOMIC_RELAXED);
+        diag_log("BOOST_VFX", "collected=%d trails=%d bursts=%d sync_tfs=%d hide_all=%d hide_burst=%d",
+                 g_boost_vfx_count, n_trails, g_boost_vfx_count - n_trails,
+                 g_boost_sync_tf_count, hide_all, hide_burst);
     }
 }
 
 static void enforce_boost_vfx_visibility(void) {
     if (!g_m_rend_set_en || g_boost_vfx_count <= 0) return;
-    int hide_now = __atomic_load_n(&g_hide_boost_vfx, __ATOMIC_RELAXED);
-    if (!hide_now && !g_boost_vfx_was_hidden) return;
-    if (!hide_now && g_boost_vfx_was_hidden) {
-        for (int i = 0; i < g_boost_vfx_count; i++) {
-            void* r = g_boost_vfx_rends[i];
-            if (!is_unity_obj_alive(r)) continue;
+    int hide_all = __atomic_load_n(&g_hide_boost_vfx, __ATOMIC_RELAXED);
+    int hide_burst = __atomic_load_n(&g_hide_boost_burst, __ATOMIC_RELAXED);
+    int mode = (hide_all ? 1 : 0) | (hide_burst ? 2 : 0);
+    if (!mode && !g_boost_vfx_was_hidden) return;
+    int hidden_cnt = 0;
+    int restored_cnt = 0;
+    for (int i = 0; i < g_boost_vfx_count; i++) {
+        void* r = g_boost_vfx_rends[i];
+        if (!is_unity_obj_alive(r)) {
+            g_boost_vfx_forced_off[i] = 0;
+            continue;
+        }
+        int should_hide = hide_all || (hide_burst && !g_boost_vfx_is_trail[i]);
+        if (should_hide) {
+            hidden_cnt++;
+            if (g_m_rend_get_en) {
+                void* exc = NULL;
+                void* enb = s_runtime_invoke(g_m_rend_get_en, r, NULL, &exc);
+                if (!exc && enb && *(const uint8_t*)((const uint8_t*)enb + 0x10) == 0) continue;
+            }
+            uint8_t off = 0;
+            void* a[1] = { &off }; void* exc = NULL;
+            s_runtime_invoke(g_m_rend_set_en, r, a, &exc);
+            g_boost_vfx_forced_off[i] = 1;
+        } else if (g_boost_vfx_forced_off[i]) {
             uint8_t on = g_boost_vfx_orig_en[i];
             void* a[1] = { &on }; void* exc = NULL;
             s_runtime_invoke(g_m_rend_set_en, r, a, &exc);
+            g_boost_vfx_forced_off[i] = 0;
+            restored_cnt++;
         }
-        g_boost_vfx_was_hidden = 0;
-        diag_log("BOOST_VFX", "restored %d renderer(s)", g_boost_vfx_count);
-        return;
     }
-    for (int i = 0; i < g_boost_vfx_count; i++) {
-        void* r = g_boost_vfx_rends[i];
-        if (!is_unity_obj_alive(r)) continue;
-        if (g_m_rend_get_en) {
-            void* exc = NULL;
-            void* enb = s_runtime_invoke(g_m_rend_get_en, r, NULL, &exc);
-            if (!exc && enb && *(const uint8_t*)((const uint8_t*)enb + 0x10) == 0) continue;
-        }
-        uint8_t off = 0;
-        void* a[1] = { &off }; void* exc = NULL;
-        s_runtime_invoke(g_m_rend_set_en, r, a, &exc);
-    }
-    if (!g_boost_vfx_was_hidden) {
-        g_boost_vfx_was_hidden = 1;
-        diag_log("BOOST_VFX", "hidden %d renderer(s)", g_boost_vfx_count);
+    if (mode != g_boost_vfx_was_hidden) {
+        g_boost_vfx_was_hidden = mode;
+        diag_log("BOOST_VFX", "mode=%d hidden=%d restored=%d total=%d",
+                 mode, hidden_cnt, restored_cnt, g_boost_vfx_count);
     }
 }
 
@@ -5446,7 +5474,7 @@ static void cb_setup_jetpack_and_vfx(void* pl, void* new_cv, void* wrap_tf, void
                     is_fb = 1;
                     bpos_fix = 1;
                     base_up = 0.00f;
-                    base_back = 0.17f;
+                    base_back = 0.12f;
                 }
             }
         }
@@ -5506,9 +5534,12 @@ static void apply_cb_jetpack_back_offset(void) {
     }
     if (!g_cb_jp_logged) {
         g_cb_jp_logged = 1;
-        diag_log("CB_JP_SYNC", "moved=%p back=%p fb=%d sync=%d (%.3f,%.3f,%.3f)->(%.3f,%.3f,%.3f) off=(%.2f,%.2f)",
+        Quat mv_q = {0.0f, 0.0f, 0.0f, 1.0f};
+        if (has_move) tf_get_quat(g_m_tf_get_rot, g_cb_jp_move_tf, &mv_q);
+        diag_log("CB_JP_SYNC", "moved=%p back=%p fb=%d sync=%d (%.3f,%.3f,%.3f)->(%.3f,%.3f,%.3f) off=(%.2f,%.2f) tot=(%.2f,%.2f) cv_q=(%.2f,%.2f,%.2f,%.2f) mv_q=(%.2f,%.2f,%.2f,%.2f)",
                  g_cb_jp_move_tf, g_cb_jp_back_tf, g_cb_jp_is_fallback, g_boost_sync_tf_count,
-                 wp.x, wp.y, wp.z, tp.x, tp.y, tp.z, off_y, off_z);
+                 wp.x, wp.y, wp.z, tp.x, tp.y, tp.z, off_y, off_z, total_up, total_back,
+                 cv_rot.x, cv_rot.y, cv_rot.z, cv_rot.w, mv_q.x, mv_q.y, mv_q.z, mv_q.w);
     }
 }
 
@@ -8639,12 +8670,15 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeSetBoostVfxConfig(
     if (cy > 1.0f) cy = 1.0f;
     if (cz < -1.0f) cz = -1.0f;
     if (cz > 1.0f) cz = 1.0f;
-    __atomic_store_n(&g_hide_boost_vfx, hideVfx ? 1 : 0, __ATOMIC_RELAXED);
+    int hide_all = (hideVfx & 1) ? 1 : 0;
+    int hide_burst = (hideVfx & 2) ? 1 : 0;
+    __atomic_store_n(&g_hide_boost_vfx, hide_all, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hide_boost_burst, hide_burst, __ATOMIC_RELAXED);
     pthread_mutex_lock(&g_skin_lock);
     g_boost_off_y = cy;
     g_boost_off_z = cz;
     pthread_mutex_unlock(&g_skin_lock);
-    diag_log("BOOST_VFX", "cfg hide=%d offY=%.2f offZ=%.2f", hideVfx ? 1 : 0, cy, cz);
+    diag_log("BOOST_VFX", "cfg hide_all=%d hide_burst=%d offY=%.2f offZ=%.2f", hide_all, hide_burst, cy, cz);
 }
 
 JNIEXPORT void JNICALL

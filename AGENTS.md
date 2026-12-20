@@ -253,5 +253,13 @@
   - When `jetpack` is at spine height (`low_stuck == 0`), if direct non-bone child `boostPos` is both far (`lpos len > 0.45m`) and low (`bpos_wp.y - wr_wp.y < 0.45 * est_hth`), move only `boostPos` behind `jetpack` (`base_back=0.17 * rig_scale`).
   - Added `bpos_fix=%d` and `bpos_w=(...)` to `[CB_JP_DIAG]`.
 
+#### Latest Handoff (2026-12-20 — Separate Boost Burst Toggle + Tighter `bpos_fix` & Rotation Probe)
+- **User request (screenshots `09-30-00` / `09-30-10`)**: keep the existing toggle hiding both trail & bursts, add a second toggle hiding **only** the spiky flame/burst effects (`boostEffect` / `boostBlueEffect`), and note that bursts still looked displaced/tilted.
+- **Changed (`brc_overlay.c`, `BrcTouchActivity.java`, `TouchControlsView.java`)**:
+  - Packed `hideFlags` into existing `nativeSetBoostVfxConfig(int, float, float)` signature: bit 0 = hide all, bit 1 = hide bursts only (keeps `TrailRenderer` / `"trail"` visible).
+  - Tracked `g_boost_vfx_is_trail[]` and `g_boost_vfx_forced_off[]` for clean per-renderer toggle/restore.
+  - Added `skin_hide_boost_burst` pref and second switch directly under `hideBoostSw`.
+  - Tightened `bpos_fix` `base_back` from `0.17f` to `0.12f` and added `tot`, `cv_q`, `mv_q` to `[CB_JP_SYNC]`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.

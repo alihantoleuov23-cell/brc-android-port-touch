@@ -1655,8 +1655,8 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
 
         final M3Ui.SwitchRow hideBoostSw = new M3Ui.SwitchRow(
             activity,
-            tr("Скрыть эффект буста (огонь/след)", "Hide Boostpack VFX (flame/trail)"),
-            tr("Прячет пламя и полосу на спине (искры на гринде остаются)", "Hides back flame & trail (grind sparks stay visible)"),
+            tr("Скрыть весь эффект буста (линия и вспышки)", "Hide all boost VFX (trail & bursts)"),
+            tr("Прячет и полосу следа, и вспышки огня (искры на гринде остаются)", "Hides both trail line and flame bursts (grind sparks stay)"),
             activity.isHideBoostVfx()
         );
         hideBoostSw.setOnCheckedChangeListener(new M3Ui.OnCheckedListener() {
@@ -1665,6 +1665,19 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             }
         });
         layout.addView(hideBoostSw);
+
+        final M3Ui.SwitchRow hideBoostBurstSw = new M3Ui.SwitchRow(
+            activity,
+            tr("Скрыть только вспышки буста (огонь)", "Hide boost bursts only (flame/spikes)"),
+            tr("Убирает конус/шар огня на спине, оставляя линию следа", "Hides the spiky back flame/burst while keeping the trail line"),
+            activity.isHideBoostBurst()
+        );
+        hideBoostBurstSw.setOnCheckedChangeListener(new M3Ui.OnCheckedListener() {
+            @Override public void onCheckedChanged(M3Ui.SwitchRow row, boolean isChecked) {
+                activity.setHideBoostBurst(isChecked);
+            }
+        });
+        layout.addView(hideBoostBurstSw);
 
         if (activePath != null && !activePath.isEmpty()) {
             final float curBy = activity.getSkinBoostOffsetY(activePath);

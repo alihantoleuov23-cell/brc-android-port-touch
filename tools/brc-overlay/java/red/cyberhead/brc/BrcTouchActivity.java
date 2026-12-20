@@ -907,6 +907,22 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         pushBoostVfxConfigToNative(getActiveSkinPath());
     }
 
+    boolean isHideBoostBurst() {
+        try {
+            return getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE).getBoolean("skin_hide_boost_burst", false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    void setHideBoostBurst(boolean val) {
+        try {
+            getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE)
+                .edit().putBoolean("skin_hide_boost_burst", val).apply();
+        } catch (Throwable ignored) { }
+        pushBoostVfxConfigToNative(getActiveSkinPath());
+    }
+
     private String boostPrefSuffix(String skinPath) {
         if (skinPath == null || skinPath.isEmpty()) return "default";
         return String.valueOf(skinPath.hashCode());
@@ -944,7 +960,8 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     void pushBoostVfxConfigToNative(String skinPath) {
         if (!nativeLoaded) return;
         try {
-            nativeSetBoostVfxConfig(isHideBoostVfx() ? 1 : 0, getSkinBoostOffsetY(skinPath), getSkinBoostOffsetZ(skinPath));
+            int flags = (isHideBoostVfx() ? 1 : 0) | (isHideBoostBurst() ? 2 : 0);
+            nativeSetBoostVfxConfig(flags, getSkinBoostOffsetY(skinPath), getSkinBoostOffsetZ(skinPath));
         } catch (Throwable ignored) { }
     }
 
