@@ -5263,17 +5263,39 @@ static void auto_match_custom_scale_to_cv(void* pl, void* cv, void* itf, void* c
         src = "orig_hth";
     }
 
+    /* [PATCH:scale-auto-humanscale] */
+    float cv_hs = -1.0f, cust_hs = -1.0f;
+    if (g_m_anim_get_hscale && s_runtime_invoke) {
+        if (is_unity_obj_alive(cv_anim_cmp)) {
+            void* e = NULL;
+            void* b = s_runtime_invoke(g_m_anim_get_hscale, cv_anim_cmp, NULL, &e);
+            if (!e && b) cv_hs = *(const float*)((const uint8_t*)b + 0x10);
+        }
+        if (is_unity_obj_alive(g_custom_anim)) {
+            void* e = NULL;
+            void* b = s_runtime_invoke(g_m_anim_get_hscale, g_custom_anim, NULL, &e);
+            if (!e && b) cust_hs = *(const float*)((const uint8_t*)b + 0x10);
+        }
+    }
+
+    /* Keep PC CrewBoom native 1.000x scale for normal-sized Humanoid rigs so
+     * body animations, OnAnimatorIK, BMX handlebars/pedals/saddle, skateboard
+     * and inline skates all share exact 1.000x world coordinates. Only scale
+     * extreme mismatches (ratio < 0.75 or > 1.35). */
     float applied = 1.0f;
-    if (strcmp(src, "none") != 0 && isfinite(ratio) && ratio > 0.1f) {
-        if (ratio < 0.70f) ratio = 0.70f;
-        if (ratio > 1.65f) ratio = 1.65f;
-        if (fabsf(ratio - 1.0f) > 0.03f && g_m_tf_set_lscale) {
-            Vec3 sc = { ratio, ratio, ratio };
+    int extreme = (strcmp(src, "none") != 0 && isfinite(ratio) &&
+                   ratio > 0.1f && (ratio < 0.75f || ratio > 1.35f));
+    if (extreme) {
+        float target = ratio;
+        if (target < 0.70f) target = 0.70f;
+        if (target > 1.65f) target = 1.65f;
+        if (g_m_tf_set_lscale) {
+            Vec3 sc = { target, target, target };
             void* sa[1] = { &sc };
             void* se = NULL;
             s_runtime_invoke(g_m_tf_set_lscale, itf, sa, &se);
             if (!se) {
-                applied = ratio;
+                applied = target;
                 if (g_m_anim_update && is_unity_obj_alive(g_custom_anim)) {
                     float dt = 0.0f;
                     void* ua[1] = { &dt };
@@ -5282,9 +5304,11 @@ static void auto_match_custom_scale_to_cv(void* pl, void* cv, void* itf, void* c
                 }
             }
         }
+    } else if (strcmp(src, "none") != 0) {
+        src = "cb_unity_1x";
     }
-    diag_log("SCALE_AUTO", "src='%s' applied=%.3f ratio=%.3f cv_h=%.3f cust_h=%.3f cv_span=%.3f cust_span=%.3f orig_hth=%.3f",
-             src, applied, ratio, cv_h, cust_h, cv_span, cust_span, orig_hth);
+    diag_log("SCALE_AUTO", "src='%s' applied=%.3f ratio=%.3f cv_hs=%.3f cust_hs=%.3f cv_h=%.3f cust_h=%.3f cv_span=%.3f cust_span=%.3f orig_hth=%.3f",
+             src, applied, ratio, cv_hs, cust_hs, cv_h, cust_h, cv_span, cust_span, orig_hth);
 }
 
 static void setup_prefab_on_cv(void* pl, void* cv, void* inst, void* cv_tf, int32_t cv_layer, void* ab, const SkinManifest* man, int outfit_idx, void* sh_ambient, void* sh_cutoff, const char* active_rends) {
