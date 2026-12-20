@@ -455,3 +455,9 @@ User needs to record a short `REC` log + screenshots covering all 3 items:
   - `CustomCharacter.CreateVisual()` + `ConstructorCreateVisualPatch` + `PlayerStreamingComponent.UpdateCharacterModel()` at native `1.000x` scale.
   - `apply_cb_inline_skate_offsets()` matches `CharacterPatches.InlineSkatesTransformPatch` strictly (only applies `skateOffsetL/R` when present).
   - Android essentials preserved: shader cloning, `own_r`, GC handles, voices/graffiti, `ms==4` special skateboard fallback, boost VFX hide/burst toggle + `boostPos` offset, read-only diagnostics.
+
+### Turn 4 1:1 PC CrewBoom parity
+- `CustomCharacter.CreateVisual()`: preserve authored prefab root transform on `SetParent(wrap_tf, false)`.
+- `PlayerStreamingComponent.UpdateCharacterModel()`: gate VFX rebind (`boostpackTrail`, `spraypaint`, `ring`, `SetDustEmission`, `SetRingEmission`) on `CharacterVisual.hasEffects`.
+- `CharacterDefinitionExtensions.SetOutfit()`: sync `Reptile.StoryBlinkAnimation.mainRenderer` & `characterMesh` on in-place outfit switch.
+- `CharacterPatches.InlineSkatesTransformPatch`: check direct child `skateOffsetL/R` under `footL/footR` first before recursive fallback.
