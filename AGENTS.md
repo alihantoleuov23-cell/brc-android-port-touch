@@ -303,5 +303,15 @@
   - Enriched `[CB_JP_DIAG]` with `lrot`/`wrot`/`lsc`/`ws` and added `[CB_JP_CHILD]` sampling/restoring vanilla `orig_cv` `localRotation` for `boost`, `boostEffect`, and `boostBlueEffect` in `apply_cb_jetpack_back_offset()`.
   - Added universal `apply_cb_bmx_elbow_tuck()` in `LateUpdate` (`CB_SWAP`, `ms == 1`): swivels flared elbows (`dot_up > -0.35`) smoothly down/back around the `Shoulder -> Wrist` chord (keeping hands 0mm locked on grips and preserving wrist rotation; logs `[BMX_ELBOW]`).
 
+#### Latest Handoff (2026-12-20 — Inline Skate Scale/Ground Clearance & BMX IK-Gated Elbow Tuck)
+- **Confirmed on `brc-diag-20261220-104229.log` + 6 screenshots (`2e91bce`)**:
+  - Boost burst VFX (`[CB_JP_CHILD]`): **FIXED & CONFIRMED** on device (`10-44-19`).
+  - Inline skates orientation (`[SKATE_ORIG]`, `[SKATE_FB]`): **FIXED & CONFIRMED** on device. Remaining: oversized (`1.184x` from `model_tf`) and green wheels buried below floor when standing (`10-43-57`, `10-44-42`).
+  - BMX (`movestyle=1`, `10-43-32`): `BMX_ELBOW` logged `w_drift=0.0000` (cannot move wrist), left hand was near face/chin, right elbow still flared high/out.
+- **Changed (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - Resolved `Renderer.get_bounds` (`cb_go_get_min_max_y`) and `CharacterVisual` `handIKActiveL`/`handIKActiveR`/`feetIK`.
+  - Inline skate fallback (when `skateOffsetL/R` are NULL): compensates `localScale` by `o_ws / parent_lossyScale` (restores vanilla `1.0x` skate size without shrinking character), applies vanilla `o_skate` relative offset if non-zero, and latches a one-shot standing ground-clearance lift using live `Renderer.bounds` (`[SKATE_LIFT]`).
+  - BMX elbow tuck: gated per arm on `handIKActiveL`/`handIKActiveR` and `dist(hand, bmxHandlebars) <= 0.85m` so free/trick arms are never twisted; refined downward tuck (`dot_up > -0.55`, `0.80x` up to `66 deg`), and added throttled `[BMX_STATE]` probe (max 12 snapshots) logging `anim`, `ik`, `bar_d`, `h_vs_head`, `duL/R`, `sw`, `wd`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
