@@ -149,6 +149,10 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native String nativeConvertCbb(String inPath, String outDir);
     private static native void nativeClearSkin();
     private static native void nativeSetBoostVfxConfig(int hideVfx, float offY, float offZ);
+    private static native void nativeSetSkinTunerConfig(
+        float rootY, float rootZ, float rootScale, float rootYaw,
+        float lpx, float lpy, float lpz, float lrx, float lry, float lrz, float lsc,
+        float rpx, float rpy, float rpz, float rrx, float rry, float rrz, float rsc);
     private static native void nativeSetDiagRecording(boolean enabled, String logPath);
     private static native boolean nativeIsDiagRecording();
     private static native void nativeLogDiagEvent(String tag, String msg);
@@ -854,6 +858,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 }
             }
             setActiveSkinPath(boundPath);
+            pushSkinTunerConfigToNative(boundPath);
         }
         if (!isBridgeReady()) return;
         try {
@@ -965,6 +970,90 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         } catch (Throwable ignored) { }
     }
 
+    static final class SkinTunerData {
+        float rootY = 0f, rootZ = 0f, rootScale = 1f, rootYaw = 0f;
+        float lpx = 0f, lpy = 0f, lpz = 0f, lrx = 0f, lry = 0f, lrz = 0f, lScale = 1f;
+        float rpx = 0f, rpy = 0f, rpz = 0f, rrx = 0f, rry = 0f, rrz = 0f, rScale = 1f;
+        boolean mirror = true;
+        void resetRoot() { rootY = 0f; rootZ = 0f; rootScale = 1f; rootYaw = 0f; }
+        void resetSkates() {
+            lpx = 0f; lpy = 0f; lpz = 0f; lrx = 0f; lry = 0f; lrz = 0f; lScale = 1f;
+            rpx = 0f; rpy = 0f; rpz = 0f; rrx = 0f; rry = 0f; rrz = 0f; rScale = 1f;
+        }
+        void syncRightFromLeftMirrored() {
+            rpx = -lpx; rpy = lpy; rpz = lpz;
+            rrx = lrx; rry = -lry; rrz = -lrz;
+            rScale = lScale;
+        }
+    }
+
+    SkinTunerData getSkinTunerData(String skinPath) {
+        SkinTunerData d = new SkinTunerData();
+        if (skinPath == null || skinPath.isEmpty()) return d;
+        try {
+            String raw = getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE)
+                .getString("skin_tuner_" + boostPrefSuffix(skinPath), "");
+            if (raw != null && !raw.isEmpty()) {
+                JSONObject o = new JSONObject(raw);
+                d.rootY = (float) o.optDouble("ry", 0.0);
+                d.rootZ = (float) o.optDouble("rz", 0.0);
+                d.rootScale = (float) o.optDouble("rs", 1.0);
+                d.rootYaw = (float) o.optDouble("rw", 0.0);
+                d.lpx = (float) o.optDouble("lpx", 0.0);
+                d.lpy = (float) o.optDouble("lpy", 0.0);
+                d.lpz = (float) o.optDouble("lpz", 0.0);
+                d.lrx = (float) o.optDouble("lrx", 0.0);
+                d.lry = (float) o.optDouble("lry", 0.0);
+                d.lrz = (float) o.optDouble("lrz", 0.0);
+                d.lScale = (float) o.optDouble("lsc", 1.0);
+                d.rpx = (float) o.optDouble("rpx", 0.0);
+                d.rpy = (float) o.optDouble("rpy", 0.0);
+                d.rpz = (float) o.optDouble("rpz", 0.0);
+                d.rrx = (float) o.optDouble("rrx", 0.0);
+                d.rry = (float) o.optDouble("rry", 0.0);
+                d.rrz = (float) o.optDouble("rrz", 0.0);
+                d.rScale = (float) o.optDouble("rsc", 1.0);
+                d.mirror = o.optBoolean("mir", true);
+            }
+        } catch (Throwable ignored) { }
+        return d;
+    }
+
+    void saveSkinTunerData(String skinPath, SkinTunerData d) {
+        if (skinPath == null || skinPath.isEmpty() || d == null) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ry", d.rootY); o.put("rz", d.rootZ); o.put("rs", d.rootScale); o.put("rw", d.rootYaw);
+            o.put("lpx", d.lpx); o.put("lpy", d.lpy); o.put("lpz", d.lpz);
+            o.put("lrx", d.lrx); o.put("lry", d.lry); o.put("lrz", d.lrz); o.put("lsc", d.lScale);
+            o.put("rpx", d.rpx); o.put("rpy", d.rpy); o.put("rpz", d.rpz);
+            o.put("rrx", d.rrx); o.put("rry", d.rry); o.put("rrz", d.rrz); o.put("rsc", d.rScale);
+            o.put("mir", d.mirror);
+            getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE).edit()
+                .putString("skin_tuner_" + boostPrefSuffix(skinPath), o.toString()).apply();
+        } catch (Throwable ignored) { }
+        pushSkinTunerConfigToNative(skinPath);
+    }
+
+    void pushSkinTunerConfigToNative(String skinPath) {
+        if (!nativeLoaded) return;
+        try {
+            SkinTunerData d = getSkinTunerData(skinPath);
+            nativeSetSkinTunerConfig(
+                d.rootY, d.rootZ, d.rootScale, d.rootYaw,
+                d.lpx, d.lpy, d.lpz, d.lrx, d.lry, d.lrz, d.lScale,
+                d.rpx, d.rpy, d.rpz, d.rrx, d.rry, d.rrz, d.rScale
+            );
+        } catch (Throwable ignored) { }
+    }
+
+    void setSkinTunerStyle(int moveStyleId) {
+        if (!isBridgeReady()) return;
+        try {
+            nativeSetPlayerLook(-1, -1, moveStyleId);
+        } catch (Throwable ignored) { }
+    }
+
     static int mapCrewBoomCharName(String name) {
         if (name == null) return -1;
         String k = name.trim().toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
@@ -1061,6 +1150,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     activateSkinItem(savedItem, savedItem.selectedOutfit, isSkinApplyDefaultStyle());
                 } else {
                     pushBoostVfxConfigToNative(savedPath);
+                    pushSkinTunerConfigToNative(savedPath);
                 }
             }
         } catch (Throwable ignored) { }
@@ -1074,6 +1164,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         diagLog("SKIN_UI", "activate label=" + si.label + " path=" + si.file.getAbsolutePath() + " sz=" + si.file.length() + " char=" + si.targetChar + " outfit=" + oi + " style=" + applyDefaultStyle + " pf=" + si.prefabName + " ready=" + isBridgeReady());
         if (!isBridgeReady()) return;
         pushBoostVfxConfigToNative(si.file.getAbsolutePath());
+        pushSkinTunerConfigToNative(si.file.getAbsolutePath());
         try {
             int ms = (applyDefaultStyle && si.defaultMovestyle >= 0 && si.defaultMovestyle <= 4) ? si.defaultMovestyle : -1;
             if (si.targetChar >= 0 && si.targetChar < 26) {
@@ -1107,6 +1198,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     void clearCustomSkin() {
         setActiveSkinPath("");
+        pushSkinTunerConfigToNative("");
         diagLog("SKIN_UI", "clearCustomSkin");
         if (!isBridgeReady()) return;
         try {
@@ -1586,7 +1678,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         String meshName = "";
         String texName = "";
         String activeRends = "";
-        int targetChar = 3; // Red by default if CharacterToReplace == None
+        int targetChar = -1; // Standalone CrewBoom overlay slot by default
         int defaultMovestyle = -1;
         int selectedOutfit = 0;
         int outfitCount = 0;
@@ -1699,7 +1791,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         String manifestTex = mo != null ? mo.optString("primaryTexture", "") : "";
         String charName = mo != null ? mo.optString("characterName", mo.optString("name", "")) : "";
         String charId = mo != null ? mo.optString("id", "") : "";
-        int targetChar = mo != null ? mo.optInt("targetChar", 3) : 3;
+        int targetChar = mo != null ? mo.optInt("targetChar", -1) : -1;
         int defaultMs = mo != null ? mo.optInt("defaultMovestyle", -1) : -1;
         int selOutfit = mo != null ? Math.max(0, Math.min(3, mo.optInt("selectedOutfit", 0))) : 0;
         int manVer = mo != null ? mo.optInt("manifestVer", 1) : 1;
@@ -2054,7 +2146,7 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         if (o == null) return;
         int mapped = mapCrewBoomCharName(charToReplace);
         try {
-            o.put("targetChar", mapped >= 0 ? mapped : 3);
+            o.put("targetChar", -1);
             o.put("characterToReplace", charToReplace);
             writeJsonObj(mf, o);
         } catch (Throwable ignored) { }

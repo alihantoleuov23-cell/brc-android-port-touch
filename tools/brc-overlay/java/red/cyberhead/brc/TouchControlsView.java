@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -26,7 +28,11 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -1566,6 +1572,245 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         return false;
     }
 
+    private void openSkin3DTuner(final BrcTouchActivity.SkinItem si) {
+        if (si == null || si.file == null) return;
+        final String skinPath = si.file.getAbsolutePath();
+        final BrcTouchActivity.SkinTunerData td = activity.getSkinTunerData(skinPath);
+        if (td.mirror) td.syncRightFromLeftMirrored();
+        activity.pushSkinTunerConfigToNative(skinPath);
+
+        final Dialog dlg = new Dialog(activity);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dlg.setCancelable(true);
+        dlg.setCanceledOnTouchOutside(false);
+
+        final LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        float rad = M3Ui.dpF(activity, 20f);
+        root.setBackground(M3Ui.radiiBg(
+            0xDD181620,
+            new float[] { rad, rad, rad, rad, 0f, 0f, 0f, 0f },
+            M3Ui.dp(activity, 1),
+            M3Ui.OUTLINE_SUBTLE
+        ));
+        int hp = M3Ui.dp(activity, 12);
+        root.setPadding(hp, M3Ui.dp(activity, 8), hp, M3Ui.dp(activity, 10));
+
+        final LinearLayout panelBody = new LinearLayout(activity);
+        panelBody.setOrientation(LinearLayout.VERTICAL);
+        final boolean[] collapsed = new boolean[] { false };
+        final int[] curTab = new int[] { 0 };
+        final int[] curSide = new int[] { 0 };
+
+        LinearLayout hdr = new LinearLayout(activity);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView titleTv = M3Ui.bodyText(activity, "3D: " + si.label);
+        titleTv.setTypeface(M3Ui.TF_BOLD);
+        hdr.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView foldBtn = M3Ui.pillButton(activity, "▼", M3Ui.BTN_OUTLINED, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                collapsed[0] = !collapsed[0];
+                panelBody.setVisibility(collapsed[0] ? View.GONE : View.VISIBLE);
+                ((TextView) v).setText(collapsed[0] ? "▲" : "▼");
+            }
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        flp.setMargins(0, 0, M3Ui.dp(activity, 6), 0);
+        hdr.addView(foldBtn, flp);
+
+        final Runnable[] rebuildTabRef = new Runnable[1];
+        TextView resetBtn = M3Ui.pillButton(activity, tr("Сброс", "Reset"), M3Ui.BTN_TONAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (curTab[0] == 0) {
+                    td.resetRoot();
+                    activity.saveSkinTunerData(skinPath, td);
+                } else if (curTab[0] == 1) {
+                    td.resetSkates();
+                    activity.saveSkinTunerData(skinPath, td);
+                } else {
+                    activity.setSkinBoostOffsets(skinPath, 0f, 0f);
+                }
+                if (rebuildTabRef[0] != null) rebuildTabRef[0].run();
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, 0, M3Ui.dp(activity, 6), 0);
+        hdr.addView(resetBtn, rlp);
+
+        TextView closeBtn = M3Ui.pillButton(activity, "✕", M3Ui.BTN_DANGER, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        hdr.addView(closeBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(hdr, M3Ui.matchWrap(0, M3Ui.dp(activity, 6)));
+
+        M3Ui.SegmentedGroup stanceSeg = new M3Ui.SegmentedGroup(activity, new String[] {
+            tr("Пешком", "Foot"), "BMX", tr("Скейт", "Skate"), tr("Ролики", "Inline")
+        });
+        stanceSeg.setSelectedIndex(0);
+        stanceSeg.setOnSegmentListener(new M3Ui.OnSegmentListener() {
+            @Override public void onSegmentSelected(int index) {
+                activity.setSkinTunerStyle(index);
+            }
+        });
+        panelBody.addView(stanceSeg, M3Ui.matchWrap(0, M3Ui.dp(activity, 6)));
+
+        M3Ui.SegmentedGroup tabSeg = new M3Ui.SegmentedGroup(activity, new String[] {
+            tr("Модель", "Model"), tr("Ролики", "Skates"), tr("Буст", "Boost")
+        });
+        tabSeg.setSelectedIndex(0);
+        panelBody.addView(tabSeg, M3Ui.matchWrap(0, M3Ui.dp(activity, 6)));
+
+        final ScrollView scroll = new ScrollView(activity);
+        final int maxH = M3Ui.dp(activity, 175);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxH));
+        final LinearLayout tabContent = new LinearLayout(activity);
+        tabContent.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(tabContent);
+        panelBody.addView(scroll);
+        root.addView(panelBody);
+
+        final Runnable saveAll = new Runnable() {
+            @Override public void run() {
+                if (td.mirror) td.syncRightFromLeftMirrored();
+                activity.saveSkinTunerData(skinPath, td);
+            }
+        };
+
+        rebuildTabRef[0] = new Runnable() {
+            @Override public void run() {
+                tabContent.removeAllViews();
+                if (curTab[0] == 0) {
+                    addTunerSlider(tabContent, tr("Высота (Y)", "Height (Y)"), -0.50f, 0.50f, 0.005f, td.rootY, " м", new TunerFloatCb() {
+                        @Override public void onVal(float v) { td.rootY = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, tr("Смещение (Z)", "Offset (Z)"), -0.50f, 0.50f, 0.005f, td.rootZ, " м", new TunerFloatCb() {
+                        @Override public void onVal(float v) { td.rootZ = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, tr("Масштаб", "Scale"), 0.50f, 1.60f, 0.01f, td.rootScale, "x", new TunerFloatCb() {
+                        @Override public void onVal(float v) { td.rootScale = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, tr("Поворот Yaw", "Yaw"), -180f, 180f, 1f, td.rootYaw, "°", new TunerFloatCb() {
+                        @Override public void onVal(float v) { td.rootYaw = v; saveAll.run(); }
+                    });
+                } else if (curTab[0] == 1) {
+                    M3Ui.SwitchRow mirSw = new M3Ui.SwitchRow(
+                        activity,
+                        tr("Зеркально L = R", "Mirror L = R"),
+                        tr("Автоматически повторять настройку на оба ролика", "Mirror left skate offset onto right skate"),
+                        td.mirror
+                    );
+                    mirSw.setOnCheckedChangeListener(new M3Ui.OnCheckedListener() {
+                        @Override public void onCheckedChanged(M3Ui.SwitchRow row, boolean isChecked) {
+                            td.mirror = isChecked;
+                            if (isChecked) {
+                                curSide[0] = 0;
+                                td.syncRightFromLeftMirrored();
+                            }
+                            activity.saveSkinTunerData(skinPath, td);
+                            rebuildTabRef[0].run();
+                        }
+                    });
+                    tabContent.addView(mirSw);
+
+                    if (!td.mirror) {
+                        M3Ui.SegmentedGroup sideSeg = new M3Ui.SegmentedGroup(activity, new String[] {
+                            tr("Левый (L)", "Left (L)"), tr("Правый (R)", "Right (R)")
+                        });
+                        sideSeg.setSelectedIndex(curSide[0]);
+                        sideSeg.setOnSegmentListener(new M3Ui.OnSegmentListener() {
+                            @Override public void onSegmentSelected(int index) {
+                                curSide[0] = index;
+                                rebuildTabRef[0].run();
+                            }
+                        });
+                        tabContent.addView(sideSeg, M3Ui.matchWrap(M3Ui.dp(activity, 4), M3Ui.dp(activity, 4)));
+                    }
+
+                    final boolean isRight = (!td.mirror && curSide[0] == 1);
+                    addTunerSlider(tabContent, "Pos X", -0.25f, 0.25f, 0.005f, isRight ? td.rpx : td.lpx, " м", new TunerFloatCb() {
+                        @Override public void onVal(float v) { if (isRight) td.rpx = v; else td.lpx = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, "Pos Y", -0.25f, 0.25f, 0.005f, isRight ? td.rpy : td.lpy, " м", new TunerFloatCb() {
+                        @Override public void onVal(float v) { if (isRight) td.rpy = v; else td.lpy = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, "Pos Z", -0.25f, 0.25f, 0.005f, isRight ? td.rpz : td.lpz, " м", new TunerFloatCb() {
+                        @Override public void onVal(float v) { if (isRight) td.rpz = v; else td.lpz = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, "Pitch X", -90f, 90f, 1f, isRight ? td.rrx : td.lrx, "°", new TunerFloatCb() {
+                        @Override public void onVal(float v) { if (isRight) td.rrx = v; else td.lrx = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, "Yaw Y", -90f, 90f, 1f, isRight ? td.rry : td.lry, "°", new TunerFloatCb() {
+                        @Override public void onVal(float v) { if (isRight) td.rry = v; else td.lry = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, "Roll Z", -90f, 90f, 1f, isRight ? td.rrz : td.lrz, "°", new TunerFloatCb() {
+                        @Override public void onVal(float v) { if (isRight) td.rrz = v; else td.lrz = v; saveAll.run(); }
+                    });
+                    addTunerSlider(tabContent, tr("Масштаб", "Scale"), 0.50f, 1.60f, 0.01f, isRight ? td.rScale : td.lScale, "x", new TunerFloatCb() {
+                        @Override public void onVal(float v) { if (isRight) td.rScale = v; else td.lScale = v; saveAll.run(); }
+                    });
+                } else {
+                    final float[] bzVal = new float[] { activity.getSkinBoostOffsetZ(skinPath) };
+                    final float[] byVal = new float[] { activity.getSkinBoostOffsetY(skinPath) };
+                    addTunerSlider(tabContent, tr("Высота буста (Y)", "Boost Height (Y)"), -0.60f, 0.60f, 0.01f, byVal[0], " м", new TunerFloatCb() {
+                        @Override public void onVal(float v) { byVal[0] = v; activity.setSkinBoostOffsets(skinPath, byVal[0], bzVal[0]); }
+                    });
+                    addTunerSlider(tabContent, tr("Отступ буста (Z)", "Boost Back (Z)"), -0.50f, 0.50f, 0.01f, bzVal[0], " м", new TunerFloatCb() {
+                        @Override public void onVal(float v) { bzVal[0] = v; activity.setSkinBoostOffsets(skinPath, byVal[0], bzVal[0]); }
+                    });
+                }
+            }
+        };
+
+        tabSeg.setOnSegmentListener(new M3Ui.OnSegmentListener() {
+            @Override public void onSegmentSelected(int index) {
+                curTab[0] = index;
+                rebuildTabRef[0].run();
+            }
+        });
+        rebuildTabRef[0].run();
+
+        dlg.setContentView(root);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+            w.setGravity(Gravity.BOTTOM);
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.show();
+    }
+
+    private interface TunerFloatCb {
+        void onVal(float v);
+    }
+
+    private void addTunerSlider(LinearLayout parent, final String label, final float minV, final float maxV, final float step, float curV, final String unit, final TunerFloatCb cb) {
+        final int maxProg = Math.max(1, Math.round((maxV - minV) / step));
+        final int initProg = clampInt(Math.round((curV - minV) / step), 0, maxProg);
+        final String fmt = (step >= 1f) ? "%s: %+.0f%s" : (step >= 0.01f ? "%s: %.2f%s" : "%s: %+.3f%s");
+        final float initDisp = minV + initProg * step;
+        final M3Ui.SliderHolder h = M3Ui.sliderCard(activity, String.format(Locale.US, fmt, label, initDisp, unit), maxProg, initProg, null);
+        h.slider.setOnSliderChangeListener(new M3Ui.OnSliderChangeListener() {
+            @Override public void onProgressChanged(M3Ui.SliderView sb, int p, boolean u) {
+                float v = minV + p * step;
+                if (Math.abs(v) < step * 0.25f && minV < 0f && maxV > 0f) v = 0f;
+                h.label.setText(String.format(Locale.US, fmt, label, v, unit));
+                if (u) cb.onVal(v);
+            }
+            @Override public void onStopTrackingTouch(M3Ui.SliderView sb) {
+                float v = minV + sb.getProgress() * step;
+                if (Math.abs(v) < step * 0.25f && minV < 0f && maxV > 0f) v = 0f;
+                cb.onVal(v);
+            }
+        });
+        parent.addView(h.card);
+    }
+
     private void showCharacterSkinDialog() {
         final String[] charNames = new String[] {
             tr("Не менять", "Do not change"),
@@ -1586,8 +1831,9 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         final String[] shortStyleNames = new String[] {
             tr("Пешком", "On Foot"), "BMX", tr("Скейт", "Skateboard"), tr("Ролики", "Skates"), tr("Спец-скейт", "Special")
         };
-        final String[] bindCharNames = new String[26];
-        for (int i = 0; i < 26; i++) bindCharNames[i] = charNames[i + 1];
+        final String[] bindCharNames = new String[27];
+        bindCharNames[0] = tr("Отдельный слот (не заменяет)", "Standalone slot (no replace)");
+        for (int i = 0; i < 26; i++) bindCharNames[i + 1] = charNames[i + 1];
 
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -1637,6 +1883,50 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             statusPillTv.setText(tr("Стандартный персонаж (скин не выбран)", "Default character (no custom skin)"));
         }
         layout.addView(statusPillTv);
+
+        if (fActiveItem != null) {
+            TextView open3dBtn = M3Ui.pillButton(
+                activity,
+                tr("3D настройка префаба (Модель / Ролики / Буст)", "3D Prefab Tuner (Model / Skates / Boost)"),
+                M3Ui.BTN_PRIMARY,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                        openSkin3DTuner(fActiveItem);
+                    }
+                }
+            );
+            layout.addView(open3dBtn, M3Ui.matchWrap(M3Ui.dp(activity, 8), M3Ui.dp(activity, 4)));
+        }
+
+        if (!skins.isEmpty()) {
+            HorizontalScrollView slotScroll = new HorizontalScrollView(activity);
+            slotScroll.setHorizontalScrollBarEnabled(false);
+            slotScroll.setLayoutParams(M3Ui.matchWrap(M3Ui.dp(activity, 4), M3Ui.dp(activity, 4)));
+            LinearLayout slotRow = new LinearLayout(activity);
+            slotRow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int siIdx = 0; siIdx < skins.size(); siIdx++) {
+                final BrcTouchActivity.SkinItem slotItem = skins.get(siIdx);
+                final boolean isSlotAct = (slotItem.file != null && slotItem.file.getAbsolutePath().equals(activePath));
+                TextView chip = M3Ui.pillButton(
+                    activity,
+                    (isSlotAct ? "✓ " : "★ ") + slotItem.label,
+                    isSlotAct ? M3Ui.BTN_PRIMARY : M3Ui.BTN_TONAL,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            activity.activateSkinItem(slotItem, slotItem.selectedOutfit, activity.isSkinApplyDefaultStyle());
+                            if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                            showCharacterSkinDialog();
+                        }
+                    }
+                );
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                clp.setMargins(0, 0, M3Ui.dp(activity, 6), 0);
+                slotRow.addView(chip, clp);
+            }
+            slotScroll.addView(slotRow);
+            layout.addView(slotScroll);
+        }
 
         layout.addView(M3Ui.sectionHeader(activity, tr("CrewBoom 3D скины (.cbb / .zip)", "CrewBoom 3D Skins (.cbb / .zip)")));
 
@@ -1799,9 +2089,9 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 titleTv.setPadding(0, 0, 0, M3Ui.dp(activity, 2));
                 card.addView(titleTv);
 
-                int initChar = (si.targetChar >= 0 && si.targetChar < 26) ? si.targetChar : 3;
+                int initPick = (si.targetChar >= 0 && si.targetChar < 26) ? (si.targetChar + 1) : 0;
                 StringBuilder meta = new StringBuilder();
-                meta.append(tr("Слот: ", "Slot: ")).append(bindCharNames[initChar]);
+                meta.append(tr("Слот: ", "Slot: ")).append(bindCharNames[initPick]);
                 if (si.defaultMovestyle >= 0 && si.defaultMovestyle < shortStyleNames.length) {
                     meta.append(" • ").append(shortStyleNames[si.defaultMovestyle]);
                 }
@@ -1840,14 +2130,15 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
 
                 final M3Ui.PickerRow bindPick = new M3Ui.PickerRow(
                     activity,
-                    tr("Заменяет персонажа", "Replaces character"),
+                    tr("Режим слота", "Slot mode"),
                     bindCharNames,
-                    initChar
+                    initPick
                 );
                 bindPick.setOnSelectedListener(new M3Ui.OnPickerSelectListener() {
                     @Override public void onSelected(M3Ui.PickerRow p, int pos) {
-                        if (pos != si.targetChar) {
-                            activity.setSkinTargetChar(si, pos);
+                        int newTc = pos - 1;
+                        if (newTc != si.targetChar) {
+                            activity.setSkinTargetChar(si, newTc);
                             if (isAct) {
                                 activity.activateSkinItem(si, si.selectedOutfit, applyStyleSw.isChecked());
                             }
@@ -1867,7 +2158,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                     outfitSeg.setSelectedIndex(Math.max(0, Math.min(nOutfits - 1, si.selectedOutfit)));
                     outfitSeg.setOnSegmentListener(new M3Ui.OnSegmentListener() {
                         @Override public void onSegmentSelected(int index) {
-                            si.targetChar = bindPick.getSelectedItemPosition();
+                            si.targetChar = bindPick.getSelectedItemPosition() - 1;
                             activity.setSkinOutfit(si, index);
                             if (!isAct) {
                                 if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
@@ -1888,18 +2179,33 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                     isAct ? M3Ui.BTN_PRIMARY : M3Ui.BTN_TONAL,
                     new View.OnClickListener() {
                         @Override public void onClick(View v) {
-                            si.targetChar = bindPick.getSelectedItemPosition();
+                            si.targetChar = bindPick.getSelectedItemPosition() - 1;
                             activity.setSkinTargetChar(si, si.targetChar);
                             activity.activateSkinItem(si, si.selectedOutfit, applyStyleSw.isChecked());
-                            Toast.makeText(activity, tr("Персонаж и скин применены: ", "Character & skin applied: ") + si.label, Toast.LENGTH_SHORT).show();
+                            Toast.makeText(activity, tr("Скин применён: ", "Skin applied: ") + si.label, Toast.LENGTH_SHORT).show();
                             if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
                             showCharacterSkinDialog();
                         }
                     }
                 );
                 LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                alp.setMargins(0, 0, M3Ui.dp(activity, 8), 0);
+                alp.setMargins(0, 0, M3Ui.dp(activity, 6), 0);
                 rowBtns.addView(actBtn, alp);
+
+                TextView tune3dBtn = M3Ui.pillButton(activity, "3D", M3Ui.BTN_OUTLINED, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        si.targetChar = bindPick.getSelectedItemPosition() - 1;
+                        activity.setSkinTargetChar(si, si.targetChar);
+                        if (!isAct) {
+                            activity.activateSkinItem(si, si.selectedOutfit, applyStyleSw.isChecked());
+                        }
+                        if (skinDlgRef[0] != null) skinDlgRef[0].dismiss();
+                        openSkin3DTuner(si);
+                    }
+                });
+                LinearLayout.LayoutParams t3lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                t3lp.setMargins(0, 0, M3Ui.dp(activity, 6), 0);
+                rowBtns.addView(tune3dBtn, t3lp);
 
                 TextView delBtn = M3Ui.pillButton(activity, "✕", M3Ui.BTN_DANGER, new View.OnClickListener() {
                     @Override public void onClick(View v) {

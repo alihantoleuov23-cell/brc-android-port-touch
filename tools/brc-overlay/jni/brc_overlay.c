@@ -888,6 +888,14 @@ static int g_cb_skate_diag_logged = 0;
 static int g_cb_spec_skate_diag_logged = 0;
 static int g_cb_spec_skate_tried = 0;
 static int g_cb_spec_skate_fix_logged = 0;
+typedef struct { int root_active; int skate_active; float root_y; float root_z; float root_scale; float root_yaw; float sk_l_pos[3]; float sk_l_rot[3]; float sk_l_scale; float sk_r_pos[3]; float sk_r_rot[3]; float sk_r_scale; } SkinTunerCfg;
+static SkinTunerCfg g_skin_tuner = { 0, 0, 0.0f, 0.0f, 1.0f, 0.0f, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 1.0f, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 1.0f };
+static uint32_t g_tuner_gen = 1u;
+static uint32_t g_cb_last_root_gen = 0u;
+static int g_cb_base_model_ok = 0;
+static int g_cb_tuner_root_applied = 0;
+static int g_cb_base_skate_ok[2] = {0, 0};
+static int g_cb_tuner_skate_applied = 0;
 #define MAX_CB_OWN_RENDS 128
 static void* g_cb_own_rends[MAX_CB_OWN_RENDS];
 static uint32_t g_cb_own_rend_gcs[MAX_CB_OWN_RENDS];
@@ -5566,6 +5574,12 @@ static void cb_log_jp_children_rec(void* tf, int depth, int* budget) {
 static int g_cb_orig_jp_valid = 0;
 static int g_cb_jp_use_orig_off = 0;
 static Vec3 g_cb_orig_jp_rel_off = { 0.0f, 0.0f, 0.0f };
+static Vec3 g_cb_base_model_lpos = { 0.0f, 0.0f, 0.0f };
+static Quat g_cb_base_model_lrot = { 0.0f, 0.0f, 0.0f, 1.0f };
+static Vec3 g_cb_base_model_lscale = { 1.0f, 1.0f, 1.0f };
+static Vec3 g_cb_base_skate_lpos[2] = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } };
+static Quat g_cb_base_skate_lrot[2] = { { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } };
+static Vec3 g_cb_base_skate_lscale[2] = { { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } };
 static Quat g_cb_orig_jp_rel_rot = { 0.0f, 0.0f, 0.0f, 1.0f };
 static int g_cb_orig_jp_child_ok[3] = { 0, 0, 0 };
 static Quat g_cb_orig_jp_child_lr[3] = { {0.0f,0.0f,0.0f,1.0f}, {0.0f,0.0f,0.0f,1.0f}, {0.0f,0.0f,0.0f,1.0f} };
@@ -6602,9 +6616,64 @@ static void apply_cb_special_skateboard_fallback(void) {
     }
 }
 
+static Quat cb_euler_xyz_quat(float rx_deg, float ry_deg, float rz_deg) {
+    const float d2r = 0.01745329251994329577f;
+    Quat qx = quat_axis_angle((Vec3){1.0f, 0.0f, 0.0f}, rx_deg * d2r);
+    Quat qy = quat_axis_angle((Vec3){0.0f, 1.0f, 0.0f}, ry_deg * d2r);
+    Quat qz = quat_axis_angle((Vec3){0.0f, 0.0f, 1.0f}, rz_deg * d2r);
+    return quat_normalize(quat_mul(quat_mul(qy, qx), qz));
+}
+
+static void apply_cb_skin_tuner_root(void) {
+    if (!g_cb_swapped_active || !is_unity_obj_alive(g_custom_prefab_go)) return;
+    SkinTunerCfg cfg;
+    uint32_t gen;
+    pthread_mutex_lock(&g_skin_lock);
+    cfg = g_skin_tuner;
+    gen = g_tuner_gen;
+    pthread_mutex_unlock(&g_skin_lock);
+    if (gen == g_cb_last_root_gen && g_cb_tuner_root_applied == cfg.root_active) return;
+    if (!cfg.root_active && !g_cb_tuner_root_applied) {
+        g_cb_last_root_gen = gen;
+        return;
+    }
+    void* model_tf = cb_get_go_tf(g_custom_prefab_go);
+    if (!is_unity_obj_alive(model_tf)) return;
+    if (!g_cb_base_model_ok) {
+        if (tf_get_vec3(g_m_tf_get_lpos, model_tf, &g_cb_base_model_lpos) &&
+            tf_get_quat(g_m_tf_get_lrot, model_tf, &g_cb_base_model_lrot) &&
+            tf_get_vec3(g_m_tf_get_lscale, model_tf, &g_cb_base_model_lscale)) {
+            g_cb_base_model_ok = 1;
+        } else {
+            return;
+        }
+    }
+    Vec3 lp = g_cb_base_model_lpos;
+    Quat lr = g_cb_base_model_lrot;
+    Vec3 ls = g_cb_base_model_lscale;
+    if (cfg.root_active) {
+        lp.y += cfg.root_y;
+        lp.z += cfg.root_z;
+        if (fabsf(cfg.root_yaw) > 0.01f) {
+            const float d2r = 0.01745329251994329577f;
+            lr = quat_normalize(quat_mul(lr, quat_axis_angle((Vec3){0.0f, 1.0f, 0.0f}, cfg.root_yaw * d2r)));
+        }
+        ls.x *= cfg.root_scale;
+        ls.y *= cfg.root_scale;
+        ls.z *= cfg.root_scale;
+        g_cb_tuner_root_applied = 1;
+    } else {
+        g_cb_tuner_root_applied = 0;
+    }
+    if (g_m_tf_set_lpos) { void* a[1] = { &lp }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lpos, model_tf, a, &e); }
+    if (g_m_tf_set_lrot) { void* a[1] = { &lr }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lrot, model_tf, a, &e); }
+    if (g_m_tf_set_lscale) { void* a[1] = { &ls }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lscale, model_tf, a, &e); }
+    g_cb_last_root_gen = gen;
+}
+
 /* Replicates PC CrewBoom CharacterPatches.InlineSkatesTransformPatch 1:1:
    If the character defines skateOffsetL and skateOffsetR, copy their local transform to skateL/R.
-   Otherwise leave Unity/BRC's native skate transforms completely untouched. */
+   When the user explicitly adjusts per-skin 3D tuner sliders, apply those deltas on top of the base transform. */
 static void apply_cb_inline_skate_offsets(void) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
     if (!g_f_pl_move_style || !s_field_get) return;
@@ -6616,23 +6685,60 @@ static void apply_cb_inline_skate_offsets(void) {
     }
     void* sl_tf = cb_get_go_tf(g_cb_skate_l_go);
     void* sr_tf = cb_get_go_tf(g_cb_skate_r_go);
-    if (is_unity_obj_alive(g_cb_skate_off_l_tf) && is_unity_obj_alive(g_cb_skate_off_r_tf) &&
+    SkinTunerCfg cfg;
+    pthread_mutex_lock(&g_skin_lock);
+    cfg = g_skin_tuner;
+    pthread_mutex_unlock(&g_skin_lock);
+    int has_prefab_off = (is_unity_obj_alive(g_cb_skate_off_l_tf) && is_unity_obj_alive(g_cb_skate_off_r_tf));
+    if ((has_prefab_off || cfg.skate_active || g_cb_tuner_skate_applied) &&
         is_unity_obj_alive(sl_tf) && is_unity_obj_alive(sr_tf)) {
         void* offs[2] = { g_cb_skate_off_l_tf, g_cb_skate_off_r_tf };
         void* dsts[2] = { sl_tf, sr_tf };
+        const float* upos[2] = { cfg.sk_l_pos, cfg.sk_r_pos };
+        const float* urot[2] = { cfg.sk_l_rot, cfg.sk_r_rot };
+        const float usc[2] = { cfg.sk_l_scale, cfg.sk_r_scale };
         for (int i = 0; i < 2; i++) {
-            Vec3 lp, ls; Quat lr;
-            if (tf_get_vec3(g_m_tf_get_lpos, offs[i], &lp) && g_m_tf_set_lpos) {
+            Vec3 lp = {0.0f, 0.0f, 0.0f}, ls = {1.0f, 1.0f, 1.0f};
+            Quat lr = {0.0f, 0.0f, 0.0f, 1.0f};
+            int have_lp = 0, have_lr = 0, have_ls = 0;
+            if (has_prefab_off) {
+                have_lp = tf_get_vec3(g_m_tf_get_lpos, offs[i], &lp);
+                have_lr = tf_get_quat(g_m_tf_get_lrot, offs[i], &lr);
+                have_ls = tf_get_vec3(g_m_tf_get_lscale, offs[i], &ls);
+            } else {
+                if (!g_cb_base_skate_ok[i]) {
+                    if (tf_get_vec3(g_m_tf_get_lpos, dsts[i], &g_cb_base_skate_lpos[i]) &&
+                        tf_get_quat(g_m_tf_get_lrot, dsts[i], &g_cb_base_skate_lrot[i]) &&
+                        tf_get_vec3(g_m_tf_get_lscale, dsts[i], &g_cb_base_skate_lscale[i])) {
+                        g_cb_base_skate_ok[i] = 1;
+                    }
+                }
+                if (g_cb_base_skate_ok[i]) {
+                    lp = g_cb_base_skate_lpos[i];
+                    lr = g_cb_base_skate_lrot[i];
+                    ls = g_cb_base_skate_lscale[i];
+                    have_lp = have_lr = have_ls = 1;
+                }
+            }
+            if (cfg.skate_active) {
+                if (have_lp) { lp.x += upos[i][0]; lp.y += upos[i][1]; lp.z += upos[i][2]; }
+                if (have_lr && (fabsf(urot[i][0]) > 0.01f || fabsf(urot[i][1]) > 0.01f || fabsf(urot[i][2]) > 0.01f)) {
+                    lr = quat_normalize(quat_mul(lr, cb_euler_xyz_quat(urot[i][0], urot[i][1], urot[i][2])));
+                }
+                if (have_ls) { ls.x *= usc[i]; ls.y *= usc[i]; ls.z *= usc[i]; }
+            }
+            if (have_lp && g_m_tf_set_lpos) {
                 void* a[1] = { &lp }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lpos, dsts[i], a, &e);
             }
-            if (tf_get_quat(g_m_tf_get_lrot, offs[i], &lr) && g_m_tf_set_lrot) {
+            if (have_lr && g_m_tf_set_lrot) {
                 void* a[1] = { &lr }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lrot, dsts[i], a, &e);
             }
-            if (tf_get_vec3(g_m_tf_get_lscale, offs[i], &ls) && g_m_tf_set_lscale) {
+            if (have_ls && g_m_tf_set_lscale) {
                 void* a[1] = { &ls }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lscale, dsts[i], a, &e);
             }
         }
-        if (!g_cb_skate_off_logged) {
+        g_cb_tuner_skate_applied = cfg.skate_active ? 1 : 0;
+        if (has_prefab_off && !g_cb_skate_off_logged) {
             g_cb_skate_off_logged = 1;
             diag_log("CB_SWAP", "inline skateOffset L/R applied");
         }
@@ -6673,6 +6779,12 @@ static void cb_clear_swap_handles(void) {
     g_cb_spec_skate_diag_logged = 0;
     g_cb_spec_skate_tried = 0;
     g_cb_spec_skate_fix_logged = 0;
+    g_cb_last_root_gen = 0u;
+    g_cb_base_model_ok = 0;
+    g_cb_tuner_root_applied = 0;
+    g_cb_base_skate_ok[0] = 0;
+    g_cb_base_skate_ok[1] = 0;
+    g_cb_tuner_skate_applied = 0;
     g_cb_jp_move_tf = NULL;
     g_cb_jp_back_tf = NULL;
     g_cb_jp_is_fallback = 0;
@@ -9667,6 +9779,7 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
     g_in_late_hook = 1;
     if (g_cb_swapped_active) {
         set_crash_step("late_hook_cb_swap");
+        apply_cb_skin_tuner_root();
         apply_cb_jetpack_back_offset();
         apply_cb_inline_skate_offsets();
         apply_cb_special_skateboard_fallback();
@@ -10277,6 +10390,54 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeSetBoostVfxConfig(
     g_boost_off_z = cz;
     pthread_mutex_unlock(&g_skin_lock);
     diag_log("BOOST_VFX", "cfg hide_all=%d hide_burst=%d offY=%.2f offZ=%.2f", hide_all, hide_burst, cy, cz);
+}
+
+static float clamp_tuner_f(float v, float lo, float hi, float def_v) {
+    if (!isfinite(v)) return def_v;
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeSetSkinTunerConfig(
+        JNIEnv* env, jclass cls,
+        jfloat rootY, jfloat rootZ, jfloat rootScale, jfloat rootYaw,
+        jfloat lpx, jfloat lpy, jfloat lpz, jfloat lrx, jfloat lry, jfloat lrz, jfloat lsc,
+        jfloat rpx, jfloat rpy, jfloat rpz, jfloat rrx, jfloat rry, jfloat rrz, jfloat rsc) {
+    (void)env; (void)cls;
+    SkinTunerCfg c;
+    c.root_y = clamp_tuner_f((float)rootY, -0.50f, 0.50f, 0.0f);
+    c.root_z = clamp_tuner_f((float)rootZ, -0.50f, 0.50f, 0.0f);
+    c.root_scale = clamp_tuner_f((float)rootScale, 0.50f, 1.60f, 1.0f);
+    c.root_yaw = clamp_tuner_f((float)rootYaw, -180.0f, 180.0f, 0.0f);
+    c.sk_l_pos[0] = clamp_tuner_f((float)lpx, -0.25f, 0.25f, 0.0f);
+    c.sk_l_pos[1] = clamp_tuner_f((float)lpy, -0.25f, 0.25f, 0.0f);
+    c.sk_l_pos[2] = clamp_tuner_f((float)lpz, -0.25f, 0.25f, 0.0f);
+    c.sk_l_rot[0] = clamp_tuner_f((float)lrx, -90.0f, 90.0f, 0.0f);
+    c.sk_l_rot[1] = clamp_tuner_f((float)lry, -90.0f, 90.0f, 0.0f);
+    c.sk_l_rot[2] = clamp_tuner_f((float)lrz, -90.0f, 90.0f, 0.0f);
+    c.sk_l_scale = clamp_tuner_f((float)lsc, 0.50f, 1.60f, 1.0f);
+    c.sk_r_pos[0] = clamp_tuner_f((float)rpx, -0.25f, 0.25f, 0.0f);
+    c.sk_r_pos[1] = clamp_tuner_f((float)rpy, -0.25f, 0.25f, 0.0f);
+    c.sk_r_pos[2] = clamp_tuner_f((float)rpz, -0.25f, 0.25f, 0.0f);
+    c.sk_r_rot[0] = clamp_tuner_f((float)rrx, -90.0f, 90.0f, 0.0f);
+    c.sk_r_rot[1] = clamp_tuner_f((float)rry, -90.0f, 90.0f, 0.0f);
+    c.sk_r_rot[2] = clamp_tuner_f((float)rrz, -90.0f, 90.0f, 0.0f);
+    c.sk_r_scale = clamp_tuner_f((float)rsc, 0.50f, 1.60f, 1.0f);
+    c.root_active = (fabsf(c.root_y) > 0.0005f || fabsf(c.root_z) > 0.0005f ||
+                     fabsf(c.root_scale - 1.0f) > 0.001f || fabsf(c.root_yaw) > 0.05f) ? 1 : 0;
+    c.skate_active = (fabsf(c.sk_l_pos[0]) > 0.0005f || fabsf(c.sk_l_pos[1]) > 0.0005f || fabsf(c.sk_l_pos[2]) > 0.0005f ||
+                      fabsf(c.sk_l_rot[0]) > 0.05f || fabsf(c.sk_l_rot[1]) > 0.05f || fabsf(c.sk_l_rot[2]) > 0.05f ||
+                      fabsf(c.sk_l_scale - 1.0f) > 0.001f ||
+                      fabsf(c.sk_r_pos[0]) > 0.0005f || fabsf(c.sk_r_pos[1]) > 0.0005f || fabsf(c.sk_r_pos[2]) > 0.0005f ||
+                      fabsf(c.sk_r_rot[0]) > 0.05f || fabsf(c.sk_r_rot[1]) > 0.05f || fabsf(c.sk_r_rot[2]) > 0.05f ||
+                      fabsf(c.sk_r_scale - 1.0f) > 0.001f) ? 1 : 0;
+    pthread_mutex_lock(&g_skin_lock);
+    g_skin_tuner = c;
+    g_tuner_gen++;
+    if (g_tuner_gen == 0u) g_tuner_gen = 1u;
+    pthread_mutex_unlock(&g_skin_lock);
 }
 
 JNIEXPORT void JNICALL

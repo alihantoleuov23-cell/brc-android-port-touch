@@ -461,3 +461,8 @@ User needs to record a short `REC` log + screenshots covering all 3 items:
 - `PlayerStreamingComponent.UpdateCharacterModel()`: gate VFX rebind (`boostpackTrail`, `spraypaint`, `ring`, `SetDustEmission`, `SetRingEmission`) on `CharacterVisual.hasEffects`.
 - `CharacterDefinitionExtensions.SetOutfit()`: sync `Reptile.StoryBlinkAnimation.mainRenderer` & `characterMesh` on in-place outfit switch.
 - `CharacterPatches.InlineSkatesTransformPatch`: check direct child `skateOffsetL/R` under `footL/footR` first before recursive fallback.
+
+### Turn 5 Live 3D Skin Tuner & Standalone Overlay Slots
+- Imported CrewBoom skins default to standalone overlay slot (`targetChar = -1`), leaving vanilla characters untouched unless explicitly overridden.
+- Added floating translucent live 3D prefab tuner (`openSkin3DTuner`) in `TouchControlsView` with Model (`rootY/Z/Scale/Yaw`), Skates (`skateOffsetL/R` pos/rot/scale with mirror toggle), and Boost (`boostPos Y/Z`) tabs plus live stance buttons (`Foot/BMX/Skate/Inline`).
+- Added `nativeSetSkinTunerConfig` in `brc_overlay.c` applying pure user deltas on top of authored prefab/native transforms (zero changes when all sliders are at default `0 / 1.0`).
