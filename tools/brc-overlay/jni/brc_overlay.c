@@ -291,8 +291,6 @@ typedef const void* (*fn_assembly_get_image)(const void* assembly);
 typedef void* (*fn_class_from_name)(const void* image, const char* ns, const char* name);
 typedef void* (*fn_class_get_method)(void* klass, const char* name, int argsCount);
 typedef void* (*fn_class_get_field)(void* klass, const char* name);
-typedef void* (*fn_class_get_property)(void* klass, const char* name);
-typedef void* (*fn_property_get_get_method)(void* prop);
 typedef void  (*fn_field_get_value)(void* obj, void* field, void* value);
 typedef void  (*fn_field_set_value)(void* obj, void* field, void* value);
 typedef void  (*fn_field_static_get_value)(void* field, void* value);
@@ -342,8 +340,6 @@ static fn_assembly_get_image s_asm_get_image = NULL;
 static fn_class_from_name s_class_from_name = NULL;
 static fn_class_get_method s_class_get_method = NULL;
 static fn_class_get_field s_class_get_field = NULL;
-static fn_class_get_property s_class_get_prop = NULL;
-static fn_property_get_get_method s_prop_get_getter = NULL;
 static fn_field_get_value s_field_get = NULL;
 static fn_field_set_value s_field_set = NULL;
 static fn_field_static_get_value s_field_static_get = NULL;
@@ -674,7 +670,6 @@ static void* g_m_tf_get_lossy_scale = NULL;
 static void* g_t_animator = NULL;
 static void* g_m_anim_get_bone = NULL;
 static void* g_m_anim_get_is_human = NULL;
-static void* g_m_anim_get_hscale = NULL;
 static void* g_m_anim_set_root_mot = NULL;
 static void* g_m_anim_set_cull = NULL;
 static void* g_m_anim_get_ctrl = NULL;
@@ -1513,11 +1508,6 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_t_animator = get_refl_type(k_anim);
         g_m_anim_get_bone = s_class_get_method(k_anim, "GetBoneTransform", 1);
         g_m_anim_get_is_human = s_class_get_method(k_anim, "get_isHuman", 0);
-        g_m_anim_get_hscale = s_class_get_method(k_anim, "get_humanScale", 0);
-        if (!g_m_anim_get_hscale && s_class_get_prop && s_prop_get_getter) {
-            void* p_hs = s_class_get_prop(k_anim, "humanScale");
-            if (p_hs) g_m_anim_get_hscale = s_prop_get_getter(p_hs);
-        }
         g_m_anim_set_root_mot = s_class_get_method(k_anim, "set_applyRootMotion", 1);
         g_m_anim_set_cull = s_class_get_method(k_anim, "set_cullingMode", 1);
         g_m_anim_get_ctrl = s_class_get_method(k_anim, "get_runtimeAnimatorController", 0);
@@ -4827,42 +4817,6 @@ static Quat quat_from_to(Vec3 from, Vec3 to) {
 static Quat cb_quat_conj(Quat q) {
     return quat_normalize((Quat){ -q.x, -q.y, -q.z, q.w });
 }
-static Quat cb_quat_from_basis(Vec3 r, Vec3 u, Vec3 f) {
-    float m00 = r.x, m01 = u.x, m02 = f.x;
-    float m10 = r.y, m11 = u.y, m12 = f.y;
-    float m20 = r.z, m21 = u.z, m22 = f.z;
-    float tr = m00 + m11 + m22;
-    Quat q;
-    if (tr > 0.0f) {
-        float s = sqrtf(tr + 1.0f) * 2.0f;
-        q = (Quat){ (m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25f * s };
-    } else if (m00 > m11 && m00 > m22) {
-        float s = sqrtf(1.0f + m00 - m11 - m22) * 2.0f;
-        q = (Quat){ 0.25f * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s };
-    } else if (m11 > m22) {
-        float s = sqrtf(1.0f + m11 - m00 - m22) * 2.0f;
-        q = (Quat){ (m01 + m10) / s, 0.25f * s, (m12 + m21) / s, (m02 - m20) / s };
-    } else {
-        float s = sqrtf(1.0f + m22 - m00 - m11) * 2.0f;
-        q = (Quat){ (m02 + m20) / s, (m12 + m21) / s, 0.25f * s, (m10 - m01) / s };
-    }
-    return quat_normalize(q);
-}
-static int cb_make_foot_basis(Vec3 fwd_in_cv, float max_abs_y, Quat* out_q) {
-    float fl = vec3_len(fwd_in_cv);
-    if (!isfinite(fl) || fl < 0.02f || !out_q) return 0;
-    Vec3 f = vec3_norm(fwd_in_cv);
-    Vec3 up_ref = { 0.0f, 1.0f, 0.0f };
-    float du = vec3_dot(up_ref, f);
-    if (!isfinite(du) || fabsf(du) > max_abs_y) return 0;
-    Vec3 u = vec3_norm(vec3_sub(up_ref, vec3_scale(f, du)));
-    if (vec3_len(u) < 0.1f) return 0;
-    Vec3 r = vec3_norm(vec3_cross(u, f));
-    if (vec3_len(r) < 0.1f) return 0;
-    *out_q = cb_quat_from_basis(r, u, f);
-    return 1;
-}
-
 static void solve_one_bmx_arm_ik(const char* tag,
                                  void* upper_tf, void* lower_tf, void* hand_tf,
                                  void* target_tf, void* orig_prop_tf,
@@ -5195,134 +5149,6 @@ static void* get_anim_bone_safe(void* anim, int32_t bone_id) {
     return btf;
 }
 
-static void auto_match_custom_scale_to_cv(void* pl, void* cv, void* itf, void* cv_tf) {
-    if (!is_unity_obj_alive(itf) || !is_unity_obj_alive(cv_tf) || !g_anim_is_human || !is_unity_obj_alive(g_custom_anim)) {
-        return;
-    }
-    void* cv_anim_cmp = NULL;
-    if (g_f_cv_anim && s_field_get && is_unity_obj_alive(cv)) {
-        s_field_get(cv, g_f_cv_anim, &cv_anim_cmp);
-        if (!is_unity_obj_alive(cv_anim_cmp)) cv_anim_cmp = NULL;
-    }
-
-    /* Resolve vanilla head & feet without touching saved originals */
-    void* cv_head = get_anim_bone_safe(cv_anim_cmp, 10 /* Head */);
-    if (!is_unity_obj_alive(cv_head) && g_f_pl_head_tf && is_unity_obj_alive(pl)) {
-        if (g_has_orig_head_tf && g_orig_head_tf_pl == pl && is_unity_obj_alive(g_orig_head_tf_val)) {
-            cv_head = g_orig_head_tf_val;
-        } else if (s_field_get) {
-            void* tmp = NULL;
-            s_field_get(pl, g_f_pl_head_tf, &tmp);
-            if (is_unity_obj_alive(tmp)) cv_head = tmp;
-        }
-    }
-    if (!is_unity_obj_alive(cv_head)) cv_head = find_tf_by_name_ci(cv_tf, itf, "head", 0);
-
-    void* cv_fl = get_anim_bone_safe(cv_anim_cmp, 5 /* LeftFoot */);
-    void* cv_fr = get_anim_bone_safe(cv_anim_cmp, 6 /* RightFoot */);
-    if (!is_unity_obj_alive(cv_fl)) cv_fl = find_tf_by_name_ci(cv_tf, itf, "footl", 0);
-    if (!is_unity_obj_alive(cv_fr)) cv_fr = find_tf_by_name_ci(cv_tf, itf, "footr", 0);
-
-    /* Resolve custom head & feet */
-    void* cust_head = get_custom_human_bone(10 /* Head */);
-    if (!is_unity_obj_alive(cust_head)) cust_head = find_tf_by_name_ci(itf, NULL, "head", 0);
-    void* cust_fl = get_custom_human_bone(5 /* LeftFoot */);
-    void* cust_fr = get_custom_human_bone(6 /* RightFoot */);
-    if (!is_unity_obj_alive(cust_fl)) cust_fl = find_tf_by_name_ci(itf, NULL, "footl", 0);
-    if (!is_unity_obj_alive(cust_fr)) cust_fr = find_tf_by_name_ci(itf, NULL, "footr", 0);
-
-    float orig_hth = -1.0f;
-    if (g_f_pl_height_to_head && is_unity_obj_alive(pl)) {
-        if (g_has_orig_hth && g_orig_hth_pl == pl) {
-            orig_hth = g_orig_height_to_head;
-        } else if (s_field_get) {
-            float tmp = -1.0f;
-            s_field_get(pl, g_f_pl_height_to_head, &tmp);
-            orig_hth = tmp;
-        }
-    }
-
-    Vec3 cv_rp = {0}, cv_hp = {0}, cu_rp = {0}, cu_hp = {0};
-    float cv_h = -1.0f, cust_h = -1.0f;
-    if (is_unity_obj_alive(cv_head) && tf_get_vec3(g_m_tf_get_pos, cv_tf, &cv_rp) && tf_get_vec3(g_m_tf_get_pos, cv_head, &cv_hp)) {
-        cv_h = cv_hp.y - cv_rp.y;
-    }
-    if (is_unity_obj_alive(cust_head) && tf_get_vec3(g_m_tf_get_pos, itf, &cu_rp) && tf_get_vec3(g_m_tf_get_pos, cust_head, &cu_hp)) {
-        cust_h = cu_hp.y - cu_rp.y;
-    }
-
-    Vec3 p1 = {0}, p2 = {0};
-    float cv_span = -1.0f, cust_span = -1.0f;
-    if (is_unity_obj_alive(cv_head) && is_unity_obj_alive(cv_fl) && is_unity_obj_alive(cv_fr) &&
-        tf_get_vec3(g_m_tf_get_pos, cv_fl, &p1) && tf_get_vec3(g_m_tf_get_pos, cv_fr, &p2)) {
-        cv_span = cv_hp.y - fminf(p1.y, p2.y);
-    }
-    if (is_unity_obj_alive(cust_head) && is_unity_obj_alive(cust_fl) && is_unity_obj_alive(cust_fr) &&
-        tf_get_vec3(g_m_tf_get_pos, cust_fl, &p1) && tf_get_vec3(g_m_tf_get_pos, cust_fr, &p2)) {
-        cust_span = cu_hp.y - fminf(p1.y, p2.y);
-    }
-
-    float ratio = 1.0f;
-    const char* src = "none";
-    if (isfinite(cv_h) && isfinite(cust_h) && cv_h > 0.80f && cust_h > 0.45f) {
-        ratio = cv_h / cust_h;
-        src = "head_h";
-    } else if (isfinite(cv_span) && isfinite(cust_span) && cv_span > 0.70f && cust_span > 0.45f) {
-        ratio = cv_span / cust_span;
-        src = "span";
-    } else if (isfinite(orig_hth) && isfinite(cust_h) && orig_hth > 0.80f && cust_h > 0.45f) {
-        ratio = orig_hth / cust_h;
-        src = "orig_hth";
-    }
-
-    /* [PATCH:scale-auto-red-target] */
-    float cv_hs = -1.0f, cust_hs = -1.0f;
-    int e_cv = -1, e_cu = -1;
-    if (g_m_anim_get_hscale && s_runtime_invoke) {
-        if (is_unity_obj_alive(cv_anim_cmp)) {
-            void* e = NULL;
-            void* b = s_runtime_invoke(g_m_anim_get_hscale, cv_anim_cmp, NULL, &e);
-            e_cv = e ? 1 : (b ? 0 : 2);
-            if (!e && b) cv_hs = *(const float*)((const uint8_t*)b + 0x10);
-        }
-        if (is_unity_obj_alive(g_custom_anim)) {
-            void* e = NULL;
-            void* b = s_runtime_invoke(g_m_anim_get_hscale, g_custom_anim, NULL, &e);
-            e_cu = e ? 1 : (b ? 0 : 2);
-            if (!e && b) cust_hs = *(const float*)((const uint8_t*)b + 0x10);
-        }
-    }
-
-    /* Standing rule: BRC animations, BMX frame/bars/saddle/pedals, and boards
-     * target vanilla Red (~1.492m). Scale custom Humanoid rigs to match the
-     * replaced character's height so hips, hands, and feet align to props. */
-    float applied = 1.0f;
-    int need_scale = (strcmp(src, "none") != 0 && isfinite(ratio) &&
-                      ratio > 0.1f && fabsf(ratio - 1.0f) > 0.03f);
-    if (need_scale) {
-        float target = ratio;
-        if (target < 0.70f) target = 0.70f;
-        if (target > 1.65f) target = 1.65f;
-        if (g_m_tf_set_lscale) {
-            Vec3 sc = { target, target, target };
-            void* sa[1] = { &sc };
-            void* se = NULL;
-            s_runtime_invoke(g_m_tf_set_lscale, itf, sa, &se);
-            if (!se) {
-                applied = target;
-                if (g_m_anim_update && is_unity_obj_alive(g_custom_anim)) {
-                    float dt = 0.0f;
-                    void* ua[1] = { &dt };
-                    void* ue = NULL;
-                    s_runtime_invoke(g_m_anim_update, g_custom_anim, ua, &ue);
-                }
-            }
-        }
-    }
-    diag_log("SCALE_AUTO", "src='%s' applied=%.3f ratio=%.3f cv_hs=%.3f cust_hs=%.3f hs_fn=%p cv_a=%p cu_a=%p e_cv=%d e_cu=%d cv_h=%.3f cust_h=%.3f cv_span=%.3f cust_span=%.3f orig_hth=%.3f",
-             src, applied, ratio, cv_hs, cust_hs, g_m_anim_get_hscale, cv_anim_cmp, g_custom_anim, e_cv, e_cu, cv_h, cust_h, cv_span, cust_span, orig_hth);
-}
-
 static void setup_prefab_on_cv(void* pl, void* cv, void* inst, void* cv_tf, int32_t cv_layer, void* ab, const SkinManifest* man, int outfit_idx, void* sh_ambient, void* sh_cutoff, const char* active_rends) {
     void* itf = NULL;
     if (g_m_go_get_tf) {
@@ -5452,27 +5278,7 @@ static void setup_prefab_on_cv(void* pl, void* cv, void* inst, void* cv_tf, int3
             uint8_t nb = man->can_blink ? 1 : 0;
             s_field_set(cv, g_f_cv_can_blink, &nb);
         }
-        auto_match_custom_scale_to_cv(pl, cv, itf, cv_tf);
         cache_custom_skate_offsets(pl, cv, itf, cv_tf);
-        {
-            float cv_hs = -1.0f, cust_hs = -1.0f;
-            void* cv_anim_cmp = NULL;
-            if (g_f_cv_anim && is_unity_obj_alive(cv)) s_field_get(cv, g_f_cv_anim, &cv_anim_cmp);
-            if (g_m_anim_get_hscale && is_unity_obj_alive(cv_anim_cmp)) {
-                void* e = NULL; void* b = s_runtime_invoke(g_m_anim_get_hscale, cv_anim_cmp, NULL, &e);
-                if (!e && b) cv_hs = *(const float*)((const uint8_t*)b + 0x10);
-            }
-            if (g_m_anim_get_hscale && is_unity_obj_alive(g_custom_anim)) {
-                void* e = NULL; void* b = s_runtime_invoke(g_m_anim_get_hscale, g_custom_anim, NULL, &e);
-                if (!e && b) cust_hs = *(const float*)((const uint8_t*)b + 0x10);
-            }
-            Vec3 ils = {1.0f, 1.0f, 1.0f}, cls = {1.0f, 1.0f, 1.0f};
-            if (is_unity_obj_alive(itf)) tf_get_vec3(g_m_tf_get_lscale, itf, &ils);
-            if (is_unity_obj_alive(cv_tf)) tf_get_vec3(g_m_tf_get_lscale, cv_tf, &cls);
-            float ratio = (cv_hs > 0.05f && cust_hs > 0.05f) ? (cust_hs / cv_hs) : -1.0f;
-            diag_log("SCALE_CMP", "cv_hs=%.3f cust_hs=%.3f ratio=%.3f m_hs=%p rig_scale=%.2f inst_ls=(%.2f,%.2f,%.2f) cv_ls=(%.2f,%.2f,%.2f)",
-                     cv_hs, cust_hs, ratio, g_m_anim_get_hscale, g_custom_rig_scale, ils.x, ils.y, ils.z, cls.x, cls.y, cls.z);
-        }
         cache_cb_hands_and_anims(pl, cv, itf, cv_tf, man);
         apply_custom_skate_offsets_if_active();
         register_orig_prop_watch(cv, cv_tf, itf);
@@ -5609,430 +5415,13 @@ static uint64_t cb_mono_ms(void) {
     return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000l);
 }
 
-/* [PATCH:skate-mesh-bounds+model-lift+spec-skate] */
-static int g_cb_skate_bounds_logged[2] = { 0, 0 };
-static float g_cb_model_skate_lift = 0.0f;
-static int g_cb_model_skate_lift_applied = 0;
-static int g_cb_skate_lift_have_bounds = 0;
-static float g_cb_skate_lift_measured_lfh = 99.0f;
-static float g_cb_skate_lift_prev_lfh[2] = { -99.0f, -99.0f };
-static int g_cb_skate_lift_calm = 0;
-static int g_cb_skate_lift_updates = 0;
-static int g_cb_skate_lift_chk_frames = 0;
-static int g_cb_skate_lift_chk_logged = 0;
-static int g_cb_skate_mesh_logged[2] = { 0, 0 };
-static int g_cb_skate_rechk_done = 0;
 /* [PATCH:board-pos-multi-anim] */
 static int g_cb_board_pos_cnt = 0;
 static int32_t g_cb_board_pos_ms[6] = { -1, -1, -1, -1, -1, -1 };
 static int32_t g_cb_board_pos_anims[6] = { 0, 0, 0, 0, 0, 0 };
 static uint64_t g_cb_board_pos_last_ms = 0;
 
-static int cb_go_try_mesh_verts_y(void* go, float* out_min_y, float* out_max_y,
-                                int log_side, float w_cy, float w_ey) {
-    int do_log = (log_side >= 0 && log_side < 2 && !g_cb_skate_mesh_logged[log_side]);
-    if (do_log) g_cb_skate_mesh_logged[log_side] = 1;
-    if (!is_unity_obj_alive(go) || !g_t_mesh_filter || !g_m_go_get_comps_children ||
-        !g_m_mf_get_shmesh || !g_m_comp_get_tf || !g_m_tf_get_pos || !g_m_tf_get_rot) {
-        if (do_log) diag_log("SKATE_MESH", "%s syms_missing", log_side == 0 ? "L" : "R");
-        return 0;
-    }
-    uint8_t inc = 1;
-    void* a[2] = { g_t_mesh_filter, &inc };
-    void* e = NULL;
-    void* arr = s_runtime_invoke(g_m_go_get_comps_children, go, a, &e);
-    if (e || !arr) return 0;
-    int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
-    if (len <= 0) return 0;
-    void** items = (void**)((uint8_t*)arr + 0x20);
-    int found = 0;
-    float gmin = 0.0f, gmax = 0.0f;
-    int32_t tot_v = 0;
-    int any_read = 0;
-    float lb_cy = 0.0f, lb_ey = 0.0f;
-    Vec3 lb_c = { 0.0f, 0.0f, 0.0f }, lb_e = { 0.0f, 0.0f, 0.0f };
-    for (int32_t i = 0; i < len; i++) {
-        void* mf = items[i];
-        if (!is_unity_obj_alive(mf)) continue;
-        void* em = NULL;
-        void* mesh = s_runtime_invoke(g_m_mf_get_shmesh, mf, NULL, &em);
-        if (em || !is_unity_obj_alive(mesh)) continue;
-        if (g_m_mesh_get_bounds) {
-            void* ebb = NULL;
-            void* bb = s_runtime_invoke(g_m_mesh_get_bounds, mesh, NULL, &ebb);
-            if (!ebb && bb) {
-                UnityBounds lbd;
-                memcpy(&lbd, (const uint8_t*)bb + 0x10, sizeof(lbd));
-                lb_c = lbd.center;
-                lb_e = lbd.extents;
-                lb_cy = lbd.center.y;
-                lb_ey = lbd.extents.y;
-            }
-        }
-        int readable = 0;
-        if (g_m_mesh_get_readable) {
-            void* er = NULL;
-            void* rb = s_runtime_invoke(g_m_mesh_get_readable, mesh, NULL, &er);
-            if (!er && rb) readable = *(const uint8_t*)((const uint8_t*)rb + 0x10) ? 1 : 0;
-        }
-        if (!readable || !g_m_mesh_get_verts) continue;
-        any_read = 1;
-        void* ev = NULL;
-        void* varr = s_runtime_invoke(g_m_mesh_get_verts, mesh, NULL, &ev);
-        if (ev || !varr) continue;
-        int32_t vlen = *(const int32_t*)((const uint8_t*)varr + 0x18);
-        if (vlen <= 0 || vlen > 20000) continue;
-        void* et = NULL;
-        void* mtf = s_runtime_invoke(g_m_comp_get_tf, mf, NULL, &et);
-        if (et || !is_unity_obj_alive(mtf)) continue;
-        Vec3 wpos = { 0.0f, 0.0f, 0.0f }, ws = { 1.0f, 1.0f, 1.0f };
-        Quat wrot = { 0.0f, 0.0f, 0.0f, 1.0f };
-        if (!tf_get_vec3(g_m_tf_get_pos, mtf, &wpos) || !tf_get_quat(g_m_tf_get_rot, mtf, &wrot)) continue;
-        if (g_m_tf_get_lossy_scale) tf_get_vec3(g_m_tf_get_lossy_scale, mtf, &ws);
-        const Vec3* vs = (const Vec3*)((const uint8_t*)varr + 0x20);
-        for (int32_t vi = 0; vi < vlen; vi++) {
-            Vec3 v = vs[vi];
-            if (!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.z)) continue;
-            Vec3 sv = { v.x * ws.x, v.y * ws.y, v.z * ws.z };
-            Vec3 wv = vec3_add(wpos, quat_rotate_vec3(wrot, sv));
-            if (!isfinite(wv.y)) continue;
-            if (!found || wv.y < gmin) gmin = wv.y;
-            if (!found || wv.y > gmax) gmax = wv.y;
-            found = 1;
-        }
-        tot_v += vlen;
-    }
-    if (do_log) {
-        diag_log("SKATE_MESH", "%s mf=%d read=%d verts=%d ok=%d lb=(%.3f,%.3f) lb_c=(%.3f,%.3f,%.3f) lb_e=(%.3f,%.3f,%.3f) wb=(%.3f,%.3f) vy=(%.3f,%.3f)",
-                 log_side == 0 ? "L" : "R", (int)len, any_read, (int)tot_v, found,
-                 lb_cy, lb_ey, lb_c.x, lb_c.y, lb_c.z, lb_e.x, lb_e.y, lb_e.z, w_cy, w_ey, gmin, gmax);
-    }
-    if (found && (gmax - gmin) > 0.04f && (gmax - gmin) < 0.70f) {
-        if (out_min_y) *out_min_y = gmin;
-        if (out_max_y) *out_max_y = gmax;
-        return 1;
-    }
-    return 0;
-}
-
-/* [PATCH:skate-mesh-obb] Project the 8 corners of MeshFilter.sharedMesh.bounds
- * into world space (no world-AABB tilt inflation, works on non-readable meshes). */
-static int cb_go_try_mesh_bounds_obb_y(void* go, float* out_min_y, float* out_max_y, int log_side) {
-    if (!is_unity_obj_alive(go) || !g_t_mesh_filter || !g_m_go_get_comps_children ||
-        !g_m_mf_get_shmesh || !g_m_mesh_get_bounds || !g_m_comp_get_tf ||
-        !g_m_tf_get_pos || !g_m_tf_get_rot) return 0;
-    uint8_t inc = 1;
-    void* a[2] = { g_t_mesh_filter, &inc };
-    void* e = NULL;
-    void* arr = s_runtime_invoke(g_m_go_get_comps_children, go, a, &e);
-    if (e || !arr) return 0;
-    int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
-    if (len <= 0) return 0;
-    void** items = (void**)((uint8_t*)arr + 0x20);
-    int found = 0;
-    float gmin = 0.0f, gmax = 0.0f;
-    for (int32_t i = 0; i < len; i++) {
-        void* mf = items[i];
-        if (!is_unity_obj_alive(mf)) continue;
-        void* em = NULL;
-        void* mesh = s_runtime_invoke(g_m_mf_get_shmesh, mf, NULL, &em);
-        if (em || !is_unity_obj_alive(mesh)) continue;
-        void* ebb = NULL;
-        void* bb = s_runtime_invoke(g_m_mesh_get_bounds, mesh, NULL, &ebb);
-        if (ebb || !bb) continue;
-        UnityBounds lbd;
-        memcpy(&lbd, (const uint8_t*)bb + 0x10, sizeof(lbd));
-        if (!isfinite(lbd.center.x) || !isfinite(lbd.center.y) || !isfinite(lbd.center.z) ||
-            !isfinite(lbd.extents.x) || !isfinite(lbd.extents.y) || !isfinite(lbd.extents.z)) continue;
-        if (fabsf(lbd.extents.x) < 1e-4f && fabsf(lbd.extents.y) < 1e-4f && fabsf(lbd.extents.z) < 1e-4f) continue;
-        void* et = NULL;
-        void* mtf = s_runtime_invoke(g_m_comp_get_tf, mf, NULL, &et);
-        if (et || !is_unity_obj_alive(mtf)) continue;
-        Vec3 wpos = { 0.0f, 0.0f, 0.0f }, ws = { 1.0f, 1.0f, 1.0f };
-        Quat wrot = { 0.0f, 0.0f, 0.0f, 1.0f };
-        if (!tf_get_vec3(g_m_tf_get_pos, mtf, &wpos) || !tf_get_quat(g_m_tf_get_rot, mtf, &wrot)) continue;
-        if (g_m_tf_get_lossy_scale) tf_get_vec3(g_m_tf_get_lossy_scale, mtf, &ws);
-        for (int ci = 0; ci < 8; ci++) {
-            float sx = (ci & 1) ? lbd.extents.x : -lbd.extents.x;
-            float sy = (ci & 2) ? lbd.extents.y : -lbd.extents.y;
-            float sz = (ci & 4) ? lbd.extents.z : -lbd.extents.z;
-            Vec3 lc = { (lbd.center.x + sx) * ws.x, (lbd.center.y + sy) * ws.y, (lbd.center.z + sz) * ws.z };
-            Vec3 wv = vec3_add(wpos, quat_rotate_vec3(wrot, lc));
-            if (!isfinite(wv.y)) continue;
-            if (!found || wv.y < gmin) gmin = wv.y;
-            if (!found || wv.y > gmax) gmax = wv.y;
-            found = 1;
-        }
-    }
-    if (log_side >= 0 && log_side < 2) {
-        diag_log("SKATE_OBB", "%s ok=%d min=%.3f max=%.3f h=%.3f",
-                 log_side == 0 ? "L" : "R", found, gmin, gmax, found ? (gmax - gmin) : 0.0f);
-    }
-    if (found && (gmax - gmin) > 0.04f && (gmax - gmin) < 0.70f) {
-        if (out_min_y) *out_min_y = gmin;
-        if (out_max_y) *out_max_y = gmax;
-        return 1;
-    }
-    return 0;
-}
-
-static int cb_go_get_min_max_y(void* go, float* out_min_y, float* out_max_y,
-                               int log_side, const char** out_src) {
-    if (out_src) *out_src = "none";
-    if (!is_unity_obj_alive(go) || !g_t_renderer || !g_m_go_get_comps_children || !g_m_rend_get_bounds) return 0;
-    uint8_t inc = 1;
-    void* a[2] = { g_t_renderer, &inc };
-    void* e = NULL;
-    void* arr = s_runtime_invoke(g_m_go_get_comps_children, go, a, &e);
-    if (e || !arr) return 0;
-    int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
-    if (len <= 0) return 0;
-    void** items = (void**)((uint8_t*)arr + 0x20);
-    int do_log = (log_side >= 0 && log_side < 2 && !g_cb_skate_bounds_logged[log_side]);
-    if (do_log) g_cb_skate_bounds_logged[log_side] = 1;
-    int has_mesh_cls = (g_k_mesh_rend || g_k_smr) ? 1 : 0;
-    int found_en = 0, found_any = 0, used_cy_clamp = 0;
-    float en_min = 0.0f, en_max = 0.0f;
-    float any_min = 0.0f, any_max = 0.0f;
-    float first_cy = 0.0f, first_ey = 0.0f;
-    float avg_ws = 1.0f;
-    void* go_tf = cb_get_go_tf(go);
-    if (is_unity_obj_alive(go_tf) && g_m_tf_get_lossy_scale) {
-        Vec3 ws = { 1.0f, 1.0f, 1.0f };
-        if (tf_get_vec3(g_m_tf_get_lossy_scale, go_tf, &ws)) {
-            float m = (fabsf(ws.x) + fabsf(ws.y) + fabsf(ws.z)) * (1.0f / 3.0f);
-            if (isfinite(m) && m > 0.5f && m < 2.0f) avg_ws = m;
-        }
-    }
-    const float real_ey_thresh = 0.135f * avg_ws;
-    const float real_ey_cap    = 0.088f * avg_ws;
-    for (int32_t i = 0; i < len; i++) {
-        void* r = items[i];
-        if (!is_unity_obj_alive(r)) continue;
-        int is_vfx = is_vfx_renderer(r);
-        int is_mesh = !has_mesh_cls ||
-                      (g_k_mesh_rend && is_obj_instance_of(r, g_k_mesh_rend)) ||
-                      (g_k_smr && is_obj_instance_of(r, g_k_smr));
-        int is_en = 1;
-        if (g_m_rend_get_en) {
-            void* ee = NULL;
-            void* enb = s_runtime_invoke(g_m_rend_get_en, r, NULL, &ee);
-            if (!ee && enb) is_en = *(const uint8_t*)((const uint8_t*)enb + 0x10) ? 1 : 0;
-        }
-        void* eb = NULL;
-        void* bb = s_runtime_invoke(g_m_rend_get_bounds, r, NULL, &eb);
-        UnityBounds bd;
-        memset(&bd, 0, sizeof(bd));
-        int ok_b = 0;
-        if (!eb && bb) {
-            memcpy(&bd, (const uint8_t*)bb + 0x10, sizeof(bd));
-            if (isfinite(bd.center.y) && isfinite(bd.extents.y) &&
-                isfinite(bd.extents.x) && isfinite(bd.extents.z) &&
-                !(bd.extents.x < 1e-4f && bd.extents.y < 1e-4f && bd.extents.z < 1e-4f)) {
-                ok_b = 1;
-            }
-        }
-        float raw_ey = fabsf(bd.extents.y);
-        float eff_ey = raw_ey;
-        int clamped = 0;
-        if (ok_b && !is_vfx && is_mesh && raw_ey > real_ey_thresh) {
-            eff_ey = real_ey_cap;
-            clamped = 1;
-        }
-        float lo = ok_b ? (bd.center.y - eff_ey) : 0.0f;
-        float hi = ok_b ? (bd.center.y + eff_ey) : 0.0f;
-        if (do_log && i < 8) {
-            char rn[64] = "?", rc[32] = "?";
-            get_obj_name_safe(r, rn, sizeof(rn));
-            get_obj_class_name_safe(r, rc, sizeof(rc));
-            diag_log("SKATE_BOUNDS", "%s [%d] '%s' (%s) en=%d vfx=%d mesh=%d ok=%d cy=%.3f ey=%.3f eff=%.3f cl=%d lo=%.3f hi=%.3f",
-                     log_side == 0 ? "L" : "R", (int)i, rn, rc, is_en, is_vfx, is_mesh, ok_b,
-                     bd.center.y, raw_ey, eff_ey, clamped, lo, hi);
-        }
-        if (is_vfx || !is_mesh || !ok_b) continue;
-        if (!found_any) { first_cy = bd.center.y; first_ey = raw_ey; }
-        if (clamped) used_cy_clamp = 1;
-        if (!found_any || lo < any_min) any_min = lo;
-        if (!found_any || hi > any_max) any_max = hi;
-        found_any = 1;
-        if (is_en) {
-            if (!found_en || lo < en_min) en_min = lo;
-            if (!found_en || hi > en_max) en_max = hi;
-            found_en = 1;
-        }
-    }
-    /* Prefer exact transformed mesh vertices when readable, then 8-corner OBB (zero AABB inflation) */
-    float vmin = 0.0f, vmax = 0.0f;
-    if (cb_go_try_mesh_verts_y(go, &vmin, &vmax, log_side, first_cy, first_ey)) {
-        if (out_min_y) *out_min_y = vmin;
-        if (out_max_y) *out_max_y = vmax;
-        if (out_src) *out_src = "verts";
-        return 1;
-    }
-    if (cb_go_try_mesh_bounds_obb_y(go, &vmin, &vmax, do_log ? log_side : -1)) {
-        if (out_min_y) *out_min_y = vmin;
-        if (out_max_y) *out_max_y = vmax;
-        if (out_src) *out_src = "obb";
-        return 1;
-    }
-    if (found_en) {
-        if (out_min_y) *out_min_y = en_min;
-        if (out_max_y) *out_max_y = en_max;
-        if (out_src) *out_src = used_cy_clamp ? "bounds_cy" : "bounds";
-        return 1;
-    }
-    if (found_any) {
-        if (out_min_y) *out_min_y = any_min;
-        if (out_max_y) *out_max_y = any_max;
-        if (out_src) *out_src = used_cy_clamp ? "bounds_cy" : "bounds";
-        return 1;
-    }
-    return 0;
-}
-
-static int g_cb_orig_skate_ok[2] = { 0, 0 };
-static Quat g_cb_orig_skate_rel_q[2] = { {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f} };
-static Quat g_cb_orig_skate_basis_q[2] = { {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f} };
-static Vec3 g_cb_orig_skate_ws[2] = { {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f} };
-static float g_cb_orig_skate_fh[2] = { 0.0f, 0.0f };
 static void* cb_obj_to_go(void* obj);
-static int g_cb_orig_skate_has_lpos[2] = { 0, 0 };
-static Vec3 g_cb_orig_skate_d_cv[2] = { {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f} };
-static int g_cb_orig_skate_sampled = 0;
-static int g_cb_orig_skate_bot_ok[2] = { 0, 0 };
-static float g_cb_orig_skate_sink[2] = { 0.0f, 0.0f };
-static float g_cb_orig_skate_drop[2] = { 0.0f, 0.0f };
-static int g_cb_skate_fb_applied[2] = { 0, 0 };
-static void* g_cb_skate_fb_tf[2] = { NULL, NULL };
-static Quat g_cb_skate_fb_q[2] = { {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f} };
-static int g_cb_skate_fb_lsc_ok[2] = { 0, 0 };
-static Vec3 g_cb_skate_fb_lsc[2] = { {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f} };
-static int g_cb_skate_fb_lpos_init[2] = { 0, 0 };
-static int g_cb_skate_fb_lpos_ok[2] = { 0, 0 };
-static Vec3 g_cb_skate_fb_lpos[2] = { {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f} };
-static int g_cb_skate_fb_frames[2] = { 0, 0 };
-static int g_cb_skate_fb_logged[2] = { 0, 0 };
-static int g_cb_skate_fb_lift_logged[2] = { 0, 0 };
-static int g_cb_bmx_elbow_logged[2] = { 0, 0 };
-static void* g_cb_bmx_bars_tf = NULL;
-static int g_cb_bmx_state_logs = 0;
-static uint64_t g_cb_bmx_last_log_ms = 0;
-/* [PATCH:bmx-board-vanilla-scale] */
-static int g_cb_bmx_scale_applied = 0;
-static int g_cb_bmx_scale_logged = 0;
-static int g_cb_bmx_cache_ok = 0;
-static void* g_cb_bmx_bone_tfs[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-static void* g_cb_bmx_clone_tfs[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-static uint8_t g_cb_bmx_is_root[7] = { 0, 0, 0, 0, 0, 0, 0 };
-static int g_cb_bmx_prev_lp_ok[7] = { 0, 0, 0, 0, 0, 0, 0 };
-static Vec3 g_cb_bmx_prev_lp[7];
-static Vec3 g_cb_bmx_last_raw_lp[7];
-
-static void cb_sample_orig_inline_skate_basis(void) {
-    for (int i = 0; i < 2; i++) {
-        g_cb_orig_skate_ok[i] = 0;
-        g_cb_orig_skate_rel_q[i] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
-        g_cb_orig_skate_basis_q[i] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
-        g_cb_orig_skate_ws[i] = (Vec3){ 1.0f, 1.0f, 1.0f };
-        g_cb_orig_skate_fh[i] = 0.0f;
-        g_cb_orig_skate_has_lpos[i] = 0;
-        g_cb_orig_skate_d_cv[i] = (Vec3){ 0.0f, 0.0f, 0.0f };
-        g_cb_orig_skate_bot_ok[i] = 0;
-        g_cb_orig_skate_sink[i] = 0.0f;
-        g_cb_orig_skate_drop[i] = 0.0f;
-    }
-    g_cb_orig_skate_sampled = 1;
-    if (!is_unity_obj_alive(g_cb_orig_cv)) return;
-    void* o_cv_tf = cb_get_go_tf(g_cb_orig_cv);
-    Quat o_cv_q = { 0.0f, 0.0f, 0.0f, 1.0f };
-    Vec3 o_cv_p = { 0.0f, 0.0f, 0.0f };
-    if (!is_unity_obj_alive(o_cv_tf) || !tf_get_quat(g_m_tf_get_rot, o_cv_tf, &o_cv_q)) return;
-    tf_get_vec3(g_m_tf_get_pos, o_cv_tf, &o_cv_p);
-    Quat inv_o_cv = cb_quat_conj(o_cv_q);
-    void* o_anim = cb_get_ref_field(g_cb_orig_cv, g_f_cv_anim);
-    static const int32_t foot_ids[2] = { 5 /* LeftFoot */, 6 /* RightFoot */ };
-    static const int32_t toe_ids[2]  = { 19 /* LeftToes */, 20 /* RightToes */ };
-    static const char* s_names[2] = { "skateleft", "skateright" };
-    static const char* side_nm[2] = { "L", "R" };
-    for (int i = 0; i < 2; i++) {
-        void* o_foot = cb_get_ref_field(g_cb_orig_cv, i == 0 ? g_f_cv_footl : g_f_cv_footr);
-        if (!is_unity_obj_alive(o_foot)) o_foot = get_anim_bone_safe(o_anim, foot_ids[i]);
-        void* o_toe = get_anim_bone_safe(o_anim, toe_ids[i]);
-        if (!is_unity_obj_alive(o_toe) && is_unity_obj_alive(o_foot)) {
-            o_toe = cb_find_tf_substr_ci(o_foot, "toe", NULL, 0);
-        }
-        if (!is_unity_obj_alive(o_foot) || !is_unity_obj_alive(o_toe)) {
-            diag_log("SKATE_ORIG", "%s missing foot=%p toe=%p", side_nm[i], o_foot, o_toe);
-            continue;
-        }
-        void* o_skate = cb_find_tf_substr_ci(o_foot, s_names[i], NULL, 0);
-        Vec3 o_fw, o_tw;
-        Quat o_fq, o_sq;
-        Vec3 o_lp = { 0.0f, 0.0f, 0.0f }, o_ws = { 1.0f, 1.0f, 1.0f };
-        if (!tf_get_vec3(g_m_tf_get_pos, o_foot, &o_fw) ||
-            !tf_get_vec3(g_m_tf_get_pos, o_toe, &o_tw) ||
-            !tf_get_quat(g_m_tf_get_rot, o_foot, &o_fq)) continue;
-        if (is_unity_obj_alive(o_skate) && tf_get_quat(g_m_tf_get_rot, o_skate, &o_sq)) {
-            tf_get_vec3(g_m_tf_get_lpos, o_skate, &o_lp);
-            Vec3 tws = { 1.0f, 1.0f, 1.0f };
-            if (tf_get_vec3(g_m_tf_get_lossy_scale, o_skate, &tws)) {
-                if (isfinite(tws.x) && fabsf(tws.x) > 0.2f && fabsf(tws.x) < 4.0f &&
-                    isfinite(tws.y) && fabsf(tws.y) > 0.2f && fabsf(tws.y) < 4.0f &&
-                    isfinite(tws.z) && fabsf(tws.z) > 0.2f && fabsf(tws.z) < 4.0f) {
-                    o_ws = (Vec3){ fabsf(tws.x), fabsf(tws.y), fabsf(tws.z) };
-                }
-            }
-            Vec3 o_sw = o_fw;
-            if (tf_get_vec3(g_m_tf_get_pos, o_skate, &o_sw)) {
-                Vec3 o_d_sk = quat_rotate_vec3(inv_o_cv, vec3_sub(o_sw, o_fw));
-                if (isfinite(o_d_sk.x) && isfinite(o_d_sk.y) && isfinite(o_d_sk.z) &&
-                    vec3_len(o_d_sk) > 0.002f && vec3_len(o_d_sk) < 0.35f) {
-                    g_cb_orig_skate_has_lpos[i] = 1;
-                    g_cb_orig_skate_d_cv[i] = o_d_sk;
-                }
-            }
-        } else {
-            o_sq = o_fq;
-        }
-        Vec3 o_d_cv = quat_rotate_vec3(inv_o_cv, vec3_sub(o_tw, o_fw));
-        Quat o_basis = { 0.0f, 0.0f, 0.0f, 1.0f };
-        if (!cb_make_foot_basis(o_d_cv, 0.85f, &o_basis)) {
-            diag_log("SKATE_ORIG", "%s degenerate d_cv=(%.3f,%.3f,%.3f)", side_nm[i], o_d_cv.x, o_d_cv.y, o_d_cv.z);
-            continue;
-        }
-        Quat o_sk_cv = quat_mul(inv_o_cv, o_sq);
-        g_cb_orig_skate_basis_q[i] = o_basis;
-        g_cb_orig_skate_ws[i] = o_ws;
-        g_cb_orig_skate_fh[i] = o_fw.y - o_cv_p.y;
-        g_cb_orig_skate_rel_q[i] = quat_mul(cb_quat_conj(o_basis), o_sk_cv);
-        const char* osrc = "none";
-        if (is_unity_obj_alive(o_skate)) {
-            void* o_sgo = cb_obj_to_go(o_skate);
-            float omin = 0.0f, omax = 0.0f;
-            if (is_unity_obj_alive(o_sgo) && cb_go_get_min_max_y(o_sgo, &omin, &omax, -1, &osrc) &&
-                (omax - omin) > 0.04f && (omax - omin) < 0.70f) {
-                float osink = o_cv_p.y - omin;
-                float odrop = o_fw.y - omin;
-                g_cb_orig_skate_sink[i] = osink;
-                g_cb_orig_skate_drop[i] = odrop;
-                if (isfinite(osink) && osink > -0.10f && osink < 0.22f &&
-                    (o_fw.y - o_cv_p.y) > 0.05f && (o_fw.y - o_cv_p.y) < 0.25f) {
-                    g_cb_orig_skate_bot_ok[i] = 1;
-                }
-            }
-        }
-        g_cb_orig_skate_ok[i] = 1;
-        char fn[48] = "?", tn[48] = "?";
-        get_obj_name_safe(o_foot, fn, sizeof(fn));
-        get_obj_name_safe(o_toe, tn, sizeof(tn));
-        diag_log("SKATE_ORIG", "%s ok foot='%s' toe='%s' skate=%p d_cv=(%.3f,%.3f,%.3f) rel_q=(%.3f,%.3f,%.3f,%.3f) o_lpos=(%.3f,%.3f,%.3f) o_ws=(%.2f,%.2f,%.2f) o_fh=%.3f bot_ok=%d o_src=%s o_sink=%.3f o_drop=%.3f",
-                 side_nm[i], fn, tn, o_skate, o_d_cv.x, o_d_cv.y, o_d_cv.z,
-                 g_cb_orig_skate_rel_q[i].x, g_cb_orig_skate_rel_q[i].y,
-                 g_cb_orig_skate_rel_q[i].z, g_cb_orig_skate_rel_q[i].w,
-                 o_lp.x, o_lp.y, o_lp.z, o_ws.x, o_ws.y, o_ws.z, o_fw.y - o_cv_p.y,
-                 g_cb_orig_skate_bot_ok[i], osrc, g_cb_orig_skate_sink[i], g_cb_orig_skate_drop[i]);
-    }
-}
 
 /* [PATCH:orig-props-diag] Log vanilla Red BMX & skateboard transforms before deactivating orig_cv_go. */
 static void cb_sample_orig_props_diag(void* orig_cv) {
@@ -6094,35 +5483,13 @@ static void cb_sample_orig_props_diag(void* orig_cv) {
 }
 
 static void cb_cache_inline_skate_offsets(void* new_cv) {
+    /* [PATCH:pure-cb-skate-cache] */
     g_cb_skate_off_l_tf = NULL;
     g_cb_skate_off_r_tf = NULL;
     g_cb_skate_l_go = NULL;
     g_cb_skate_r_go = NULL;
     g_cb_skate_off_logged = 0;
     g_cb_skate_diag_logged = 0;
-    for (int i = 0; i < 2; i++) {
-        g_cb_skate_fb_applied[i] = 0;
-        g_cb_skate_fb_tf[i] = NULL;
-        g_cb_skate_fb_lsc_ok[i] = 0;
-        g_cb_skate_fb_lpos_init[i] = 0;
-        g_cb_skate_fb_lpos_ok[i] = 0;
-        g_cb_skate_fb_frames[i] = 0;
-        g_cb_skate_fb_logged[i] = 0;
-        g_cb_skate_fb_lift_logged[i] = 0;
-        g_cb_skate_bounds_logged[i] = 0;
-        g_cb_skate_mesh_logged[i] = 0;
-        g_cb_skate_lift_prev_lfh[i] = -99.0f;
-    }
-    g_cb_model_skate_lift = 0.0f;
-    g_cb_model_skate_lift_applied = 0;
-    g_cb_skate_lift_have_bounds = 0;
-    g_cb_skate_lift_measured_lfh = 99.0f;
-    g_cb_skate_lift_calm = 0;
-    g_cb_skate_lift_updates = 0;
-    g_cb_skate_lift_chk_frames = 0;
-    g_cb_skate_lift_chk_logged = 0;
-    g_cb_skate_rechk_done = 0;
-    if (!g_cb_orig_skate_sampled) cb_sample_orig_inline_skate_basis();
     if (!is_unity_obj_alive(new_cv)) return;
     void* cv_tf = cb_get_go_tf(new_cv);
     void* fl = cb_get_ref_field(new_cv, g_f_cv_footl);
@@ -7207,48 +6574,6 @@ static void log_cb_skateboard_pos_once(void* pl, void* cv, int32_t ms) {
              pws.x, pws.y, pws.z, wp.y - cv_p.y, hips_y, b_up.y, dFL, dyL, dFR, dyR, dHL, dHR);
 }
 
-static void cb_normalize_board_scale(void* cv, int32_t ms) {
-    if (!is_unity_obj_alive(cv) || !g_f_cv_move_style_props || !g_m_tf_get_parent ||
-        !g_m_tf_get_lossy_scale || !g_m_tf_get_lscale || !g_m_tf_set_lscale) return;
-    void* msp = cb_get_ref_field(cv, g_f_cv_move_style_props);
-    if (!is_obj_alive(msp) || !s_object_get_class || !s_class_get_field) return;
-    void* mk = s_object_get_class(msp);
-    void* f_spec = s_class_get_field(mk, "specialSkateBoard");
-    if (!f_spec) f_spec = s_class_get_field(mk, "specialSkateboard");
-    void* f_sk = s_class_get_field(mk, "skateboard");
-    void* spec_go = f_spec ? cb_obj_to_go(cb_get_ref_field(msp, f_spec)) : NULL;
-    void* sk_go = f_sk ? cb_obj_to_go(cb_get_ref_field(msp, f_sk)) : NULL;
-    void* bgo = (ms == 4 && is_unity_obj_alive(spec_go)) ? spec_go : sk_go;
-    if (!is_unity_obj_alive(bgo)) return;
-    void* btf = cb_get_go_tf(bgo);
-    if (!is_unity_obj_alive(btf)) return;
-    void* ep = NULL;
-    void* par = s_runtime_invoke(g_m_tf_get_parent, btf, NULL, &ep);
-    if (ep || !is_unity_obj_alive(par)) return;
-    Vec3 pws = { 1.0f, 1.0f, 1.0f };
-    if (!tf_get_vec3(g_m_tf_get_lossy_scale, par, &pws)) return;
-    float pavg = (fabsf(pws.x) + fabsf(pws.y) + fabsf(pws.z)) * (1.0f / 3.0f);
-    if (!isfinite(pavg) || pavg < 1e-4f || fabsf(pavg - 1.0f) < 0.02f) return;
-    int uni = (fabsf(pws.x - pws.y) < 0.02f && fabsf(pws.x - pws.z) < 0.02f);
-    float px = uni ? pavg : (fabsf(pws.x) > 1e-4f ? fabsf(pws.x) : 1.0f);
-    float py = uni ? pavg : (fabsf(pws.y) > 1e-4f ? fabsf(pws.y) : 1.0f);
-    float pz = uni ? pavg : (fabsf(pws.z) > 1e-4f ? fabsf(pws.z) : 1.0f);
-    Vec3 ts = {
-        clamp_scale_axis(1.0f / px),
-        clamp_scale_axis(1.0f / py),
-        clamp_scale_axis(1.0f / pz)
-    };
-    Vec3 cur_ls = { 1.0f, 1.0f, 1.0f };
-    if (tf_get_vec3(g_m_tf_get_lscale, btf, &cur_ls)) {
-        if (fabsf(cur_ls.x - ts.x) > 0.005f ||
-            fabsf(cur_ls.y - ts.y) > 0.005f ||
-            fabsf(cur_ls.z - ts.z) > 0.005f) {
-            void* sa[1] = { &ts }; void* se = NULL;
-            s_runtime_invoke(g_m_tf_set_lscale, btf, sa, &se);
-        }
-    }
-}
-
 static void apply_cb_special_skateboard_fallback(void) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_swap_pl) || !is_unity_obj_alive(g_cb_new_cv)) return;
     if (g_f_pl_move_style && s_field_get) {
@@ -7256,7 +6581,6 @@ static void apply_cb_special_skateboard_fallback(void) {
         s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
         if (ms == 4) cb_ensure_special_skateboard(g_cb_swap_pl, g_cb_new_cv);
         if (ms == 2 || ms == 4) {
-            cb_normalize_board_scale(g_cb_new_cv, ms);
             log_cb_skateboard_pos_once(g_cb_swap_pl, g_cb_new_cv, ms);
         }
     } else {
@@ -7264,28 +6588,15 @@ static void apply_cb_special_skateboard_fallback(void) {
     }
 }
 
-/* Replicates CrewBoom CharacterPatches.InlineSkatesTransformPatch */
+/* Replicates PC CrewBoom CharacterPatches.InlineSkatesTransformPatch 1:1:
+   If the character defines skateOffsetL and skateOffsetR, copy their local transform to skateL/R.
+   Otherwise leave Unity/BRC's native skate transforms completely untouched. */
 static void apply_cb_inline_skate_offsets(void) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
     if (!g_f_pl_move_style || !s_field_get) return;
     int32_t ms = -1;
     s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
-    if (ms != 3 /* MoveStyle.INLINE */) {
-        if (g_cb_model_skate_lift_applied && is_unity_obj_alive(g_custom_prefab_go) && g_m_tf_set_lpos) {
-            void* mtf = cb_get_go_tf(g_custom_prefab_go);
-            if (is_unity_obj_alive(mtf)) {
-                Vec3 mlp = {0.0f, 0.0f, 0.0f};
-                tf_get_vec3(g_m_tf_get_lpos, mtf, &mlp);
-                if (fabsf(mlp.y) > 0.0005f) {
-                    mlp.y = 0.0f;
-                    void* pa[1] = { &mlp }; void* pe = NULL;
-                    s_runtime_invoke(g_m_tf_set_lpos, mtf, pa, &pe);
-                }
-            }
-            g_cb_model_skate_lift_applied = 0;
-        }
-        return;
-    }
+    if (ms != 3 /* MoveStyle.INLINE */) return;
     if (!is_unity_obj_alive(g_cb_skate_l_go) || !is_unity_obj_alive(g_cb_skate_r_go)) {
         cb_cache_inline_skate_offsets(g_cb_new_cv);
     }
@@ -7311,591 +6622,8 @@ static void apply_cb_inline_skate_offsets(void) {
             g_cb_skate_off_logged = 1;
             diag_log("CB_SWAP", "inline skateOffset L/R applied");
         }
-    } else if (is_unity_obj_alive(sl_tf) && is_unity_obj_alive(sr_tf) && g_m_tf_set_lrot && g_m_tf_get_parent) {
-        /* Universal fallback for rigs without skateOffsetL/R (e.g. Mixamo):
-           1) align skate mesh to vanilla (foot->toes, up) basis (wheels down, toes forward),
-           2) compensate parent lossyScale so skates stay vanilla 1.0x size (not character scale),
-           3) apply vanilla local offset (if any) + one-shot standing ground clearance so wheels sit on the floor. */
-        void* n_cv_tf = cb_get_go_tf(g_cb_new_cv);
-        Quat n_cv_q = { 0.0f, 0.0f, 0.0f, 1.0f };
-        Vec3 n_cv_p = { 0.0f, 0.0f, 0.0f };
-        if (is_unity_obj_alive(n_cv_tf) && tf_get_quat(g_m_tf_get_rot, n_cv_tf, &n_cv_q)) {
-            tf_get_vec3(g_m_tf_get_pos, n_cv_tf, &n_cv_p);
-            Vec3 cv_up = quat_rotate_vec3(n_cv_q, (Vec3){ 0.0f, 1.0f, 0.0f });
-            Quat inv_n_cv = cb_quat_conj(n_cv_q);
-            void* dsts[2] = { sl_tf, sr_tf };
-            void* sgos[2] = { g_cb_skate_l_go, g_cb_skate_r_go };
-            void* n_anim = cb_get_ref_field(g_cb_new_cv, g_f_cv_anim);
-            static const int32_t toe_ids[2] = { 19 /* LeftToes */, 20 /* RightToes */ };
-            static const char* side_nm[2] = { "L", "R" };
-            for (int i = 0; i < 2; i++) {
-                if (!g_cb_orig_skate_ok[i]) continue;
-                void* ep = NULL;
-                void* n_foot = s_runtime_invoke(g_m_tf_get_parent, dsts[i], NULL, &ep);
-                if (ep || !is_unity_obj_alive(n_foot)) continue;
-                Vec3 pws = { 1.0f, 1.0f, 1.0f };
-                float px = 1.0f, py = 1.0f, pz = 1.0f;
-                if (g_m_tf_get_lossy_scale && tf_get_vec3(g_m_tf_get_lossy_scale, n_foot, &pws)) {
-                    float pavg = (fabsf(pws.x) + fabsf(pws.y) + fabsf(pws.z)) * (1.0f / 3.0f);
-                    if (!isfinite(pavg) || pavg < 1e-4f) pavg = 1.0f;
-                    int uni = (fabsf(pws.x - pws.y) < 0.02f && fabsf(pws.x - pws.z) < 0.02f);
-                    px = uni ? pavg : (fabsf(pws.x) > 1e-4f ? fabsf(pws.x) : 1.0f);
-                    py = uni ? pavg : (fabsf(pws.y) > 1e-4f ? fabsf(pws.y) : 1.0f);
-                    pz = uni ? pavg : (fabsf(pws.z) > 1e-4f ? fabsf(pws.z) : 1.0f);
-                }
-                if (!g_cb_skate_fb_applied[i] || g_cb_skate_fb_tf[i] != dsts[i]) {
-                    void* n_toe = get_anim_bone_safe(n_anim, toe_ids[i]);
-                    if (!is_unity_obj_alive(n_toe)) n_toe = cb_find_tf_substr_ci(n_foot, "toe", NULL, 0);
-                    if (!is_unity_obj_alive(n_toe)) continue;
-                    Vec3 n_fw, n_tw;
-                    Quat n_fq;
-                    if (!tf_get_vec3(g_m_tf_get_pos, n_foot, &n_fw) ||
-                        !tf_get_vec3(g_m_tf_get_pos, n_toe, &n_tw) ||
-                        !tf_get_quat(g_m_tf_get_rot, n_foot, &n_fq)) continue;
-                    Vec3 n_d_cv = quat_rotate_vec3(inv_n_cv, vec3_sub(n_tw, n_fw));
-                    Quat n_basis = { 0.0f, 0.0f, 0.0f, 1.0f };
-                    if (!cb_make_foot_basis(n_d_cv, 0.70f, &n_basis)) continue;
-                    Quat n_sk_cv = quat_mul(n_basis, g_cb_orig_skate_rel_q[i]);
-                    Quat n_ft_cv = quat_mul(inv_n_cv, n_fq);
-                    Quat target_lq = quat_mul(cb_quat_conj(n_ft_cv), n_sk_cv);
-                    g_cb_skate_fb_q[i] = target_lq;
-                    g_cb_skate_fb_tf[i] = dsts[i];
-                    g_cb_skate_fb_applied[i] = 1;
-                    g_cb_skate_fb_lpos_init[i] = 0;
-                    g_cb_skate_fb_lpos_ok[i] = 0;
-                    g_cb_skate_fb_frames[i] = 0;
-                    Vec3 ows = g_cb_orig_skate_ws[i];
-                    Vec3 ts = {
-                        clamp_scale_axis(ows.x / px),
-                        clamp_scale_axis(ows.y / py),
-                        clamp_scale_axis(ows.z / pz)
-                    };
-                    g_cb_skate_fb_lsc[i] = ts;
-                    g_cb_skate_fb_lsc_ok[i] = 1;
-                    void* sa[1] = { &target_lq }; void* se = NULL;
-                    s_runtime_invoke(g_m_tf_set_lrot, dsts[i], sa, &se);
-                    if (g_m_tf_set_lscale) {
-                        void* lsa[1] = { &ts }; void* lse = NULL;
-                        s_runtime_invoke(g_m_tf_set_lscale, dsts[i], lsa, &lse);
-                    }
-                    if (g_cb_orig_skate_has_lpos[i] && g_m_tf_set_lpos) {
-                        Quat q_rel_b = quat_mul(n_basis, cb_quat_conj(g_cb_orig_skate_basis_q[i]));
-                        Vec3 d_sk_cv = quat_rotate_vec3(q_rel_b, g_cb_orig_skate_d_cv[i]);
-                        Vec3 init_lp = quat_rotate_vec3(cb_quat_conj(n_ft_cv), d_sk_cv);
-                        init_lp.x /= px; init_lp.y /= py; init_lp.z /= pz;
-                        if (isfinite(init_lp.x) && isfinite(init_lp.y) && isfinite(init_lp.z) && vec3_len(init_lp) < 0.40f) {
-                            void* pa[1] = { &init_lp }; void* pe = NULL;
-                            s_runtime_invoke(g_m_tf_set_lpos, dsts[i], pa, &pe);
-                            g_cb_skate_fb_lpos[i] = init_lp;
-                            g_cb_skate_fb_lpos_init[i] = 1;
-                        }
-                    }
-                    if (!g_cb_skate_fb_logged[i]) {
-                        g_cb_skate_fb_logged[i] = 1;
-                        Quat rwr = {0.0f,0.0f,0.0f,1.0f};
-                        tf_get_quat(g_m_tf_get_rot, dsts[i], &rwr);
-                        Vec3 rf = quat_rotate_vec3(rwr, (Vec3){0.0f,0.0f,1.0f});
-                        Vec3 ru = quat_rotate_vec3(rwr, (Vec3){0.0f,1.0f,0.0f});
-                        diag_log("SKATE_FB", "%s applied lrot=(%.3f,%.3f,%.3f,%.3f) lsc=(%.3f,%.3f,%.3f) pws=(%.2f,%.2f,%.2f) o_ws=(%.2f,%.2f,%.2f) d_cv=(%.3f,%.3f,%.3f) wfwd=(%.2f,%.2f,%.2f) wup=(%.2f,%.2f,%.2f)",
-                                 side_nm[i], target_lq.x, target_lq.y, target_lq.z, target_lq.w,
-                                 ts.x, ts.y, ts.z, pws.x, pws.y, pws.z, ows.x, ows.y, ows.z,
-                                 n_d_cv.x, n_d_cv.y, n_d_cv.z,
-                                 rf.x, rf.y, rf.z, ru.x, ru.y, ru.z);
-                    }
-                } else {
-                    Quat cur_lq = {0.0f,0.0f,0.0f,1.0f};
-                    if (tf_get_quat(g_m_tf_get_lrot, dsts[i], &cur_lq)) {
-                        float dd = fabsf(cur_lq.x * g_cb_skate_fb_q[i].x + cur_lq.y * g_cb_skate_fb_q[i].y +
-                                         cur_lq.z * g_cb_skate_fb_q[i].z + cur_lq.w * g_cb_skate_fb_q[i].w);
-                        if (dd < 0.999f) {
-                            void* sa[1] = { &g_cb_skate_fb_q[i] }; void* se = NULL;
-                            s_runtime_invoke(g_m_tf_set_lrot, dsts[i], sa, &se);
-                        }
-                    }
-                    if (g_cb_skate_fb_lsc_ok[i] && g_m_tf_set_lscale) {
-                        Vec3 cur_ls = {1.0f, 1.0f, 1.0f};
-                        if (tf_get_vec3(g_m_tf_get_lscale, dsts[i], &cur_ls)) {
-                            if (fabsf(cur_ls.x - g_cb_skate_fb_lsc[i].x) > 0.005f ||
-                                fabsf(cur_ls.y - g_cb_skate_fb_lsc[i].y) > 0.005f ||
-                                fabsf(cur_ls.z - g_cb_skate_fb_lsc[i].z) > 0.005f) {
-                                void* lsa[1] = { &g_cb_skate_fb_lsc[i] }; void* lse = NULL;
-                                s_runtime_invoke(g_m_tf_set_lscale, dsts[i], lsa, &lse);
-                            }
-                        }
-                    }
-                    if (g_cb_skate_fb_lpos_init[i] && g_m_tf_set_lpos) {
-                        Vec3 cur_lp = {0.0f, 0.0f, 0.0f};
-                        if (tf_get_vec3(g_m_tf_get_lpos, dsts[i], &cur_lp) &&
-                            vec3_len(vec3_sub(cur_lp, g_cb_skate_fb_lpos[i])) > 0.002f) {
-                            void* pa[1] = { &g_cb_skate_fb_lpos[i] }; void* pe = NULL;
-                            s_runtime_invoke(g_m_tf_set_lpos, dsts[i], pa, &pe);
-                        }
-                    }
-                    if (g_cb_skate_fb_frames[i] < 10) g_cb_skate_fb_frames[i]++;
-                }
-            }
-            /* Lift model_tf (character + shoes + skates together) when standing upright & calm
-               so green wheels sit on top of the floor without pushing skates through shoes. */
-            void* mtf = cb_get_go_tf(g_custom_prefab_go);
-            if (is_unity_obj_alive(mtf) && g_m_tf_set_lpos) {
-                if (g_cb_model_skate_lift > 0.002f) {
-                    Vec3 mlp = {0.0f, 0.0f, 0.0f};
-                    if (tf_get_vec3(g_m_tf_get_lpos, mtf, &mlp) &&
-                        fabsf(mlp.y - g_cb_model_skate_lift) > 0.001f) {
-                        mlp.y = g_cb_model_skate_lift;
-                        void* pa[1] = { &mlp }; void* pe = NULL;
-                        s_runtime_invoke(g_m_tf_set_lpos, mtf, pa, &pe);
-                    }
-                    g_cb_model_skate_lift_applied = 1;
-                }
-                Vec3 mw = n_cv_p;
-                tf_get_vec3(g_m_tf_get_pos, mtf, &mw);
-                void* epl = NULL; void* epr = NULL;
-                void* fl_tf = s_runtime_invoke(g_m_tf_get_parent, sl_tf, NULL, &epl);
-                void* fr_tf = s_runtime_invoke(g_m_tf_get_parent, sr_tf, NULL, &epr);
-                if (!epl && !epr && is_unity_obj_alive(fl_tf) && is_unity_obj_alive(fr_tf) &&
-                    g_cb_skate_fb_frames[0] >= 1 && g_cb_skate_fb_frames[1] >= 1) {
-                    void* tl_tf = get_anim_bone_safe(n_anim, toe_ids[0]);
-                    void* tr_tf = get_anim_bone_safe(n_anim, toe_ids[1]);
-                    if (!is_unity_obj_alive(tl_tf)) tl_tf = cb_find_tf_substr_ci(fl_tf, "toe", NULL, 0);
-                    if (!is_unity_obj_alive(tr_tf)) tr_tf = cb_find_tf_substr_ci(fr_tf, "toe", NULL, 0);
-                    Vec3 fwL = {0}, fwR = {0}, twL = {0}, twR = {0};
-                    if (is_unity_obj_alive(tl_tf) && is_unity_obj_alive(tr_tf) &&
-                        tf_get_vec3(g_m_tf_get_pos, fl_tf, &fwL) &&
-                        tf_get_vec3(g_m_tf_get_pos, fr_tf, &fwR) &&
-                        tf_get_vec3(g_m_tf_get_pos, tl_tf, &twL) &&
-                        tf_get_vec3(g_m_tf_get_pos, tr_tf, &twR)) {
-                        Vec3 dL = quat_rotate_vec3(inv_n_cv, vec3_sub(twL, fwL));
-                        Vec3 dR = quat_rotate_vec3(inv_n_cv, vec3_sub(twR, fwR));
-                        float lenL = vec3_len(dL), lenR = vec3_len(dR);
-                        float ayL = (lenL > 0.03f) ? fabsf(dL.y / lenL) : 1.0f;
-                        float ayR = (lenR > 0.03f) ? fabsf(dR.y / lenR) : 1.0f;
-                        float fhL = fwL.y - n_cv_p.y, fhR = fwR.y - n_cv_p.y;
-                        float thL = twL.y - n_cv_p.y, thR = twR.y - n_cv_p.y;
-                        float lfhL = fwL.y - mw.y, lfhR = fwR.y - mw.y;
-                        float min_lfh = (lfhL < lfhR) ? lfhL : lfhR;
-                        int upright_level = (cv_up.y > 0.96f &&
-                                             lenL > 0.03f && lenR > 0.03f &&
-                                             ayL < 0.72f && ayR < 0.72f &&
-                                             fhL > -0.05f && fhL < 0.30f &&
-                                             fhR > -0.05f && fhR < 0.30f &&
-                                             thL > -0.05f && thL < 0.16f &&
-                                             thR > -0.05f && thR < 0.16f &&
-                                             fabsf(fwL.y - fwR.y) < 0.09f);
-                        if (upright_level) {
-                            if (fabsf(lfhL - g_cb_skate_lift_prev_lfh[0]) < 0.008f &&
-                                fabsf(lfhR - g_cb_skate_lift_prev_lfh[1]) < 0.008f) {
-                                g_cb_skate_lift_calm++;
-                            } else {
-                                g_cb_skate_lift_calm = 1;
-                            }
-                            g_cb_skate_lift_prev_lfh[0] = lfhL;
-                            g_cb_skate_lift_prev_lfh[1] = lfhR;
-                            uint8_t feet_ik = 0;
-                            if (g_f_cv_feet_ik) s_field_get(g_cb_new_cv, g_f_cv_feet_ik, &feet_ik);
-                            int do_rechk = (g_cb_skate_lift_have_bounds && !g_cb_skate_rechk_done &&
-                                            g_cb_skate_lift_updates < 4 && g_cb_skate_lift_calm >= 8);
-                            if (g_cb_skate_lift_calm >= 5 &&
-                                (!g_cb_skate_lift_have_bounds || do_rechk ||
-                                 (g_cb_skate_lift_updates < 4 && min_lfh < g_cb_skate_lift_measured_lfh - 0.015f))) {
-                                if (do_rechk) g_cb_skate_rechk_done = 1;
-                                float minL = 0.0f, maxL = 0.0f, minR = 0.0f, maxR = 0.0f;
-                                const char* srcL = "none";
-                                const char* srcR = "none";
-                                int okL = cb_go_get_min_max_y(sgos[0], &minL, &maxL, 0, &srcL) &&
-                                          (maxL - minL) > 0.04f && (maxL - minL) < 0.70f;
-                                int okR = cb_go_get_min_max_y(sgos[1], &minR, &maxR, 1, &srcR) &&
-                                          (maxR - minR) > 0.04f && (maxR - minR) < 0.70f;
-                                if (okL || okR) {
-                                    float min_y = (okL && okR) ? ((minL < minR) ? minL : minR) : (okL ? minL : minR);
-                                    const char* used_src = okL ? srcL : srcR;
-                                    int have_o_sink = (okL && g_cb_orig_skate_bot_ok[0]) || (okR && g_cb_orig_skate_bot_ok[1]);
-                                    float o_sink_ref = 0.0f;
-                                    if (okL && okR && g_cb_orig_skate_bot_ok[0] && g_cb_orig_skate_bot_ok[1]) {
-                                        o_sink_ref = (g_cb_orig_skate_sink[0] > g_cb_orig_skate_sink[1]) ? g_cb_orig_skate_sink[0] : g_cb_orig_skate_sink[1];
-                                    } else if (okL && g_cb_orig_skate_bot_ok[0]) {
-                                        o_sink_ref = g_cb_orig_skate_sink[0];
-                                    } else if (okR && g_cb_orig_skate_bot_ok[1]) {
-                                        o_sink_ref = g_cb_orig_skate_sink[1];
-                                    }
-                                    float o_fh_ref = 0.0f;
-                                    if (g_cb_orig_skate_ok[0] && g_cb_orig_skate_ok[1]) {
-                                        o_fh_ref = fminf(g_cb_orig_skate_fh[0], g_cb_orig_skate_fh[1]);
-                                    } else if (g_cb_orig_skate_ok[0]) {
-                                        o_fh_ref = g_cb_orig_skate_fh[0];
-                                    } else if (g_cb_orig_skate_ok[1]) {
-                                        o_fh_ref = g_cb_orig_skate_fh[1];
-                                    }
-                                    const char* lift_mode = "raw";
-                                    float extra = 0.0f;
-                                    if (have_o_sink) {
-                                        extra = (n_cv_p.y - o_sink_ref) - min_y;
-                                        lift_mode = "orig_sink";
-                                    } else if (o_fh_ref > 0.05f && o_fh_ref < 0.25f) {
-                                        extra = o_fh_ref - fminf(fhL, fhR);
-                                        lift_mode = "orig_fh";
-                                    } else {
-                                        extra = n_cv_p.y - min_y;
-                                        lift_mode = "raw";
-                                    }
-                                    int first = !g_cb_skate_lift_have_bounds;
-                                    if (first || fabsf(extra) > 0.006f) {
-                                        float new_lift = g_cb_model_skate_lift + extra;
-                                        if (new_lift < 0.0f) new_lift = 0.0f;
-                                        if (new_lift > 0.12f) new_lift = 0.12f;
-                                        g_cb_model_skate_lift = new_lift;
-                                        g_cb_skate_lift_have_bounds = 1;
-                                        g_cb_skate_lift_measured_lfh = min_lfh;
-                                        g_cb_skate_lift_updates++;
-                                        g_cb_skate_lift_chk_frames = 0;
-                                        Vec3 mlp = {0.0f, 0.0f, 0.0f};
-                                        tf_get_vec3(g_m_tf_get_lpos, mtf, &mlp);
-                                        mlp.y = (new_lift > 0.002f) ? new_lift : 0.0f;
-                                        void* pa[1] = { &mlp }; void* pe = NULL;
-                                        s_runtime_invoke(g_m_tf_set_lpos, mtf, pa, &pe);
-                                        g_cb_model_skate_lift_applied = (new_lift > 0.002f) ? 1 : 0;
-                                        diag_log("SKATE_LIFT", "src=%s mode=%s upd=%d ok=%d/%d lift=%.3f extra=%.3f o_sink=%.3f o_fh=%.3f minL=%.3f maxL=%.3f minR=%.3f maxR=%.3f cv_y=%.3f fh=(%.3f,%.3f) th=(%.3f,%.3f) lfh=(%.3f,%.3f) ik=%d",
-                                                 used_src, lift_mode, g_cb_skate_lift_updates, okL, okR, new_lift, extra, o_sink_ref, o_fh_ref,
-                                                 minL, maxL, minR, maxR, n_cv_p.y,
-                                                 fhL, fhR, thL, thR, lfhL, lfhR, (int)feet_ik);
-                                    }
-                                } else if (!g_cb_skate_fb_lift_logged[0]) {
-                                    g_cb_skate_fb_lift_logged[0] = 1;
-                                    diag_log("SKATE_LIFT", "src=fail minL=%.3f maxL=%.3f minR=%.3f maxR=%.3f cv_y=%.3f fh=(%.3f,%.3f) th=(%.3f,%.3f) ik=%d",
-                                             minL, maxL, minR, maxR, n_cv_p.y, fhL, fhR, thL, thR, (int)feet_ik);
-                                }
-                            } else if (g_cb_skate_lift_have_bounds && g_cb_model_skate_lift > 0.002f &&
-                                       !g_cb_skate_lift_chk_logged && g_cb_skate_lift_calm >= 3) {
-                                g_cb_skate_lift_chk_frames++;
-                                if (g_cb_skate_lift_chk_frames >= 12) {
-                                    g_cb_skate_lift_chk_logged = 1;
-                                    float cminL = 0.0f, cmaxL = 0.0f, cminR = 0.0f, cmaxR = 0.0f;
-                                    const char* csrcL = "none";
-                                    const char* csrcR = "none";
-                                    int cokL = cb_go_get_min_max_y(sgos[0], &cminL, &cmaxL, -1, &csrcL);
-                                    int cokR = cb_go_get_min_max_y(sgos[1], &cminR, &cmaxR, -1, &csrcR);
-                                    float cmin = (cokL && cokR) ? ((cminL < cminR) ? cminL : cminR) : (cokL ? cminL : cminR);
-                                    const char* csrc = cokL ? csrcL : csrcR;
-                                    Vec3 mlp = {0.0f, 0.0f, 0.0f};
-                                    tf_get_vec3(g_m_tf_get_lpos, mtf, &mlp);
-                                    diag_log("SKATE_LIFT_CHK", "src=%s model_ly=%.3f lift=%.3f min_y=%.3f cv_y=%.3f sink_now=%.3f lfh=(%.3f,%.3f) ik=%d",
-                                             csrc, mlp.y, g_cb_model_skate_lift, cmin, n_cv_p.y, n_cv_p.y - cmin, lfhL, lfhR, (int)feet_ik);
-                                }
-                            }
-                        } else {
-                            g_cb_skate_lift_calm = 0;
-                        }
-                    }
-                }
-            }
-        }
     }
     log_cb_skate_diag_once(sl_tf, sr_tf);
-}
-
-static void cb_cache_bmx_bars_tf(void) {
-    if (is_unity_obj_alive(g_cb_bmx_bars_tf) || !is_unity_obj_alive(g_cb_new_cv)) return;
-    void* msp = cb_get_ref_field(g_cb_new_cv, g_f_cv_move_style_props);
-    if (!is_obj_alive(msp) || !s_object_get_class || !s_class_get_field) return;
-    void* mk = s_object_get_class(msp);
-    void* f_hb = s_class_get_field(mk, "bmxHandlebars");
-    if (!f_hb) return;
-    void* obj = cb_get_ref_field(msp, f_hb);
-    void* tf = cb_get_go_tf(obj);
-    if (is_unity_obj_alive(tf)) g_cb_bmx_bars_tf = tf;
-}
-
-/* [PATCH:bmx-restore-native-ik] */
-/* Restore pure native CharacterVisual BMX IK (matching pre-2e91bce / PC CrewBoom).
-   Elbow swivel overrides added in 2e91bce/b4ddfcd/3492259 caused inward pinning
-   and 0<->60 deg snaps during pedaling. Keep read-only diagnostics only. */
-static int cb_apply_one_bmx_elbow_tuck(int side, void* upper_tf, void* lower_tf, void* hand_tf,
-                                       Vec3 cv_fwd, Vec3 cv_up, Vec3 cv_right,
-                                       int ik_active, int have_bars, Vec3 bars_pos,
-                                       float* out_du_before, float* out_du_after,
-                                       float* out_swiv_deg, float* out_drift, float* out_bar_d,
-                                       float* out_weight) {
-    (void)cv_fwd;
-    (void)cv_right;
-    (void)ik_active;
-    if (out_du_before) *out_du_before = 9.0f;
-    if (out_du_after) *out_du_after = 9.0f;
-    if (out_swiv_deg) *out_swiv_deg = 0.0f;
-    if (out_drift) *out_drift = 0.0f;
-    if (out_bar_d) *out_bar_d = -1.0f;
-    if (out_weight) *out_weight = 0.0f;
-    if (!is_unity_obj_alive(upper_tf) || !is_unity_obj_alive(lower_tf) || !is_unity_obj_alive(hand_tf)) return 0;
-    if (!g_m_tf_get_pos) return 0;
-    Vec3 S, E, W;
-    if (!tf_get_vec3(g_m_tf_get_pos, upper_tf, &S) ||
-        !tf_get_vec3(g_m_tf_get_pos, lower_tf, &E) ||
-        !tf_get_vec3(g_m_tf_get_pos, hand_tf, &W)) return 0;
-    float bar_d = have_bars ? vec3_len(vec3_sub(W, bars_pos)) : -1.0f;
-    if (out_bar_d) *out_bar_d = bar_d;
-    Vec3 sw = vec3_sub(W, S);
-    float d_sw = vec3_len(sw);
-    float l1 = vec3_len(vec3_sub(E, S));
-    float l2 = vec3_len(vec3_sub(W, E));
-    if (!isfinite(d_sw) || !isfinite(l1) || !isfinite(l2) || l1 < 0.05f || l2 < 0.05f || d_sw < 0.08f) return 0;
-    Vec3 chord = vec3_scale(sw, 1.0f / d_sw);
-    Vec3 se = vec3_sub(E, S);
-    Vec3 p = vec3_sub(se, vec3_scale(chord, vec3_dot(se, chord)));
-    float plen = vec3_len(p);
-    if (!isfinite(plen) || plen < 0.01f) return 0;
-    float dot_up = vec3_dot(vec3_scale(p, 1.0f / plen), cv_up);
-    if (out_du_before) *out_du_before = dot_up;
-    if (out_du_after) *out_du_after = dot_up;
-    if (!g_cb_bmx_elbow_logged[side]) {
-        g_cb_bmx_elbow_logged[side] = 1;
-        diag_log("BMX_ELBOW", "%s native_ik_only dot_up=%.2f l1=%.3f l2=%.3f d_sw=%.3f bar_d=%.3f",
-                 side == 0 ? "L" : "R", dot_up, l1, l2, d_sw, bar_d);
-    }
-    return 0;
-}
-
-static void apply_cb_bmx_elbow_tuck(void) {
-    if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
-    if (!g_f_pl_move_style || !s_field_get) return;
-    int32_t ms = -1;
-    s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
-    if (ms != 1 /* MoveStyle.BMX */) return;
-    void* cv_tf = cb_get_go_tf(g_cb_new_cv);
-    Quat cv_q = { 0.0f, 0.0f, 0.0f, 1.0f };
-    if (!is_unity_obj_alive(cv_tf) || !tf_get_quat(g_m_tf_get_rot, cv_tf, &cv_q)) return;
-    Vec3 cv_fwd   = quat_rotate_vec3(cv_q, (Vec3){ 0.0f, 0.0f, 1.0f });
-    Vec3 cv_up    = quat_rotate_vec3(cv_q, (Vec3){ 0.0f, 1.0f, 0.0f });
-    Vec3 cv_right = quat_rotate_vec3(cv_q, (Vec3){ 1.0f, 0.0f, 0.0f });
-    uint8_t ik_l = 1, ik_r = 1, ik_f = 1;
-    if (g_f_cv_hand_ik_l) s_field_get(g_cb_new_cv, g_f_cv_hand_ik_l, &ik_l);
-    if (g_f_cv_hand_ik_r) s_field_get(g_cb_new_cv, g_f_cv_hand_ik_r, &ik_r);
-    if (g_f_cv_feet_ik)   s_field_get(g_cb_new_cv, g_f_cv_feet_ik,   &ik_f);
-    cb_cache_bmx_bars_tf();
-    int have_bars = 0;
-    Vec3 bars_pos = { 0.0f, 0.0f, 0.0f };
-    if (is_unity_obj_alive(g_cb_bmx_bars_tf) && tf_get_vec3(g_m_tf_get_pos, g_cb_bmx_bars_tf, &bars_pos)) {
-        have_bars = 1;
-    }
-    float duL_b = 9.0f, duL_a = 9.0f, swL = 0.0f, wdL = 0.0f, bdL = -1.0f, wtL = 0.0f;
-    float duR_b = 9.0f, duR_a = 9.0f, swR = 0.0f, wdR = 0.0f, bdR = -1.0f, wtR = 0.0f;
-    cb_apply_one_bmx_elbow_tuck(0, g_custom_l_upper_tf, g_custom_l_lower_tf, g_custom_hand_l_tf,
-                                cv_fwd, cv_up, cv_right, ik_l ? 1 : 0, have_bars, bars_pos,
-                                &duL_b, &duL_a, &swL, &wdL, &bdL, &wtL);
-    cb_apply_one_bmx_elbow_tuck(1, g_custom_r_upper_tf, g_custom_r_lower_tf, g_custom_hand_r_tf,
-                                cv_fwd, cv_up, cv_right, ik_r ? 1 : 0, have_bars, bars_pos,
-                                &duR_b, &duR_a, &swR, &wdR, &bdR, &wtR);
-    if (g_cb_bmx_state_logs < 12) {
-        uint64_t now = cb_mono_ms();
-        int asym = (ik_l != ik_r) || (have_bars && bdL >= 0.0f && bdR >= 0.0f && fabsf(bdL - bdR) > 0.15f);
-        uint64_t gap = asym ? 800ull : 1500ull;
-        if (g_cb_bmx_last_log_ms == 0 || (now - g_cb_bmx_last_log_ms) >= gap) {
-            g_cb_bmx_last_log_ms = now;
-            g_cb_bmx_state_logs++;
-            int32_t cur_anim = 0;
-            if (g_f_pl_cur_anim) s_field_get(g_cb_swap_pl, g_f_pl_cur_anim, &cur_anim);
-            float hyL = 0.0f, hyR = 0.0f;
-            Vec3 hp = {0}, hl = {0}, hr = {0};
-            void* head_tf = g_f_pl_head_tf ? cb_get_ref_field(g_cb_swap_pl, g_f_pl_head_tf) : NULL;
-            if (is_unity_obj_alive(head_tf) && tf_get_vec3(g_m_tf_get_pos, head_tf, &hp)) {
-                if (is_unity_obj_alive(g_custom_hand_l_tf) && tf_get_vec3(g_m_tf_get_pos, g_custom_hand_l_tf, &hl)) hyL = hl.y - hp.y;
-                if (is_unity_obj_alive(g_custom_hand_r_tf) && tf_get_vec3(g_m_tf_get_pos, g_custom_hand_r_tf, &hr)) hyR = hr.y - hp.y;
-            }
-            diag_log("BMX_STATE", "anim=%d ik=%d/%d/%d bar_d=(%.2f,%.2f) h_vs_head=(%.2f,%.2f) duL=(%.2f->%.2f) duR=(%.2f->%.2f) w=(%.2f,%.2f) sw=(%.1f,%.1f) wd=(%.4f,%.4f)",
-                     (int)cur_anim, ik_l ? 1 : 0, ik_r ? 1 : 0, ik_f ? 1 : 0,
-                     bdL, bdR, hyL, hyR, duL_b, duL_a, duR_b, duR_a, wtL, wtR, swL, swR, wdL, wdR);
-        }
-    }
-}
-
-static void cb_restore_bmx_bone_scale(void) {
-    if (!g_cb_bmx_scale_applied) return;
-    for (int i = 0; i < 7; i++) {
-        void* bt = g_cb_bmx_bone_tfs[i];
-        if (g_cb_bmx_is_root[i] && is_unity_obj_alive(bt)) {
-            if (g_m_tf_set_lscale) {
-                Vec3 s1 = { 1.0f, 1.0f, 1.0f };
-                void* sa[1] = { &s1 }; void* se = NULL;
-                s_runtime_invoke(g_m_tf_set_lscale, bt, sa, &se);
-            }
-            if (g_cb_bmx_prev_lp_ok[i] && g_m_tf_get_lpos && g_m_tf_set_lpos) {
-                Vec3 cur_lp = { 0.0f, 0.0f, 0.0f };
-                if (tf_get_vec3(g_m_tf_get_lpos, bt, &cur_lp) &&
-                    vec3_len(vec3_sub(cur_lp, g_cb_bmx_prev_lp[i])) < 0.001f) {
-                    void* pa[1] = { &g_cb_bmx_last_raw_lp[i] }; void* pe = NULL;
-                    s_runtime_invoke(g_m_tf_set_lpos, bt, pa, &pe);
-                }
-            }
-        }
-        g_cb_bmx_prev_lp_ok[i] = 0;
-    }
-    g_cb_bmx_scale_applied = 0;
-}
-
-static void cb_cache_bmx_bones(void) {
-    static const char* const k_bmx_fields[7] = {
-        "bmxFrame", "bmxHandlebars", "bmxWheelF", "bmxWheelR",
-        "bmxGear", "bmxPedalL", "bmxPedalR"
-    };
-    g_cb_bmx_cache_ok = 0;
-    for (int i = 0; i < 7; i++) {
-        g_cb_bmx_bone_tfs[i] = NULL;
-        g_cb_bmx_clone_tfs[i] = NULL;
-        g_cb_bmx_is_root[i] = 0;
-        g_cb_bmx_prev_lp_ok[i] = 0;
-    }
-    if (!is_unity_obj_alive(g_cb_new_cv) || !g_f_cv_move_style_props || !g_m_tf_get_parent) return;
-    void* msp = cb_get_ref_field(g_cb_new_cv, g_f_cv_move_style_props);
-    if (!is_obj_alive(msp) || !s_object_get_class || !s_class_get_field) return;
-    void* mk = s_object_get_class(msp);
-    int found = 0;
-    for (int i = 0; i < 7; i++) {
-        void* f = s_class_get_field(mk, k_bmx_fields[i]);
-        if (!f) continue;
-        void* ctf = cb_get_go_tf(cb_get_ref_field(msp, f));
-        if (!is_unity_obj_alive(ctf)) continue;
-        void* ep = NULL;
-        void* bone = s_runtime_invoke(g_m_tf_get_parent, ctf, NULL, &ep);
-        if (ep || !is_unity_obj_alive(bone)) continue;
-        g_cb_bmx_clone_tfs[i] = ctf;
-        g_cb_bmx_bone_tfs[i] = bone;
-        found++;
-    }
-    if (found == 0) return;
-    for (int i = 0; i < 7; i++) {
-        if (!is_unity_obj_alive(g_cb_bmx_bone_tfs[i])) continue;
-        int has_anc = 0;
-        for (int j = 0; j < 7; j++) {
-            if (j == i || !is_unity_obj_alive(g_cb_bmx_bone_tfs[j])) continue;
-            if (is_tf_descendant_of(g_cb_bmx_bone_tfs[i], g_cb_bmx_bone_tfs[j])) {
-                has_anc = 1;
-                break;
-            }
-        }
-        g_cb_bmx_is_root[i] = has_anc ? 0 : 1;
-    }
-    g_cb_bmx_cache_ok = 1;
-}
-
-static void apply_cb_bmx_vanilla_scale(void) {
-    if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
-    if (!g_f_pl_move_style || !s_field_get) return;
-    int32_t ms = -1;
-    s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
-    if (ms != 1 /* MoveStyle.BMX */) {
-        cb_restore_bmx_bone_scale();
-        return;
-    }
-    if (!g_m_tf_get_parent || !g_m_tf_get_lossy_scale || !g_m_tf_get_lscale ||
-        !g_m_tf_set_lscale || !g_m_tf_get_lpos || !g_m_tf_set_lpos) return;
-    if (!g_cb_bmx_cache_ok || !is_unity_obj_alive(g_cb_bmx_bone_tfs[0])) {
-        cb_cache_bmx_bones();
-        if (!g_cb_bmx_cache_ok) return;
-    }
-    int did_any = 0;
-    Vec3 log_pws = { 1.0f, 1.0f, 1.0f };
-    Vec3 log_ls = { 1.0f, 1.0f, 1.0f };
-    Vec3 log_raw_lp = { 0.0f, 0.0f, 0.0f };
-    Vec3 log_new_lp = { 0.0f, 0.0f, 0.0f };
-    int log_lp_changed = 0;
-    unsigned roots_mask = 0u, desc_mask = 0u;
-    for (int i = 0; i < 7; i++) {
-        void* bt = g_cb_bmx_bone_tfs[i];
-        if (!is_unity_obj_alive(bt)) continue;
-        if (!g_cb_bmx_is_root[i]) { desc_mask |= (1u << i); continue; }
-        roots_mask |= (1u << i);
-        void* ep = NULL;
-        void* par = s_runtime_invoke(g_m_tf_get_parent, bt, NULL, &ep);
-        if (ep || !is_unity_obj_alive(par)) continue;
-        Vec3 pws = { 1.0f, 1.0f, 1.0f };
-        if (!tf_get_vec3(g_m_tf_get_lossy_scale, par, &pws)) continue;
-        float pavg = (fabsf(pws.x) + fabsf(pws.y) + fabsf(pws.z)) * (1.0f / 3.0f);
-        if (!isfinite(pavg) || pavg < 1e-4f || fabsf(pavg - 1.0f) < 0.02f) continue;
-        int uni = (fabsf(pws.x - pws.y) < 0.02f && fabsf(pws.x - pws.z) < 0.02f);
-        float px = uni ? pavg : (fabsf(pws.x) > 1e-4f ? fabsf(pws.x) : 1.0f);
-        float py = uni ? pavg : (fabsf(pws.y) > 1e-4f ? fabsf(pws.y) : 1.0f);
-        float pz = uni ? pavg : (fabsf(pws.z) > 1e-4f ? fabsf(pws.z) : 1.0f);
-        Vec3 ts = {
-            clamp_scale_axis(1.0f / px),
-            clamp_scale_axis(1.0f / py),
-            clamp_scale_axis(1.0f / pz)
-        };
-        Vec3 cur_ls = { 1.0f, 1.0f, 1.0f };
-        if (tf_get_vec3(g_m_tf_get_lscale, bt, &cur_ls)) {
-            if (fabsf(cur_ls.x - ts.x) > 0.005f ||
-                fabsf(cur_ls.y - ts.y) > 0.005f ||
-                fabsf(cur_ls.z - ts.z) > 0.005f) {
-                void* sa[1] = { &ts }; void* se = NULL;
-                s_runtime_invoke(g_m_tf_set_lscale, bt, sa, &se);
-            }
-        }
-        Vec3 cur_lp = { 0.0f, 0.0f, 0.0f };
-        if (tf_get_vec3(g_m_tf_get_lpos, bt, &cur_lp) && vec3_len(cur_lp) < 5.0f) {
-            int need_div = !g_cb_bmx_prev_lp_ok[i] ||
-                           vec3_len(vec3_sub(cur_lp, g_cb_bmx_prev_lp[i])) > 0.0005f;
-            if (need_div) {
-                Vec3 new_lp = { cur_lp.x / px, cur_lp.y / py, cur_lp.z / pz };
-                if (isfinite(new_lp.x) && isfinite(new_lp.y) && isfinite(new_lp.z)) {
-                    void* pa[1] = { &new_lp }; void* pe = NULL;
-                    s_runtime_invoke(g_m_tf_set_lpos, bt, pa, &pe);
-                    if (!pe) {
-                        g_cb_bmx_last_raw_lp[i] = cur_lp;
-                        g_cb_bmx_prev_lp[i] = new_lp;
-                        g_cb_bmx_prev_lp_ok[i] = 1;
-                        if (i == 0) {
-                            log_raw_lp = cur_lp;
-                            log_new_lp = new_lp;
-                            log_lp_changed = 1;
-                        }
-                    }
-                }
-            }
-        }
-        if (i == 0) {
-            log_pws = pws;
-            log_ls = ts;
-        }
-        did_any = 1;
-    }
-    if (did_any) {
-        g_cb_bmx_scale_applied = 1;
-        if (!g_cb_bmx_scale_logged && log_lp_changed) {
-            g_cb_bmx_scale_logged = 1;
-            char fpar[48] = "none";
-            if (is_unity_obj_alive(g_cb_bmx_bone_tfs[0])) {
-                cb_tf_parent_name(g_cb_bmx_bone_tfs[0], fpar, sizeof(fpar));
-            }
-            Vec3 ws0 = { 1.0f, 1.0f, 1.0f }, cv_p = { 0.0f, 0.0f, 0.0f };
-            void* cv_tf = cb_get_go_tf(g_cb_new_cv);
-            if (is_unity_obj_alive(cv_tf)) tf_get_vec3(g_m_tf_get_pos, cv_tf, &cv_p);
-            if (is_unity_obj_alive(g_cb_bmx_bone_tfs[0])) tf_get_vec3(g_m_tf_get_lossy_scale, g_cb_bmx_bone_tfs[0], &ws0);
-            Vec3 pf = {0}, ph = {0}, pwf = {0}, pwr = {0}, ppL = {0}, hl = {0}, hr = {0}, fl = {0}, hips = {0};
-            if (is_unity_obj_alive(g_cb_bmx_clone_tfs[0])) tf_get_vec3(g_m_tf_get_pos, g_cb_bmx_clone_tfs[0], &pf);
-            if (is_unity_obj_alive(g_cb_bmx_clone_tfs[1])) tf_get_vec3(g_m_tf_get_pos, g_cb_bmx_clone_tfs[1], &ph);
-            if (is_unity_obj_alive(g_cb_bmx_clone_tfs[2])) tf_get_vec3(g_m_tf_get_pos, g_cb_bmx_clone_tfs[2], &pwf);
-            if (is_unity_obj_alive(g_cb_bmx_clone_tfs[3])) tf_get_vec3(g_m_tf_get_pos, g_cb_bmx_clone_tfs[3], &pwr);
-            if (is_unity_obj_alive(g_cb_bmx_clone_tfs[5])) tf_get_vec3(g_m_tf_get_pos, g_cb_bmx_clone_tfs[5], &ppL);
-            if (is_unity_obj_alive(g_custom_hand_l_tf)) tf_get_vec3(g_m_tf_get_pos, g_custom_hand_l_tf, &hl);
-            if (is_unity_obj_alive(g_custom_hand_r_tf)) tf_get_vec3(g_m_tf_get_pos, g_custom_hand_r_tf, &hr);
-            void* cv_fl = cb_get_ref_field(g_cb_new_cv, g_f_cv_footl);
-            if (is_unity_obj_alive(cv_fl)) tf_get_vec3(g_m_tf_get_pos, cv_fl, &fl);
-            void* n_anim = cb_get_ref_field(g_cb_new_cv, g_f_cv_anim);
-            void* hips_tf = get_anim_bone_safe(n_anim, 0 /* Hips */);
-            if (is_unity_obj_alive(hips_tf)) tf_get_vec3(g_m_tf_get_pos, hips_tf, &hips);
-            float wb = vec3_len(vec3_sub(pwf, pwr));
-            Quat cv_q0 = { 0.0f, 0.0f, 0.0f, 1.0f };
-            if (is_unity_obj_alive(cv_tf)) tf_get_quat(g_m_tf_get_rot, cv_tf, &cv_q0);
-            Vec3 hdf = quat_rotate_vec3(cb_quat_conj(cv_q0), vec3_sub(hips, pf));
-            diag_log("BMX_SCALE", "par='%s' roots=0x%x desc=0x%x pws=(%.3f,%.3f,%.3f) lsc=(%.3f,%.3f,%.3f) wsc=(%.3f,%.3f,%.3f) lp=(%.3f,%.3f,%.3f)->(%.3f,%.3f,%.3f) wb=%.3f cv_y=%.3f hips=%.3f frame=%.3f hips_d_frame=(%.3f,%.3f,%.3f) wf=%.3f wr=%.3f bars=%.3f hL=%.3f hR=%.3f fL=%.3f pL=%.3f",
-                     fpar, roots_mask, desc_mask,
-                     log_pws.x, log_pws.y, log_pws.z,
-                     log_ls.x, log_ls.y, log_ls.z,
-                     ws0.x, ws0.y, ws0.z,
-                     log_raw_lp.x, log_raw_lp.y, log_raw_lp.z,
-                     log_new_lp.x, log_new_lp.y, log_new_lp.z,
-                     wb, cv_p.y,
-                     hips.y - cv_p.y, pf.y - cv_p.y, hdf.x, hdf.y, hdf.z, pwf.y - cv_p.y, pwr.y - cv_p.y,
-                     ph.y - cv_p.y, hl.y - cv_p.y, hr.y - cv_p.y, fl.y - cv_p.y, ppL.y - cv_p.y);
-        }
-    }
 }
 
 static void cb_clear_swap_handles(void) {
@@ -7931,14 +6659,6 @@ static void cb_clear_swap_handles(void) {
     g_cb_spec_skate_diag_logged = 0;
     g_cb_spec_skate_tried = 0;
     g_cb_spec_skate_fix_logged = 0;
-    g_cb_model_skate_lift = 0.0f;
-    g_cb_model_skate_lift_applied = 0;
-    g_cb_skate_lift_have_bounds = 0;
-    g_cb_skate_lift_measured_lfh = 99.0f;
-    g_cb_skate_lift_calm = 0;
-    g_cb_skate_lift_updates = 0;
-    g_cb_skate_lift_chk_frames = 0;
-    g_cb_skate_lift_chk_logged = 0;
     g_cb_jp_move_tf = NULL;
     g_cb_jp_back_tf = NULL;
     g_cb_jp_is_fallback = 0;
@@ -7954,52 +6674,12 @@ static void cb_clear_swap_handles(void) {
         g_cb_orig_jp_child_lr[ci] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
         g_cb_new_jp_child_tf[ci] = NULL;
     }
-    g_cb_bmx_bars_tf = NULL;
-    g_cb_bmx_state_logs = 0;
-    g_cb_bmx_last_log_ms = 0;
-    g_cb_bmx_scale_applied = 0;
-    g_cb_bmx_scale_logged = 0;
-    g_cb_bmx_cache_ok = 0;
-    for (int bi = 0; bi < 7; bi++) {
-        g_cb_bmx_bone_tfs[bi] = NULL;
-        g_cb_bmx_clone_tfs[bi] = NULL;
-        g_cb_bmx_is_root[bi] = 0;
-        g_cb_bmx_prev_lp_ok[bi] = 0;
-        g_cb_bmx_prev_lp[bi] = (Vec3){ 0.0f, 0.0f, 0.0f };
-        g_cb_bmx_last_raw_lp[bi] = (Vec3){ 0.0f, 0.0f, 0.0f };
-    }
-    for (int si = 0; si < 2; si++) {
-        g_cb_orig_skate_ok[si] = 0;
-        g_cb_orig_skate_rel_q[si] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
-        g_cb_orig_skate_basis_q[si] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
-        g_cb_orig_skate_ws[si] = (Vec3){ 1.0f, 1.0f, 1.0f };
-        g_cb_orig_skate_fh[si] = 0.0f;
-        g_cb_orig_skate_has_lpos[si] = 0;
-        g_cb_orig_skate_d_cv[si] = (Vec3){ 0.0f, 0.0f, 0.0f };
-        g_cb_orig_skate_bot_ok[si] = 0;
-        g_cb_orig_skate_sink[si] = 0.0f;
-        g_cb_orig_skate_drop[si] = 0.0f;
-        g_cb_skate_fb_applied[si] = 0;
-        g_cb_skate_fb_tf[si] = NULL;
-        g_cb_skate_fb_lsc_ok[si] = 0;
-        g_cb_skate_fb_lpos_init[si] = 0;
-        g_cb_skate_fb_lpos_ok[si] = 0;
-        g_cb_skate_fb_frames[si] = 0;
-        g_cb_skate_fb_logged[si] = 0;
-        g_cb_skate_fb_lift_logged[si] = 0;
-        g_cb_skate_bounds_logged[si] = 0;
-        g_cb_skate_mesh_logged[si] = 0;
-        g_cb_skate_lift_prev_lfh[si] = -99.0f;
-        g_cb_bmx_elbow_logged[si] = 0;
-    }
-    g_cb_orig_skate_sampled = 0;
     g_cb_board_pos_cnt = 0;
     g_cb_board_pos_last_ms = 0;
     for (int bi = 0; bi < 6; bi++) {
         g_cb_board_pos_ms[bi] = -1;
         g_cb_board_pos_anims[bi] = 0;
     }
-    g_cb_skate_rechk_done = 0;
     for (int i = 0; i < g_cb_own_rend_count; i++) {
         if (s_gchandle_free && g_cb_own_rend_gcs[i]) {
             s_gchandle_free(g_cb_own_rend_gcs[i]);
@@ -8323,16 +7003,7 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     int pre_mat_cnt = g_custom_mat_count;
     apply_outfit_and_mats_to_inst(model, ab, man, outfit_idx, sh_ambient, sh_cutoff, active_rends);
 
-    /* Keep original height matching to vanilla character (e.g. Red) */
-    {
-        void* prev_ca = g_custom_anim;
-        int prev_ih = g_anim_is_human;
-        g_custom_anim = model_anim;
-        g_anim_is_human = 1;
-        auto_match_custom_scale_to_cv(pl, orig_cv, model_tf, orig_cv_tf);
-        g_custom_anim = prev_ca;
-        g_anim_is_human = prev_ih;
-    }
+    /* Exact PC CrewBoom parity: keep model at authored 1.000x scale (no forced auto-scaling) */
 
     /* 2. ConstructorCreateVisualPatch: AddComponent<CharacterVisual>() + Init(...) + SetActive(true) */
     set_crash_step("cb_swap_add_cv");
@@ -8381,25 +7052,6 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     if (g_m_anim_set_cull) {
         int32_t cm = 0; void* a1[1] = { &cm }; void* e2 = NULL;
         s_runtime_invoke(g_m_anim_set_cull, new_anim, a1, &e2);
-    }
-    if (g_m_anim_get_hscale && s_runtime_invoke) {
-        float hs_new = -1.0f, hs_orig = -1.0f;
-        int e_n = -1, e_o = -1;
-        if (is_unity_obj_alive(new_anim)) {
-            void* en = NULL;
-            void* bn = s_runtime_invoke(g_m_anim_get_hscale, new_anim, NULL, &en);
-            e_n = en ? 1 : (bn ? 0 : 2);
-            if (!en && bn) hs_new = *(const float*)((const uint8_t*)bn + 0x10);
-        }
-        void* o_anim0 = cb_get_ref_field(orig_cv, g_f_cv_anim);
-        if (is_unity_obj_alive(o_anim0)) {
-            void* eo = NULL;
-            void* bo = s_runtime_invoke(g_m_anim_get_hscale, o_anim0, NULL, &eo);
-            e_o = eo ? 1 : (bo ? 0 : 2);
-            if (!eo && bo) hs_orig = *(const float*)((const uint8_t*)bo + 0x10);
-        }
-        diag_log("CB_SWAP_HS", "hs_new=%.3f hs_orig=%.3f e_n=%d e_o=%d fn=%p",
-                 hs_new, hs_orig, e_n, e_o, g_m_anim_get_hscale);
     }
 
     void* first_smr = cb_find_first_active_smr(model);
@@ -8459,8 +7111,7 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     int32_t eq_ms = 0;
     if (g_f_pl_move_style_eq) s_field_get(pl, g_f_pl_move_style_eq, &eq_ms);
 
-    /* Sample vanilla CharacterVisual skate/BMX/board baselines while orig_cv_go is still active */
-    cb_sample_orig_inline_skate_basis();
+    /* Sample vanilla CharacterVisual BMX/board transforms (read-only diag) while orig_cv_go is still active */
     cb_sample_orig_props_diag(orig_cv);
 
     /* Deactivate old vanilla CharacterVisual (kept intact for clean instant restore on skin disable) */
@@ -10989,8 +9640,6 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
         apply_cb_jetpack_back_offset();
         apply_cb_inline_skate_offsets();
         apply_cb_special_skateboard_fallback();
-        apply_cb_bmx_vanilla_scale();
-        apply_cb_bmx_elbow_tuck();
         log_cb_bmx_rig_once();
         set_crash_step("late_hook_done");
         g_in_late_hook = 0;
@@ -11213,8 +9862,6 @@ static int resolve_symbols(void) {
     s_class_from_name = (fn_class_from_name)dlsym(lib, "il2cpp_class_from_name");
     s_class_get_method = (fn_class_get_method)dlsym(lib, "il2cpp_class_get_method_from_name");
     s_class_get_field = (fn_class_get_field)dlsym(lib, "il2cpp_class_get_field_from_name");
-    s_class_get_prop = (fn_class_get_property)dlsym(lib, "il2cpp_class_get_property_from_name");
-    s_prop_get_getter = (fn_property_get_get_method)dlsym(lib, "il2cpp_property_get_get_method");
     s_field_get = (fn_field_get_value)dlsym(lib, "il2cpp_field_get_value");
     s_field_set = (fn_field_set_value)dlsym(lib, "il2cpp_field_set_value");
     s_field_static_get = (fn_field_static_get_value)dlsym(lib, "il2cpp_field_static_get_value");

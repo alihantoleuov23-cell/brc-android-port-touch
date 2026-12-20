@@ -439,3 +439,19 @@ User needs to record a short `REC` log + screenshots covering all 3 items:
   2. **Skateboard (`ms=2`)**: standing idle + trick like `Andrecht Invert` (`[BOARD_ORIG]`, multi-anim `[SKATEBOARD_POS]`).
   3. **Inline skates (`ms=3`)**: standing level (`[SKATE_ORIG]`, `[SKATE_OBB]`, `[SKATE_LIFT]`).
   4. **Special skateboard (`ms=4`)**: equip & ride (`[SPEC_SKATE_DIAG]`, `[SKATEBOARD_POS]`).
+
+## CrewBoom Turn 3 — Pure PC CrewBoom 1:1 Parity (Owner Directive)
+- **Explicit owner override**: **supersedes** the old Standing Rule that forced `auto_match_custom_scale_to_cv()` scaling up to Red's height.
+- **Proven by `brc-diag-20261220-163528.log` + 8 screenshots (`mixamoyuya`, Turn 2)**:
+  - Re-enabling `sc=1.184` made BMX hands hover above handlebars (`handL.y - cv_y = 1.154m`, `bar_d = 0.638m` vs `0.475m` at `1.000x`).
+  - Inline skates sank into the ground (`SKATE_FB` forced `lsc=0.845`/`lrot`, `SKATE_LIFT` got `lift=0.000 -> 0.006`, `SKATE_OBB` over-estimated `o_sink=0.259` even on vanilla Red).
+  - `cb_normalize_board_scale()` shrunk skateboard to `0.84x` under `pws=1.18x`.
+- **Removed completely from `tools/brc-overlay/jni/brc_overlay.c`**:
+  - `auto_match_custom_scale_to_cv()`, `g_m_anim_get_hscale`/`CB_SWAP_HS`, `il2cpp_class_get_property_from_name`/`il2cpp_property_get_get_method`.
+  - `apply_cb_bmx_vanilla_scale()`, `cb_cache_bmx_bones()`, `cb_restore_bmx_bone_scale()`, `apply_cb_bmx_elbow_tuck()`, `cb_apply_one_bmx_elbow_tuck()`, `cb_cache_bmx_bars_tf()`.
+  - `cb_normalize_board_scale()`.
+  - `SKATE_FB`, `SKATE_LIFT`, `cb_go_try_mesh_verts_y()`, `cb_go_try_mesh_bounds_obb_y()`, `cb_go_get_min_max_y()`, `cb_sample_orig_inline_skate_basis()`, `cb_make_foot_basis()`, `cb_quat_from_basis()`.
+- **Kept (exact PC CrewBoom 1:1 + Android essentials)**:
+  - `CustomCharacter.CreateVisual()` + `ConstructorCreateVisualPatch` + `PlayerStreamingComponent.UpdateCharacterModel()` at native `1.000x` scale.
+  - `apply_cb_inline_skate_offsets()` matches `CharacterPatches.InlineSkatesTransformPatch` strictly (only applies `skateOffsetL/R` when present).
+  - Android essentials preserved: shader cloning, `own_r`, GC handles, voices/graffiti, `ms==4` special skateboard fallback, boost VFX hide/burst toggle + `boostPos` offset, read-only diagnostics.
