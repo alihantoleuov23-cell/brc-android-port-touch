@@ -5455,6 +5455,7 @@ static int g_cb_orig_skate_ok[2] = { 0, 0 };
 static Quat g_cb_orig_skate_rel_q[2] = { {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f} };
 static Quat g_cb_orig_skate_basis_q[2] = { {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f} };
 static Vec3 g_cb_orig_skate_ws[2] = { {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f} };
+static float g_cb_orig_skate_fh[2] = { 0.0f, 0.0f };
 static int g_cb_orig_skate_has_lpos[2] = { 0, 0 };
 static Vec3 g_cb_orig_skate_d_cv[2] = { {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f} };
 static int g_cb_skate_fb_applied[2] = { 0, 0 };
@@ -5479,6 +5480,7 @@ static void cb_sample_orig_inline_skate_basis(void) {
         g_cb_orig_skate_rel_q[i] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
         g_cb_orig_skate_basis_q[i] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
         g_cb_orig_skate_ws[i] = (Vec3){ 1.0f, 1.0f, 1.0f };
+        g_cb_orig_skate_fh[i] = 0.0f;
         g_cb_orig_skate_has_lpos[i] = 0;
         g_cb_orig_skate_d_cv[i] = (Vec3){ 0.0f, 0.0f, 0.0f };
     }
@@ -5543,6 +5545,7 @@ static void cb_sample_orig_inline_skate_basis(void) {
         Quat o_sk_cv = quat_mul(inv_o_cv, o_sq);
         g_cb_orig_skate_basis_q[i] = o_basis;
         g_cb_orig_skate_ws[i] = o_ws;
+        g_cb_orig_skate_fh[i] = o_fw.y - o_cv_p.y;
         g_cb_orig_skate_rel_q[i] = quat_mul(cb_quat_conj(o_basis), o_sk_cv);
         g_cb_orig_skate_ok[i] = 1;
         char fn[48] = "?", tn[48] = "?";
@@ -6431,22 +6434,42 @@ static void apply_cb_inline_skate_offsets(void) {
                     } else if (g_m_tf_set_lpos && g_cb_skate_fb_frames[i] >= 1) {
                         /* One-shot standing ground clearance: wait until upright on level ground,
                            measure live bottom of green wheels via Renderer.bounds, and lift once. */
-                        Vec3 n_fw = {0.0f, 0.0f, 0.0f};
-                        Quat n_fq = {0.0f, 0.0f, 0.0f, 1.0f}, rwr = {0.0f, 0.0f, 0.0f, 1.0f};
-                        if (tf_get_vec3(g_m_tf_get_pos, n_foot, &n_fw) &&
-                            tf_get_quat(g_m_tf_get_rot, n_foot, &n_fq) &&
-                            tf_get_quat(g_m_tf_get_rot, dsts[i], &rwr)) {
-                            Vec3 sk_up = quat_rotate_vec3(rwr, (Vec3){0.0f, 1.0f, 0.0f});
+                        Vec3 n_fw = {0.0f, 0.0f, 0.0f}, n_tw = {0.0f, 0.0f, 0.0f};
+                        Quat n_fq = {0.0f, 0.0f, 0.0f, 1.0f};
+                        void* n_toe = get_anim_bone_safe(n_anim, toe_ids[i]);
+                        if (!is_unity_obj_alive(n_toe)) n_toe = cb_find_tf_substr_ci(n_foot, "toe", NULL, 0);
+                        if (is_unity_obj_alive(n_toe) &&
+                            tf_get_vec3(g_m_tf_get_pos, n_foot, &n_fw) &&
+                            tf_get_vec3(g_m_tf_get_pos, n_toe, &n_tw) &&
+                            tf_get_quat(g_m_tf_get_rot, n_foot, &n_fq)) {
+                            Vec3 d_ft = quat_rotate_vec3(inv_n_cv, vec3_sub(n_tw, n_fw));
+                            float d_ft_len = vec3_len(d_ft);
+                            float d_ft_ay = (d_ft_len > 0.03f) ? fabsf(d_ft.y / d_ft_len) : 1.0f;
                             float f_h = n_fw.y - n_cv_p.y;
-                            if (cv_up.y > 0.95f && vec3_dot(sk_up, cv_up) > 0.88f &&
-                                f_h > -0.05f && f_h < 0.22f) {
+                            float t_h = n_tw.y - n_cv_p.y;
+                            if (cv_up.y > 0.95f && d_ft_len > 0.03f && d_ft_ay < 0.72f &&
+                                f_h > -0.05f && f_h < 0.25f && t_h > -0.05f && t_h < 0.10f) {
                                 float min_y = 0.0f, max_y = 0.0f;
+                                float sink = 0.0f, lift = 0.0f;
+                                int have_lift = 0;
+                                const char* src = "none";
                                 if (cb_go_get_min_max_y(sgos[i], &min_y, &max_y) &&
                                     (max_y - min_y) > 0.05f && (max_y - min_y) < 0.65f) {
-                                    float sink = n_cv_p.y - min_y;
-                                    float lift = sink;
+                                    sink = n_cv_p.y - min_y;
+                                    lift = sink;
                                     if (lift < 0.0f) lift = 0.0f;
                                     if (lift > 0.16f) lift = 0.16f;
+                                    have_lift = 1;
+                                    src = "bounds";
+                                } else if (g_cb_orig_skate_fh[i] > 0.01f) {
+                                    sink = g_cb_orig_skate_fh[i] - f_h;
+                                    lift = sink;
+                                    if (lift < 0.0f) lift = 0.0f;
+                                    if (lift > 0.14f) lift = 0.14f;
+                                    have_lift = 1;
+                                    src = "fh_fb";
+                                }
+                                if (have_lift) {
                                     Vec3 cur_lp = {0.0f, 0.0f, 0.0f};
                                     tf_get_vec3(g_m_tf_get_lpos, dsts[i], &cur_lp);
                                     Vec3 delta_lp = quat_rotate_vec3(cb_quat_conj(n_fq), vec3_scale(cv_up, lift));
@@ -6461,11 +6484,17 @@ static void apply_cb_inline_skate_offsets(void) {
                                         }
                                         if (!g_cb_skate_fb_lift_logged[i]) {
                                             g_cb_skate_fb_lift_logged[i] = 1;
-                                            diag_log("SKATE_LIFT", "%s f_h=%.3f min_y=%.3f max_y=%.3f cv_y=%.3f sink=%.3f lift=%.3f lpos=(%.3f,%.3f,%.3f) init=%d",
-                                                     side_nm[i], f_h, min_y, max_y, n_cv_p.y, sink, lift,
+                                            diag_log("SKATE_LIFT", "%s src=%s f_h=%.3f o_fh=%.3f t_h=%.3f d_fty=%.2f min_y=%.3f max_y=%.3f cv_y=%.3f sink=%.3f lift=%.3f lpos=(%.3f,%.3f,%.3f) init=%d",
+                                                     side_nm[i], src, f_h, g_cb_orig_skate_fh[i], t_h, d_ft_ay,
+                                                     min_y, max_y, n_cv_p.y, sink, lift,
                                                      target_lp.x, target_lp.y, target_lp.z, g_cb_skate_fb_lpos_init[i]);
                                         }
                                     }
+                                } else if (!g_cb_skate_fb_lift_logged[i]) {
+                                    g_cb_skate_fb_lift_logged[i] = 1;
+                                    diag_log("SKATE_LIFT", "%s src=fail f_h=%.3f o_fh=%.3f t_h=%.3f d_fty=%.2f min_y=%.3f max_y=%.3f cv_y=%.3f",
+                                             side_nm[i], f_h, g_cb_orig_skate_fh[i], t_h, d_ft_ay,
+                                             min_y, max_y, n_cv_p.y);
                                 }
                             }
                         }
@@ -6490,16 +6519,27 @@ static void cb_cache_bmx_bars_tf(void) {
     if (is_unity_obj_alive(tf)) g_cb_bmx_bars_tf = tf;
 }
 
+static float cb_smoothstep(float e0, float e1, float x) {
+    float denom = e1 - e0;
+    if (fabsf(denom) < 1e-6f) return (x >= e1) ? 1.0f : 0.0f;
+    float t = (x - e0) / denom;
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    return t * t * (3.0f - 2.0f * t);
+}
+
 static int cb_apply_one_bmx_elbow_tuck(int side, void* upper_tf, void* lower_tf, void* hand_tf,
                                        Vec3 cv_fwd, Vec3 cv_up, Vec3 cv_right,
                                        int ik_active, int have_bars, Vec3 bars_pos,
                                        float* out_du_before, float* out_du_after,
-                                       float* out_swiv_deg, float* out_drift, float* out_bar_d) {
+                                       float* out_swiv_deg, float* out_drift, float* out_bar_d,
+                                       float* out_weight) {
     if (out_du_before) *out_du_before = 9.0f;
     if (out_du_after) *out_du_after = 9.0f;
     if (out_swiv_deg) *out_swiv_deg = 0.0f;
     if (out_drift) *out_drift = 0.0f;
     if (out_bar_d) *out_bar_d = -1.0f;
+    if (out_weight) *out_weight = 0.0f;
     if (!is_unity_obj_alive(upper_tf) || !is_unity_obj_alive(lower_tf) || !is_unity_obj_alive(hand_tf)) return 0;
     if (!g_m_tf_get_pos || !g_m_tf_get_rot || !g_m_tf_set_rot) return 0;
     Vec3 S, E, W;
@@ -6520,30 +6560,36 @@ static int cb_apply_one_bmx_elbow_tuck(int side, void* upper_tf, void* lower_tf,
     Vec3 se = vec3_sub(E, S);
     Vec3 p = vec3_sub(se, vec3_scale(chord, vec3_dot(se, chord)));
     float plen = vec3_len(p);
-    if (!isfinite(plen) || plen < 0.03f) return 0;
+    if (!isfinite(plen) || plen < 0.01f) return 0;
     Vec3 p_dir = vec3_scale(p, 1.0f / plen);
     float dot_up = vec3_dot(p_dir, cv_up);
     if (out_du_before) *out_du_before = dot_up;
     if (out_du_after) *out_du_after = dot_up;
-    /* Never swivel a free arm (one-handed pose/turn/trick) or an arm far from the handlebars */
+    /* Never swivel a free arm (one-handed pose/turn/trick) */
     if (!ik_active) return 0;
-    if (have_bars && bar_d > 0.85f) return 0;
-    if (d_sw > 0.94f * (l1 + l2)) return 0;
-    if (dot_up <= -0.55f) return 0; /* elbows already tucked down naturally */
     Vec3 cv_out = side == 0 ? vec3_scale(cv_right, -1.0f) : cv_right;
     Vec3 hint = vec3_norm(vec3_add(vec3_add(vec3_scale(cv_out, 0.30f), vec3_scale(cv_up, -0.88f)),
                                    vec3_scale(cv_fwd, -0.36f)));
     Vec3 q = vec3_sub(hint, vec3_scale(chord, vec3_dot(hint, chord)));
-    if (vec3_len(q) < 0.05f) return 0;
-    Vec3 q_dir = vec3_norm(q);
+    float qlen = vec3_len(q);
+    if (!isfinite(qlen) || qlen < 0.02f) return 0;
+    /* Smooth C1-continuous blending avoids hard snapping/flip-flopping during pedaling */
+    float w_du   = cb_smoothstep(-0.75f, -0.30f, dot_up);
+    float w_ext  = cb_smoothstep(0.96f, 0.86f, d_sw / (l1 + l2));
+    float w_plen = cb_smoothstep(0.025f, 0.075f, plen);
+    float w_q    = cb_smoothstep(0.05f, 0.15f, qlen);
+    float w_bar  = have_bars ? cb_smoothstep(0.92f, 0.72f, bar_d) : 1.0f;
+    float weight = w_du * w_ext * w_plen * w_q * w_bar;
+    if (out_weight) *out_weight = weight;
+    if (weight < 0.005f) return 0;
+    Vec3 q_dir = vec3_scale(q, 1.0f / qlen);
     float cos_a = vec3_dot(p_dir, q_dir);
     if (cos_a < -1.0f) cos_a = -1.0f;
     if (cos_a > 1.0f) cos_a = 1.0f;
     float sin_a = vec3_dot(vec3_cross(p_dir, q_dir), chord);
     float ang = atan2f(sin_a, cos_a);
-    if (fabsf(ang) < 0.14f) return 0; /* < ~8 deg */
-    float swiv = ang * 0.80f;
-    const float max_swiv = 1.15f; /* ~66 deg */
+    float swiv = ang * 0.72f * weight;
+    const float max_swiv = 1.05f; /* ~60 deg */
     if (swiv > max_swiv) swiv = max_swiv;
     if (swiv < -max_swiv) swiv = -max_swiv;
     Quat q_sw = quat_axis_angle(chord, swiv);
@@ -6593,14 +6639,14 @@ static void apply_cb_bmx_elbow_tuck(void) {
     if (is_unity_obj_alive(g_cb_bmx_bars_tf) && tf_get_vec3(g_m_tf_get_pos, g_cb_bmx_bars_tf, &bars_pos)) {
         have_bars = 1;
     }
-    float duL_b = 9.0f, duL_a = 9.0f, swL = 0.0f, wdL = 0.0f, bdL = -1.0f;
-    float duR_b = 9.0f, duR_a = 9.0f, swR = 0.0f, wdR = 0.0f, bdR = -1.0f;
+    float duL_b = 9.0f, duL_a = 9.0f, swL = 0.0f, wdL = 0.0f, bdL = -1.0f, wtL = 0.0f;
+    float duR_b = 9.0f, duR_a = 9.0f, swR = 0.0f, wdR = 0.0f, bdR = -1.0f, wtR = 0.0f;
     cb_apply_one_bmx_elbow_tuck(0, g_custom_l_upper_tf, g_custom_l_lower_tf, g_custom_hand_l_tf,
                                 cv_fwd, cv_up, cv_right, ik_l ? 1 : 0, have_bars, bars_pos,
-                                &duL_b, &duL_a, &swL, &wdL, &bdL);
+                                &duL_b, &duL_a, &swL, &wdL, &bdL, &wtL);
     cb_apply_one_bmx_elbow_tuck(1, g_custom_r_upper_tf, g_custom_r_lower_tf, g_custom_hand_r_tf,
                                 cv_fwd, cv_up, cv_right, ik_r ? 1 : 0, have_bars, bars_pos,
-                                &duR_b, &duR_a, &swR, &wdR, &bdR);
+                                &duR_b, &duR_a, &swR, &wdR, &bdR, &wtR);
     if (g_cb_bmx_state_logs < 12) {
         uint64_t now = cb_mono_ms();
         int asym = (ik_l != ik_r) || (have_bars && bdL >= 0.0f && bdR >= 0.0f && fabsf(bdL - bdR) > 0.15f);
@@ -6617,9 +6663,9 @@ static void apply_cb_bmx_elbow_tuck(void) {
                 if (is_unity_obj_alive(g_custom_hand_l_tf) && tf_get_vec3(g_m_tf_get_pos, g_custom_hand_l_tf, &hl)) hyL = hl.y - hp.y;
                 if (is_unity_obj_alive(g_custom_hand_r_tf) && tf_get_vec3(g_m_tf_get_pos, g_custom_hand_r_tf, &hr)) hyR = hr.y - hp.y;
             }
-            diag_log("BMX_STATE", "anim=%d ik=%d/%d/%d bar_d=(%.2f,%.2f) h_vs_head=(%.2f,%.2f) duL=(%.2f->%.2f) duR=(%.2f->%.2f) sw=(%.1f,%.1f) wd=(%.4f,%.4f)",
+            diag_log("BMX_STATE", "anim=%d ik=%d/%d/%d bar_d=(%.2f,%.2f) h_vs_head=(%.2f,%.2f) duL=(%.2f->%.2f) duR=(%.2f->%.2f) w=(%.2f,%.2f) sw=(%.1f,%.1f) wd=(%.4f,%.4f)",
                      (int)cur_anim, ik_l ? 1 : 0, ik_r ? 1 : 0, ik_f ? 1 : 0,
-                     bdL, bdR, hyL, hyR, duL_b, duL_a, duR_b, duR_a, swL, swR, wdL, wdR);
+                     bdL, bdR, hyL, hyR, duL_b, duL_a, duR_b, duR_a, wtL, wtR, swL, swR, wdL, wdR);
         }
     }
 }
@@ -6678,6 +6724,7 @@ static void cb_clear_swap_handles(void) {
         g_cb_orig_skate_rel_q[si] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
         g_cb_orig_skate_basis_q[si] = (Quat){ 0.0f, 0.0f, 0.0f, 1.0f };
         g_cb_orig_skate_ws[si] = (Vec3){ 1.0f, 1.0f, 1.0f };
+        g_cb_orig_skate_fh[si] = 0.0f;
         g_cb_orig_skate_has_lpos[si] = 0;
         g_cb_orig_skate_d_cv[si] = (Vec3){ 0.0f, 0.0f, 0.0f };
         g_cb_skate_fb_applied[si] = 0;

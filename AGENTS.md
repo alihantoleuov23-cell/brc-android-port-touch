@@ -313,5 +313,16 @@
   - Inline skate fallback (when `skateOffsetL/R` are NULL): compensates `localScale` by `o_ws / parent_lossyScale` (restores vanilla `1.0x` skate size without shrinking character), applies vanilla `o_skate` relative offset if non-zero, and latches a one-shot standing ground-clearance lift using live `Renderer.bounds` (`[SKATE_LIFT]`).
   - BMX elbow tuck: gated per arm on `handIKActiveL`/`handIKActiveR` and `dist(hand, bmxHandlebars) <= 0.85m` so free/trick arms are never twisted; refined downward tuck (`dot_up > -0.55`, `0.80x` up to `66 deg`), and added throttled `[BMX_STATE]` probe (max 12 snapshots) logging `anim`, `ik`, `bar_d`, `h_vs_head`, `duL/R`, `sw`, `wd`.
 
+#### Latest Handoff (2026-12-20 — Inline Skate Ground Lift Fix & Smooth BMX Elbow Tuck)
+- **Confirmed on `brc-diag-20261220-110829.log`, `brc-diag-20261220-111144.log` + 8 screenshots (`b4ddfcd`)**:
+  - Boost burst VFX: **FIXED & CONFIRMED** (`10-44-19`).
+  - Inline skates orientation & scale (`0.845 = 1.0x`): **FIXED & CONFIRMED** (`11-04-52`).
+  - Inline skate ground sink (`11-04-48`, `11-04-58`, `11-06-51` vs Red `11-06-31`/`11-06-55`): `[SKATE_LIFT]` never fired because `vec3_dot(sk_up, cv_up) > 0.88f` tested BRC skate mesh local `+Y` (`wup.y == 0.00`; local `+Z` points up). Logs confirmed vanilla Red `o_fh=0.150m` vs `mixamoyuya` `f_h=0.077m` (`7.3cm` delta = exact buried wheel height).
+  - BMX (`movestyle=1`): `[BMX_STATE]` proved hard step cliffs at `dot_up == -0.55f` (`duL=-0.51 -> +28.1 deg` vs `duR=-0.56 -> 0.0 deg`) and `plen < 0.03f` / `d_sw > 0.94*(l1+l2)` (L/R snapping `57-63 deg` vs `0.0 deg` during `anim=1349952704` pedaling).
+  - Special skateboard (`movestyle=4`): still awaiting first test log/screenshot.
+- **Changed (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - Replaced broken `sk_up` guard in `[SKATE_LIFT]` with mesh-axis-agnostic `foot->toe` flatness check (`d_ft_ay < 0.72f`, `t_h` near floor), saved `g_cb_orig_skate_fh[2]` as fallback (`src=bounds` / `src=fh_fb` / `src=fail`), and always logs `[SKATE_LIFT]`.
+  - Added `cb_smoothstep()` and replaced all hard step cliffs in `cb_apply_one_bmx_elbow_tuck()` with smooth C1-continuous weights (`w_du`, `w_ext`, `w_plen`, `w_q`, `w_bar`; max `~60 deg`, `0.72f`), keeping `wd=0.0000` and logging `w=(%.2f,%.2f)` in `[BMX_STATE]`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
