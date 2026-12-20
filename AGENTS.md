@@ -276,5 +276,17 @@
   - In `apply_outfit_and_mats_to_inst()` and `try_inplace_outfit_switch()` `first_smr` lookup, when `inst == g_custom_prefab_go && g_cb_swapped_active && g_cb_own_rend_count > 0`, iterate ONLY `g_cb_own_rends[]`.
   - Fallback guard: never disable `is_vfx_renderer(r)` even when `g_cb_own_rend_count == 0`. Logged `own_r=%d` in `[CB_SWAP] OK`.
 
+#### Latest Handoff (2026-12-20 — Special Skateboard Fix + Inline Offset Lookup & Rig Diagnostics)
+- **Confirmed on `brc-diag-20261220-094742.log` + 5 screenshots (`77bdc41`)**:
+  - `own_r=1` fixed BMX & Inline visibility (`rlen=1 custom_mats=1` on both); 60 FPS (`16.7ms`, max `21-24ms`); burst-only boost toggle (`mode=2 hidden=8`) worked.
+  - Saved `offZ=0.50` is still active in user prefs (`tot=(0.00,0.62)`); remind user to reset to Auto when checking boost VFX placement.
+  - **Special Skateboard (`movestyle=4`) invisible**: `apply_player_movestyle()` returned early after `SetCurrentMoveStyleEquipped(4, 1, 1)` succeeded, skipping `SetMoveStyle(4, prop=1, anim=1, special=1)`.
+  - **Inline Skates (`movestyle=3`) rotated sideways (~75-90 deg)**: `inline skateOffset L/R applied` was never logged because `cb_cache_inline_skate_offsets()` only checked direct children of `footL`/`footR`.
+  - **BMX (`movestyle=1`)**: `Can Can Footplant` screenshot showed bars close to face/chest; need exact parent/prop/hand/IK data before adjusting anything.
+- **Changed (`tools/brc-overlay/jni/brc_overlay.c`)**:
+  - `apply_player_movestyle()`: when `ms == 4`, fall through to invoke `SetMoveStyle(4, 1, 1, 1)` and log one-shot `[SPEC_SKATE_DIAG]` (player style flags, `PlayerMoveStyleProps` and `CharacterVisual` `skate`/`board`/`special`/`hover` fields with `activeSelf`/`activeInHierarchy`, `parent`, `rlen`, renderer `enabled`, `lpos`/`lscale`/`wpos`).
+  - `cb_cache_inline_skate_offsets()`: upgraded `skateOffsetL`/`skateOffsetR` lookup to recursive case-insensitive `find_tf_by_name_ci()` (under `footL`/`footR`, fallback to `cv_tf`), and added one-shot `[SKATE_DIAG]` logging offsets (even when NULL), `footL`/`footR` direct children, `skateL`/`skateR` transforms/activity/renderers, `HumanBodyBones` `5,6,19,20`, and `cv.wfwd`.
+  - `log_cb_bmx_rig_once()`: added parent names/activity/renderers for `bmx*`/`handle*`/`grip*`, plus `cv.handL`/`handR`/`footL`/`footR`, `propL`/`propR`, and bool `*ik*` fields on `CharacterVisual`.
+
 - **Ideas for Future Extensions (if requested later)**:
   - Custom CrewBoom SFX/voice bank playback, custom graffiti textures from the `Graffiti` PPtr, and custom `freestyleAnim` / `bounceAnim` overrides via `AnimatorOverrideController` or `AnimationClip` swap.
