@@ -417,3 +417,25 @@ User needs to record a short `REC` log + screenshots covering all 3 items:
   - Removed unused `bbi64l()` and fixed `-Wunterminated-string-initialization` on `strbuf[12]`.
   - Extended `find_material_maintex_pid()` with fallback texture aliases (`_BaseMap`, `_BaseColorMap`, `_Albedo`, `_AlbedoMap`, `_Diffuse`, `_Tex`).
   - Checked `add_container_extra()` return value before storing graffiti/voice asset keys in `skin_manifest.json`.
+
+
+## CrewBoom Turn 2 Fixes (after `001bb1a`)
+- **Diagnosed from `brc-diag-20261220-160639.log` + 3 screenshots (`mixamoyuya`, HEAD `001bb1a`)**:
+  - **BMX seating + Skateboard `Andrecht Invert`**: commit `84b6267` bypassed `auto_match_custom_scale_to_cv()` for `ratio=1.184` (`< 1.35`), violating the Standing Rule above and leaving `mixamoyuya` `18.4%` shorter (`1.261m` vs Red `1.492m`). Unity Humanoid `bodyPosition` scaled down while BMX/skateboard stayed `1.0x`.
+  - **`get_humanScale` returned `-1.000`**: added `il2cpp_class_get_property_from_name` + `il2cpp_property_get_get_method` fallback and logged `hs_fn`, `cv_a`, `cu_a`, `e_cv`, `e_cu` + post-`Init()` `[CB_SWAP_HS]`.
+  - **Inline skate `+0.150m` over-lift**: non-readable `skateLeft/Right` fell back to clamped AABB `bounds_cy` and lifted by raw `cv_y - min_y = 0.148m -> 0.150m` without subtracting vanilla Red's baseline (`o_fh=0.150` vs `fh=0.135/0.132`).
+  - **`[SKATEBOARD_POS]` blind to tricks**: only logged once per `ms` (idle), missing `Andrecht Invert`.
+  - **GC handle leak**: `cb_restore_voices()` skipped freeing `ov->orig_clips_gc[s]` when `ov->containers_arr` was dead.
+- **Changes (`tools/brc-overlay/jni/brc_overlay.c` — universal, zero per-skin hacks)**:
+  - Restored Red-target height scaling (`fabsf(ratio - 1.0f) > 0.03f`, clamped `[0.70, 1.65]`) in `auto_match_custom_scale_to_cv()`.
+  - Added `il2cpp_class_get_property_from_name` / `il2cpp_property_get_get_method` fallback for `Animator.humanScale`, extra `[SCALE_AUTO]` fields, and post-`Init()` `[CB_SWAP_HS]`.
+  - Added `cb_go_try_mesh_bounds_obb_y()` (8-corner world OBB projection of `MeshFilter.sharedMesh.bounds`, zero AABB tilt inflation) + 3D `lb_c`/`lb_e` in `[SKATE_MESH]`.
+  - Sampled `orig_cv` inline skate OBB baseline (`o_sink`/`o_drop`/`bot_ok`), `[BMX_ORIG]`, and `[BOARD_ORIG]` **before** `orig_cv_go` is deactivated; updated `SKATE_LIFT` to subtract `orig_sink` (or match `orig_fh`), clamped to `[0.00, 0.12]`, `calm >= 5`.
+  - Added `[BMX_SEAT]` (bike-local `(fwd, up, right)` vs wheel midpoint + `bmxFrame` `lpos`/`lrot`) and `hips_d_frame` in `[BMX_SCALE]`.
+  - Upgraded `[SKATEBOARD_POS]` to capture up to 6 distinct `(ms, anim)` states (`>= 600ms` apart) with `lrot`, `hips_y`, `b_up`, `dHL`, `dHR`.
+  - Fixed `cb_restore_voices()` GC handle leak and reset all new `g_cb_*` globals in `cb_clear_swap_handles()`.
+- **Next device `REC` test checklist**:
+  1. **BMX (`ms=1`)**: side view + back view + pedaling (`[BMX_ORIG]`, `[BMX_SEAT]`, `[BMX_SCALE]`).
+  2. **Skateboard (`ms=2`)**: standing idle + trick like `Andrecht Invert` (`[BOARD_ORIG]`, multi-anim `[SKATEBOARD_POS]`).
+  3. **Inline skates (`ms=3`)**: standing level (`[SKATE_ORIG]`, `[SKATE_OBB]`, `[SKATE_LIFT]`).
+  4. **Special skateboard (`ms=4`)**: equip & ride (`[SPEC_SKATE_DIAG]`, `[SKATEBOARD_POS]`).
