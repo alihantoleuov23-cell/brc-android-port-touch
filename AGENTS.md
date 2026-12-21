@@ -466,3 +466,8 @@ User needs to record a short `REC` log + screenshots covering all 3 items:
 - Imported CrewBoom skins default to standalone overlay slot (`targetChar = -1`), leaving vanilla characters untouched unless explicitly overridden.
 - Added floating translucent live 3D prefab tuner (`openSkin3DTuner`) in `TouchControlsView` with Model (`rootY/Z/Scale/Yaw`), Skates (`skateOffsetL/R` pos/rot/scale with mirror toggle), and Boost (`boostPos Y/Z`) tabs plus live stance buttons (`Foot/BMX/Skate/Inline`).
 - Added `nativeSetSkinTunerConfig` in `brc_overlay.c` applying pure user deltas on top of authored prefab/native transforms (zero changes when all sliders are at default `0 / 1.0`).
+
+### Turn 6 Independent 6-Object Scale/Offset & Live 3D Direct-Touch Gizmo
+- Split skin tuner into 6 fully independent objects (`0=Model`, `1=Board`, `2=BMX`, `3=SkateL`, `4=SkateR`, `5=Boost`), each with independent `X/Y/Z`, `Pitch/Yaw/Roll`, and `Scale`.
+- Added parent `1/rootScale` compensation on attached props (`skateboard`, `specialSkateBoard`, top-level `bmx*`, `skateL/R`, `boostpack`) so scaling the character never scales the board/BMX/skates/boost.
+- Added live `Camera.main.WorldToScreenPoint` anchor projection (`nativeSetTunerGizmoActive` / `nativeGetTunerAnchors`) and full-screen transparent `Skin3DGizmoView` direct-touch manipulation (tap any object in 3D, drag X/Y/Z arrows, pinch to scale selected object only, drag empty space to orbit camera).

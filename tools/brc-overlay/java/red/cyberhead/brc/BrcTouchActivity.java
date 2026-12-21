@@ -153,6 +153,9 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         float rootY, float rootZ, float rootScale, float rootYaw,
         float lpx, float lpy, float lpz, float lrx, float lry, float lrz, float lsc,
         float rpx, float rpy, float rpz, float rrx, float rry, float rrz, float rsc);
+    private static native void nativeSetSkinTunerAll(float[] vals);
+    private static native void nativeSetTunerGizmoActive(boolean active, int selectedObj);
+    private static native boolean nativeGetTunerAnchors(float[] outArr);
     private static native void nativeSetDiagRecording(boolean enabled, String logPath);
     private static native boolean nativeIsDiagRecording();
     private static native void nativeLogDiagEvent(String tag, String msg);
@@ -971,19 +974,55 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     }
 
     static final class SkinTunerData {
-        float rootY = 0f, rootZ = 0f, rootScale = 1f, rootYaw = 0f;
-        float lpx = 0f, lpy = 0f, lpz = 0f, lrx = 0f, lry = 0f, lrz = 0f, lScale = 1f;
-        float rpx = 0f, rpy = 0f, rpz = 0f, rrx = 0f, rry = 0f, rrz = 0f, rScale = 1f;
+        static final int OBJ_COUNT = 6;
+        static final int OBJ_MODEL = 0;
+        static final int OBJ_BOARD = 1;
+        static final int OBJ_BMX = 2;
+        static final int OBJ_SKATE_L = 3;
+        static final int OBJ_SKATE_R = 4;
+        static final int OBJ_BOOST = 5;
+
+        final float[][] pos = new float[OBJ_COUNT][3];
+        final float[][] rot = new float[OBJ_COUNT][3];
+        final float[] scale = new float[] { 1f, 1f, 1f, 1f, 1f, 1f };
         boolean mirror = true;
-        void resetRoot() { rootY = 0f; rootZ = 0f; rootScale = 1f; rootYaw = 0f; }
-        void resetSkates() {
-            lpx = 0f; lpy = 0f; lpz = 0f; lrx = 0f; lry = 0f; lrz = 0f; lScale = 1f;
-            rpx = 0f; rpy = 0f; rpz = 0f; rrx = 0f; rry = 0f; rrz = 0f; rScale = 1f;
+
+        void resetObj(int idx) {
+            if (idx < 0 || idx >= OBJ_COUNT) return;
+            pos[idx][0] = 0f; pos[idx][1] = 0f; pos[idx][2] = 0f;
+            rot[idx][0] = 0f; rot[idx][1] = 0f; rot[idx][2] = 0f;
+            scale[idx] = 1f;
+        }
+        void resetAll() {
+            for (int i = 0; i < OBJ_COUNT; i++) resetObj(i);
         }
         void syncRightFromLeftMirrored() {
-            rpx = -lpx; rpy = lpy; rpz = lpz;
-            rrx = lrx; rry = -lry; rrz = -lrz;
-            rScale = lScale;
+            pos[OBJ_SKATE_R][0] = -pos[OBJ_SKATE_L][0];
+            pos[OBJ_SKATE_R][1] = pos[OBJ_SKATE_L][1];
+            pos[OBJ_SKATE_R][2] = pos[OBJ_SKATE_L][2];
+            rot[OBJ_SKATE_R][0] = rot[OBJ_SKATE_L][0];
+            rot[OBJ_SKATE_R][1] = -rot[OBJ_SKATE_L][1];
+            rot[OBJ_SKATE_R][2] = -rot[OBJ_SKATE_L][2];
+            scale[OBJ_SKATE_R] = scale[OBJ_SKATE_L];
+        }
+        void syncLeftFromRightMirrored() {
+            pos[OBJ_SKATE_L][0] = -pos[OBJ_SKATE_R][0];
+            pos[OBJ_SKATE_L][1] = pos[OBJ_SKATE_R][1];
+            pos[OBJ_SKATE_L][2] = pos[OBJ_SKATE_R][2];
+            rot[OBJ_SKATE_L][0] = rot[OBJ_SKATE_R][0];
+            rot[OBJ_SKATE_L][1] = -rot[OBJ_SKATE_R][1];
+            rot[OBJ_SKATE_L][2] = -rot[OBJ_SKATE_R][2];
+            scale[OBJ_SKATE_L] = scale[OBJ_SKATE_R];
+        }
+        float[] pack() {
+            float[] out = new float[OBJ_COUNT * 7];
+            for (int i = 0; i < OBJ_COUNT; i++) {
+                int b = i * 7;
+                out[b + 0] = pos[i][0]; out[b + 1] = pos[i][1]; out[b + 2] = pos[i][2];
+                out[b + 3] = rot[i][0]; out[b + 4] = rot[i][1]; out[b + 5] = rot[i][2];
+                out[b + 6] = scale[i];
+            }
+            return out;
         }
     }
 
@@ -995,25 +1034,42 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 .getString("skin_tuner_" + boostPrefSuffix(skinPath), "");
             if (raw != null && !raw.isEmpty()) {
                 JSONObject o = new JSONObject(raw);
-                d.rootY = (float) o.optDouble("ry", 0.0);
-                d.rootZ = (float) o.optDouble("rz", 0.0);
-                d.rootScale = (float) o.optDouble("rs", 1.0);
-                d.rootYaw = (float) o.optDouble("rw", 0.0);
-                d.lpx = (float) o.optDouble("lpx", 0.0);
-                d.lpy = (float) o.optDouble("lpy", 0.0);
-                d.lpz = (float) o.optDouble("lpz", 0.0);
-                d.lrx = (float) o.optDouble("lrx", 0.0);
-                d.lry = (float) o.optDouble("lry", 0.0);
-                d.lrz = (float) o.optDouble("lrz", 0.0);
-                d.lScale = (float) o.optDouble("lsc", 1.0);
-                d.rpx = (float) o.optDouble("rpx", 0.0);
-                d.rpy = (float) o.optDouble("rpy", 0.0);
-                d.rpz = (float) o.optDouble("rpz", 0.0);
-                d.rrx = (float) o.optDouble("rrx", 0.0);
-                d.rry = (float) o.optDouble("rry", 0.0);
-                d.rrz = (float) o.optDouble("rrz", 0.0);
-                d.rScale = (float) o.optDouble("rsc", 1.0);
                 d.mirror = o.optBoolean("mir", true);
+                JSONArray arr = o.optJSONArray("objs");
+                if (arr != null && arr.length() >= SkinTunerData.OBJ_COUNT) {
+                    for (int i = 0; i < SkinTunerData.OBJ_COUNT; i++) {
+                        JSONArray a = arr.optJSONArray(i);
+                        if (a != null && a.length() >= 7) {
+                            d.pos[i][0] = (float) a.optDouble(0, 0.0);
+                            d.pos[i][1] = (float) a.optDouble(1, 0.0);
+                            d.pos[i][2] = (float) a.optDouble(2, 0.0);
+                            d.rot[i][0] = (float) a.optDouble(3, 0.0);
+                            d.rot[i][1] = (float) a.optDouble(4, 0.0);
+                            d.rot[i][2] = (float) a.optDouble(5, 0.0);
+                            d.scale[i] = (float) a.optDouble(6, 1.0);
+                        }
+                    }
+                } else {
+                    // Legacy v1 migration
+                    d.pos[0][1] = (float) o.optDouble("ry", 0.0);
+                    d.pos[0][2] = (float) o.optDouble("rz", 0.0);
+                    d.scale[0] = (float) o.optDouble("rs", 1.0);
+                    d.rot[0][1] = (float) o.optDouble("rw", 0.0);
+                    d.pos[3][0] = (float) o.optDouble("lpx", 0.0);
+                    d.pos[3][1] = (float) o.optDouble("lpy", 0.0);
+                    d.pos[3][2] = (float) o.optDouble("lpz", 0.0);
+                    d.rot[3][0] = (float) o.optDouble("lrx", 0.0);
+                    d.rot[3][1] = (float) o.optDouble("lry", 0.0);
+                    d.rot[3][2] = (float) o.optDouble("lrz", 0.0);
+                    d.scale[3] = (float) o.optDouble("lsc", 1.0);
+                    d.pos[4][0] = (float) o.optDouble("rpx", 0.0);
+                    d.pos[4][1] = (float) o.optDouble("rpy", 0.0);
+                    d.pos[4][2] = (float) o.optDouble("rpz", 0.0);
+                    d.rot[4][0] = (float) o.optDouble("rrx", 0.0);
+                    d.rot[4][1] = (float) o.optDouble("rry", 0.0);
+                    d.rot[4][2] = (float) o.optDouble("rrz", 0.0);
+                    d.scale[4] = (float) o.optDouble("rsc", 1.0);
+                }
             }
         } catch (Throwable ignored) { }
         return d;
@@ -1023,28 +1079,51 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         if (skinPath == null || skinPath.isEmpty() || d == null) return;
         try {
             JSONObject o = new JSONObject();
-            o.put("ry", d.rootY); o.put("rz", d.rootZ); o.put("rs", d.rootScale); o.put("rw", d.rootYaw);
-            o.put("lpx", d.lpx); o.put("lpy", d.lpy); o.put("lpz", d.lpz);
-            o.put("lrx", d.lrx); o.put("lry", d.lry); o.put("lrz", d.lrz); o.put("lsc", d.lScale);
-            o.put("rpx", d.rpx); o.put("rpy", d.rpy); o.put("rpz", d.rpz);
-            o.put("rrx", d.rrx); o.put("rry", d.rry); o.put("rrz", d.rrz); o.put("rsc", d.rScale);
             o.put("mir", d.mirror);
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < SkinTunerData.OBJ_COUNT; i++) {
+                JSONArray a = new JSONArray();
+                a.put(d.pos[i][0]); a.put(d.pos[i][1]); a.put(d.pos[i][2]);
+                a.put(d.rot[i][0]); a.put(d.rot[i][1]); a.put(d.rot[i][2]);
+                a.put(d.scale[i]);
+                arr.put(a);
+            }
+            o.put("objs", arr);
             getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE).edit()
                 .putString("skin_tuner_" + boostPrefSuffix(skinPath), o.toString()).apply();
         } catch (Throwable ignored) { }
         pushSkinTunerConfigToNative(skinPath);
     }
 
+    void applySkinTunerLive(SkinTunerData d) {
+        if (!nativeLoaded || d == null) return;
+        try {
+            nativeSetSkinTunerAll(d.pack());
+        } catch (Throwable ignored) { }
+    }
+
     void pushSkinTunerConfigToNative(String skinPath) {
         if (!nativeLoaded) return;
         try {
             SkinTunerData d = getSkinTunerData(skinPath);
-            nativeSetSkinTunerConfig(
-                d.rootY, d.rootZ, d.rootScale, d.rootYaw,
-                d.lpx, d.lpy, d.lpz, d.lrx, d.lry, d.lrz, d.lScale,
-                d.rpx, d.rpy, d.rpz, d.rrx, d.rry, d.rrz, d.rScale
-            );
+            nativeSetSkinTunerAll(d.pack());
         } catch (Throwable ignored) { }
+    }
+
+    void setTunerGizmoActive(boolean active, int selectedObj) {
+        if (!nativeLoaded) return;
+        try {
+            nativeSetTunerGizmoActive(active, selectedObj);
+        } catch (Throwable ignored) { }
+    }
+
+    boolean getTunerAnchors(float[] outArr) {
+        if (!nativeLoaded || outArr == null || outArr.length < 27) return false;
+        try {
+            return nativeGetTunerAnchors(outArr);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     void setSkinTunerStyle(int moveStyleId) {
