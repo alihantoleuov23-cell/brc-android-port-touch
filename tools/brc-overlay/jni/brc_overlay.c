@@ -20,6 +20,10 @@
 #include <errno.h>
 #include <math.h>
 #include "cbb_convert.h"
+/* [PATCH:cb-inline-hooks-v2] */
+#include "hook_arm64.h"
+#include "cb_database.h"
+#include "cb_hooks.h"
 
 typedef void* (*fn_ab_get_names)(void* ab_self);
 
@@ -6707,7 +6711,7 @@ static Quat cb_get_cv_world_rot(void) {
     return cv_rot;
 }
 
-static void cb_cache_tuner_props(void) {
+__attribute__((unused)) static void cb_cache_tuner_props(void) {
     if (g_cb_props_cached || !is_unity_obj_alive(g_cb_new_cv)) return;
     void* msp = cb_get_ref_field(g_cb_new_cv, g_f_cv_move_style_props);
     if (!is_obj_alive(msp) || !s_object_get_class || !s_class_get_field) return;
@@ -6746,7 +6750,7 @@ static void cb_cache_tuner_props(void) {
     }
 }
 
-static void cb_apply_prop_delta(
+__attribute__((unused)) static void cb_apply_prop_delta(
         void* tf, int* base_ok, Vec3* base_lp, Quat* base_lr, Vec3* base_ls, int* applied,
         const float pos[3], const float rot[3], float scale, int active,
         void* model_tf, Quat cv_rot, float inv_rs) {
@@ -6784,7 +6788,7 @@ static void cb_apply_prop_delta(
     *applied = (active || need_comp) ? 1 : 0;
 }
 
-static void apply_cb_skin_tuner_root(void) {
+__attribute__((unused)) static void apply_cb_skin_tuner_root(void) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_custom_prefab_go)) return;
     SkinTunerCfg cfg;
     uint32_t gen;
@@ -6831,7 +6835,7 @@ static void apply_cb_skin_tuner_root(void) {
     g_cb_last_root_gen = gen;
 }
 
-static void apply_cb_board_and_bmx_tuner(void) {
+__attribute__((unused)) static void apply_cb_board_and_bmx_tuner(void) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
     SkinTunerCfg cfg;
     pthread_mutex_lock(&g_skin_lock);
@@ -6860,7 +6864,7 @@ static void apply_cb_board_and_bmx_tuner(void) {
     }
 }
 
-static int cb_w2s_norm(void* cam, float pw, float ph, Vec3 wp, float* nx, float* ny) {
+__attribute__((unused)) static int cb_w2s_norm(void* cam, float pw, float ph, Vec3 wp, float* nx, float* ny) {
     if (!cam || !g_m_cam_w2s || pw < 1.0f || ph < 1.0f) return 0;
     Vec3 in = wp;
     void* a[1] = { &in };
@@ -6876,7 +6880,7 @@ static int cb_w2s_norm(void* cam, float pw, float ph, Vec3 wp, float* nx, float*
 
 static int invoke_get_i32(void* m, void* obj, int32_t* out);
 
-static void update_cb_tuner_gizmo_anchors(void) {
+__attribute__((unused)) static void update_cb_tuner_gizmo_anchors(void) {
     if (!__atomic_load_n(&g_tuner_gizmo_enabled, __ATOMIC_RELAXED)) return;
     float buf[32];
     for (int i = 0; i < 32; i++) buf[i] = 0.0f;
@@ -7763,6 +7767,29 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
         g_cb_own_rend_count++;
     }
     g_cb_swapped_active = 1;
+    {
+        CbCharDesc cd;
+        memset(&cd, 0, sizeof(cd));
+        cd.name = (man && man->valid && man->graf_title[0]) ? man->graf_title : "Custom";
+        cd.bundle_path = g_applied_skin_path[0] ? g_applied_skin_path : "custom.bundle";
+        cd.prefab_name = (man && man->valid) ? man->primary_prefab : "";
+        cd.graffiti_title = (man && man->valid) ? man->graf_title : "";
+        cd.graffiti_artist = (man && man->valid) ? man->graf_artist : "";
+        cd.bound_vanilla = (int32_t)cur_char;
+        cd.can_blink = (man && man->valid && man->has_can_blink) ? man->can_blink : 0;
+        cd.freestyle_anim = (man && man->valid && man->has_freestyle_anim) ? man->freestyle_anim : 3;
+        cd.bounce_anim = (man && man->valid && man->has_bounce_anim) ? man->bounce_anim : 3;
+        cd.move_style = (man && man->valid) ? man->default_movestyle : 2;
+        cd.cypher_enabled = 1;
+        cd.has_graffiti = (man && man->valid) ? man->has_graf : 0;
+        cd.has_voices = (man && man->valid) ? man->has_voices : 0;
+        CbCharacter* reg = cb_db_register(&cd);
+        if (reg) {
+            reg->loaded = 1;
+            reg->prefab_go = model;
+            reg->visual_go = wrapper;
+        }
+    }
     g_applied_cv = new_cv;
     g_custom_prefab_go = model;
     if (s_gchandle_free && g_custom_prefab_gc) { s_gchandle_free(g_custom_prefab_gc); g_custom_prefab_gc = 0; }
@@ -8708,6 +8735,7 @@ static void tick_cb_media_retry(void* pl) {
 }
 static void clear_custom_skin_on_player(void) {
     g_applied_skin_path[0] = '\0';
+    cb_db_clear_all();
     cb_restore_media();
     g_active_manifest_valid = 0;
     if (g_has_orig_cv_blink && g_f_cv_can_blink && s_field_set && is_unity_obj_alive(g_orig_blink_cv)) {
@@ -10087,12 +10115,8 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
     g_in_late_hook = 1;
     if (g_cb_swapped_active) {
         set_crash_step("late_hook_cb_swap");
-        apply_cb_skin_tuner_root();
         apply_cb_jetpack_back_offset();
-        apply_cb_inline_skate_offsets();
         apply_cb_special_skateboard_fallback();
-        apply_cb_board_and_bmx_tuner();
-        update_cb_tuner_gizmo_anchors();
         log_cb_bmx_rig_once();
         set_crash_step("late_hook_done");
         g_in_late_hook = 0;
@@ -10430,6 +10454,40 @@ static int ensure_ready(void) {
     install_mouse_hooks(asms, count);
     resolve_mod_syms(asms, count);
     install_late_update_hook(asms, count);
+    if (g_asm_csharp_img && g_mod_syms_resolved) {
+        CbHookEnv henv;
+        memset(&henv, 0, sizeof(henv));
+        henv.csharp_img = g_asm_csharp_img;
+        henv.class_from_name = s_class_from_name;
+        henv.class_get_method = s_class_get_method;
+        henv.class_get_field = s_class_get_field;
+        henv.field_get = s_field_get;
+        henv.field_set = s_field_set;
+        henv.field_static_get = s_field_static_get;
+        henv.method_get_flags = s_method_get_flags;
+        henv.string_new = s_string_new;
+        henv.runtime_invoke = s_runtime_invoke;
+        henv.object_get_class = s_object_get_class;
+        henv.il2cpp_str_to_utf8 = read_il2cpp_str_utf8;
+        henv.is_unity_alive = is_unity_obj_alive;
+        henv.log_fn = diag_log;
+        henv.m_tf_get_lpos = g_m_tf_get_lpos;
+        henv.m_tf_set_lpos = g_m_tf_set_lpos;
+        henv.m_tf_get_lrot = g_m_tf_get_lrot;
+        henv.m_tf_set_lrot = g_m_tf_set_lrot;
+        henv.m_tf_get_lscale = g_m_tf_get_lscale;
+        henv.m_tf_set_lscale = g_m_tf_set_lscale;
+        henv.m_tf_child_cnt = g_m_tf_child_cnt;
+        henv.m_tf_get_child = g_m_tf_get_child;
+        henv.m_go_get_tf = g_m_go_get_tf;
+        henv.m_uobj_get_name = g_m_uobj_get_name;
+        henv.f_cv_can_blink = g_f_cv_can_blink;
+        henv.f_cv_footl = g_f_cv_footl;
+        henv.f_cv_footr = g_f_cv_footr;
+        henv.f_cv_msp = g_f_cv_move_style_props;
+        henv.f_pl_char = g_f_pl_char;
+        (void)cb_hooks_install(&henv);
+    }
     resolve_music_syms(asms, count);
     return 1;
 }

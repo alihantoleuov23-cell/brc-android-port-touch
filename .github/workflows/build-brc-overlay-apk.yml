@@ -65,7 +65,7 @@ jobs:
           python3 tools/brc-overlay/patch_apk.py prepare work/decoded
 
           mkdir -p work/decoded/lib/arm64-v8a
-          "$CLANG" -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra             tools/brc-overlay/jni/brc_overlay.c tools/brc-overlay/jni/cbb_convert.c \
+          "$CLANG" -shared -O2 -fPIC -fvisibility=hidden -Wall -Wextra             tools/brc-overlay/jni/brc_overlay.c tools/brc-overlay/jni/cbb_convert.c tools/brc-overlay/jni/hook_arm64.c tools/brc-overlay/jni/cb_database.c tools/brc-overlay/jni/cb_hooks.c \
             -ldl -lm -Wl,--no-undefined -o work/decoded/lib/arm64-v8a/libbrcoverlay.so
           "$STRIP" --strip-unneeded work/decoded/lib/arm64-v8a/libbrcoverlay.so
 
