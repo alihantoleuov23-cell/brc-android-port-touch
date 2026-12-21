@@ -471,3 +471,8 @@ User needs to record a short `REC` log + screenshots covering all 3 items:
 - Split skin tuner into 6 fully independent objects (`0=Model`, `1=Board`, `2=BMX`, `3=SkateL`, `4=SkateR`, `5=Boost`), each with independent `X/Y/Z`, `Pitch/Yaw/Roll`, and `Scale`.
 - Added parent `1/rootScale` compensation on attached props (`skateboard`, `specialSkateBoard`, top-level `bmx*`, `skateL/R`, `boostpack`) so scaling the character never scales the board/BMX/skates/boost.
 - Added live `Camera.main.WorldToScreenPoint` anchor projection (`nativeSetTunerGizmoActive` / `nativeGetTunerAnchors`) and full-screen transparent `Skin3DGizmoView` direct-touch manipulation (tap any object in 3D, drag X/Y/Z arrows, pinch to scale selected object only, drag empty space to orbit camera).
+
+### Turn 7 Clean Full-Screen 3D Tuner UX
+- `openSkin3DTuner` now dismisses parent `activeModDlg` and hides `TouchControlsView` buttons while active (restoring them on dismiss).
+- Replaced overlapping object labels with subtle dots for non-selected objects, crisp single gizmo for selected object, and persistent top-left readout badge.
+- Replaced tall 2-row dock with ultra-compact single-row scrollable chip strip (stance + 6 objects + Move/Scale/Rot), minimal top-right actions (Exact/Reset/Fold/Done), and right-side `265dp` slider drawer leaving the character fully visible.

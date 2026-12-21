@@ -15,6 +15,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.system.Os;
 import android.system.OsConstants;
+import android.util.TypedValue;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import android.os.Handler;
@@ -1573,6 +1574,36 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         return false;
     }
 
+    private Dialog activeModDlg;
+
+    private TextView tunerChip(String text, boolean active, boolean accent, View.OnClickListener l) {
+        TextView tv = new TextView(activity);
+        tv.setText(text);
+        tv.setAllCaps(false);
+        tv.setSingleLine(true);
+        tv.setTypeface(M3Ui.TF_BOLD);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tv.setGravity(Gravity.CENTER);
+        int hp = M3Ui.dp(activity, 9);
+        int vp = M3Ui.dp(activity, 5);
+        tv.setPadding(hp, vp, hp, vp);
+        tv.setMinHeight(M3Ui.dp(activity, 28));
+        int bg = accent ? M3Ui.primaryColor(activity) : (active ? 0xCC7B6BFF : 0x552B2838);
+        int fg = accent ? 0xFF14111D : 0xFFFFFFFF;
+        int st = active ? 0xCCFFFFFF : 0x33FFFFFF;
+        tv.setTextColor(fg);
+        tv.setBackground(M3Ui.roundBg(bg, M3Ui.dpF(activity, 999f), M3Ui.dp(activity, 1), st));
+        tv.setOnClickListener(l);
+        return tv;
+    }
+
+    private void setTunerChipActive(TextView tv, boolean active) {
+        int bg = active ? 0xCC7B6BFF : 0x552B2838;
+        int st = active ? 0xCCFFFFFF : 0x33FFFFFF;
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setBackground(M3Ui.roundBg(bg, M3Ui.dpF(activity, 999f), M3Ui.dp(activity, 1), st));
+    }
+
     private final class Skin3DGizmoView extends View {
         private final String skinPath;
         private final BrcTouchActivity.SkinTunerData td;
@@ -1580,6 +1611,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         private final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pInfo = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pAxis = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Handler poll = new Handler(Looper.getMainLooper());
         private boolean alive = true;
@@ -1588,11 +1620,10 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         private int dragKind = -1; // -1=none, 0=X, 1=Y, 2=Z, 3=center, 4=camera, 5=pinch
         private float lastX = 0f, lastY = 0f;
         private float lastPinchDist = 0f;
-        private String toastInfo = "";
-        private long toastUntil = 0L;
+        private Runnable onObjChanged;
         private final String[] objNames = new String[] {
             tr("Перс", "Char"), tr("Доска", "Board"), "BMX",
-            tr("Ролик L", "Skate L"), tr("Ролик R", "Skate R"), tr("Буст", "Boost")
+            tr("Рол L", "Sk L"), tr("Рол R", "Sk R"), tr("Буст", "Boost")
         };
 
         private final Runnable tick = new Runnable() {
@@ -1610,24 +1641,29 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             pText.setTextSize(M3Ui.dpF(ctx, 11f));
             pText.setTypeface(M3Ui.TF_BOLD);
             pText.setTextAlign(Paint.Align.CENTER);
+            pInfo.setTextSize(M3Ui.dpF(ctx, 11f));
+            pInfo.setTypeface(M3Ui.TF_BOLD);
+            pInfo.setTextAlign(Paint.Align.LEFT);
             pStroke.setStyle(Paint.Style.STROKE);
             pAxis.setStyle(Paint.Style.STROKE);
             pAxis.setStrokeCap(Paint.Cap.ROUND);
             poll.post(tick);
         }
 
+        void setOnObjChanged(Runnable r) { onObjChanged = r; }
         int getSelectedObj() { return selObj; }
         void setSelectedObj(int idx) {
             selObj = clampInt(idx, 0, BrcTouchActivity.SkinTunerData.OBJ_COUNT - 1);
             activity.setTunerGizmoActive(alive, selObj);
+            if (onObjChanged != null) onObjChanged.run();
             invalidate();
         }
         void setEditMode(int mode) { editMode = clampInt(mode, 0, 2); invalidate(); }
-        void stop() { alive = false; poll.removeCallbacks(tick); activity.saveSkinTunerData(skinPath, td); activity.setTunerGizmoActive(false, 0); }
-
-        private void showInfo(String s) {
-            toastInfo = s;
-            toastUntil = SystemClock.uptimeMillis() + 1400L;
+        void stop() {
+            alive = false;
+            poll.removeCallbacks(tick);
+            activity.saveSkinTunerData(skinPath, td);
+            activity.setTunerGizmoActive(false, 0);
         }
 
         private float dist(float ax, float ay, float bx, float by) {
@@ -1639,8 +1675,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             float abx = bx - ax, aby = by - ay;
             float len2 = abx * abx + aby * aby;
             if (len2 < 1f) return dist(px, py, ax, ay);
-            float t = ((px - ax) * abx + (py - ay) * aby) / len2;
-            t = Math.max(0f, Math.min(1f, t));
+            float t = Math.max(0f, Math.min(1f, ((px - ax) * abx + (py - ay) * aby) / len2));
             return dist(px, py, ax + t * abx, ay + t * aby);
         }
 
@@ -1652,8 +1687,6 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             }
             if (persist) activity.saveSkinTunerData(skinPath, td);
             else activity.applySkinTunerLive(td);
-            showInfo(String.format(Locale.US, "%s  X:%+.2f Y:%+.2f Z:%+.2f  S:%.2fx",
-                objNames[selObj], td.pos[selObj][0], td.pos[selObj][1], td.pos[selObj][2], td.scale[selObj]));
         }
 
         private void clampObj(int idx) {
@@ -1670,72 +1703,78 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             super.onDraw(c);
             float w = getWidth(), h = getHeight();
             if (w < 10f || h < 10f) return;
+            Context ctx = getContext();
             boolean ok = activity.getTunerAnchors(anchors);
-            if (!ok) {
-                pFill.setColor(0xAA181620);
-                RectF rf = new RectF(w * 0.22f, M3Ui.dpF(getContext(), 22f), w * 0.78f, M3Ui.dpF(getContext(), 54f));
-                c.drawRoundRect(rf, M3Ui.dpF(getContext(), 16f), M3Ui.dpF(getContext(), 16f), pFill);
-                pText.setColor(0xFFFFFFFF);
-                c.drawText(tr("Ожидание сцены 3D...", "Waiting for 3D scene..."), w * 0.5f, rf.centerY() + M3Ui.dpF(getContext(), 4f), pText);
-                return;
-            }
 
-            float rBase = M3Ui.dpF(getContext(), 16f);
-            float rSel = M3Ui.dpF(getContext(), 20f);
+            // Always-visible compact readout badge in top-left corner
+            String info = ok
+                ? String.format(Locale.US, "%s  X:%+.2f  Y:%+.2f  Z:%+.2f  ·  %.2fx",
+                    objNames[selObj], td.pos[selObj][0], td.pos[selObj][1], td.pos[selObj][2], td.scale[selObj])
+                : tr("Ожидание 3D сцены...", "Waiting for 3D scene...");
+            float padX = M3Ui.dpF(ctx, 10f);
+            float th = M3Ui.dpF(ctx, 26f);
+            float tw = pInfo.measureText(info) + padX * 2f;
+            float bx = M3Ui.dpF(ctx, 10f);
+            float by = M3Ui.dpF(ctx, 8f);
+            pFill.setColor(0xAA16141F);
+            c.drawRoundRect(new RectF(bx, by, bx + tw, by + th), th * 0.5f, th * 0.5f, pFill);
+            pStroke.setColor(0x33FFFFFF);
+            pStroke.setStrokeWidth(M3Ui.dpF(ctx, 1f));
+            c.drawRoundRect(new RectF(bx, by, bx + tw, by + th), th * 0.5f, th * 0.5f, pStroke);
+            pInfo.setColor(0xFFFFFFFF);
+            c.drawText(info, bx + padX, by + th * 0.66f, pInfo);
+
+            if (!ok) return;
+
+            // Subtle small dots for non-selected objects (no overlapping text labels!)
+            float rDot = M3Ui.dpF(ctx, 6.5f);
             for (int i = 0; i < BrcTouchActivity.SkinTunerData.OBJ_COUNT; i++) {
-                if (anchors[i * 3] < 0.5f) continue;
+                if (i == selObj || anchors[i * 3] < 0.5f) continue;
                 float cx = anchors[i * 3 + 1] * w;
                 float cy = anchors[i * 3 + 2] * h;
-                if (cx < -40f || cx > w + 40f || cy < -40f || cy > h + 40f) continue;
-                boolean isS = (i == selObj);
-                float r = isS ? rSel : rBase;
-                pFill.setColor(isS ? 0xCC7B6BFF : 0x88181620);
-                c.drawCircle(cx, cy, r, pFill);
-                pStroke.setStrokeWidth(M3Ui.dpF(getContext(), isS ? 2.5f : 1.5f));
-                pStroke.setColor(isS ? 0xFFFFFFFF : 0xBBFFFFFF);
-                c.drawCircle(cx, cy, r, pStroke);
-                pText.setColor(0xFFFFFFFF);
-                c.drawText(objNames[i], cx, cy - r - M3Ui.dpF(getContext(), 5f), pText);
+                if (cx < -20f || cx > w + 20f || cy < -20f || cy > h + 20f) continue;
+                pFill.setColor(0x99181620);
+                c.drawCircle(cx, cy, rDot, pFill);
+                pStroke.setColor(0xCCFFFFFF);
+                pStroke.setStrokeWidth(M3Ui.dpF(ctx, 1.5f));
+                c.drawCircle(cx, cy, rDot, pStroke);
             }
 
+            // Crisp single gizmo on the currently selected object
             if (anchors[selObj * 3] > 0.5f) {
                 float ox = anchors[selObj * 3 + 1] * w;
                 float oy = anchors[selObj * 3 + 2] * h;
+                float rSel = M3Ui.dpF(ctx, 13f);
+                pFill.setColor(0x447B6BFF);
+                c.drawCircle(ox, oy, rSel, pFill);
+                pStroke.setColor(0xFFFFFFFF);
+                pStroke.setStrokeWidth(M3Ui.dpF(ctx, 2f));
+                c.drawCircle(ox, oy, rSel, pStroke);
+
                 int[] axColors = new int[] { 0xFFFF5A5F, 0xFF39E58C, 0xFF4DA3FF };
                 String[] axLabels = new String[] { "X", "Y", "Z" };
-                float tipR = M3Ui.dpF(getContext(), 11f);
+                float tipR = M3Ui.dpF(ctx, 12.5f);
+                float minL = M3Ui.dpF(ctx, 56f);
                 for (int a = 0; a < 3; a++) {
                     float tx = anchors[18 + a * 2] * w;
                     float ty = anchors[18 + a * 2 + 1] * h;
                     float vx = tx - ox, vy = ty - oy;
                     float vl = (float) Math.sqrt(vx * vx + vy * vy);
-                    if (vl < M3Ui.dpF(getContext(), 28f) && vl > 0.5f) {
-                        float minL = M3Ui.dpF(getContext(), 54f);
+                    if (vl < minL && vl > 0.5f) {
                         tx = ox + vx / vl * minL;
                         ty = oy + vy / vl * minL;
                     }
                     pAxis.setColor(axColors[a]);
-                    pAxis.setStrokeWidth(M3Ui.dpF(getContext(), (dragKind == a) ? 6f : 3.5f));
+                    pAxis.setStrokeWidth(M3Ui.dpF(ctx, (dragKind == a) ? 5.5f : 3f));
                     c.drawLine(ox, oy, tx, ty, pAxis);
                     pFill.setColor(axColors[a]);
                     c.drawCircle(tx, ty, tipR, pFill);
                     pStroke.setColor(0xFFFFFFFF);
-                    pStroke.setStrokeWidth(M3Ui.dpF(getContext(), 1.5f));
+                    pStroke.setStrokeWidth(M3Ui.dpF(ctx, 1.5f));
                     c.drawCircle(tx, ty, tipR, pStroke);
                     pText.setColor(0xFF101014);
-                    c.drawText(axLabels[a], tx, ty + M3Ui.dpF(getContext(), 4f), pText);
+                    c.drawText(axLabels[a], tx, ty + M3Ui.dpF(ctx, 4f), pText);
                 }
-            }
-
-            if (SystemClock.uptimeMillis() < toastUntil && !toastInfo.isEmpty()) {
-                float tw = pText.measureText(toastInfo) + M3Ui.dpF(getContext(), 24f);
-                float th = M3Ui.dpF(getContext(), 28f);
-                float lx = (w - tw) * 0.5f;
-                float ly = M3Ui.dpF(getContext(), 14f);
-                pFill.setColor(0xCC181620);
-                c.drawRoundRect(new RectF(lx, ly, lx + tw, ly + th), th * 0.5f, th * 0.5f, pFill);
-                pText.setColor(0xFFFFFFFF);
-                c.drawText(toastInfo, w * 0.5f, ly + th * 0.67f, pText);
             }
         }
 
@@ -1748,8 +1787,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                     dragKind = 5;
                     lastPinchDist = pd;
                 } else if (lastPinchDist > 10f && pd > 10f) {
-                    float ratio = pd / lastPinchDist;
-                    td.scale[selObj] *= ratio;
+                    td.scale[selObj] *= pd / lastPinchDist;
                     clampObj(selObj);
                     syncAndSave(false);
                     lastPinchDist = pd;
@@ -1761,7 +1799,9 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             if (act == MotionEvent.ACTION_DOWN) {
                 lastX = x; lastY = y;
                 dragKind = -1;
-                float hitR = M3Ui.dpF(getContext(), 30f);
+                Context ctx = getContext();
+                float hitR = M3Ui.dpF(ctx, 32f);
+                float minL = M3Ui.dpF(ctx, 56f);
 
                 if (anchors[selObj * 3] > 0.5f) {
                     float ox = anchors[selObj * 3 + 1] * w;
@@ -1772,38 +1812,36 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                         float ty = anchors[18 + a * 2 + 1] * h;
                         float vx = tx - ox, vy = ty - oy;
                         float vl = (float) Math.sqrt(vx * vx + vy * vy);
-                        if (vl < M3Ui.dpF(getContext(), 28f) && vl > 0.5f) {
-                            float minL = M3Ui.dpF(getContext(), 54f);
+                        if (vl < minL && vl > 0.5f) {
                             tx = ox + vx / vl * minL;
                             ty = oy + vy / vl * minL;
                         }
                         float d = distToSeg(x, y, ox, oy, tx, ty);
-                        if (d < bestD && d >= 0f && dist(x, y, ox, oy) > M3Ui.dpF(getContext(), 18f)) {
+                        if (d < bestD && d >= 0f && dist(x, y, ox, oy) > M3Ui.dpF(ctx, 16f)) {
                             bestD = d;
                             dragKind = a;
                         }
                     }
+                    if (dragKind == -1 && dist(x, y, ox, oy) <= M3Ui.dpF(ctx, 26f)) {
+                        dragKind = 3;
+                    }
                 }
                 if (dragKind == -1) {
                     int hitObj = -1;
-                    float bestObjD = M3Ui.dpF(getContext(), 42f);
+                    float bestObjD = M3Ui.dpF(ctx, 28f);
                     for (int i = 0; i < BrcTouchActivity.SkinTunerData.OBJ_COUNT; i++) {
-                        if (anchors[i * 3] < 0.5f) continue;
-                        float cx = anchors[i * 3 + 1] * w;
-                        float cy = anchors[i * 3 + 2] * h;
-                        float d = dist(x, y, cx, cy);
+                        if (i == selObj || anchors[i * 3] < 0.5f) continue;
+                        float d = dist(x, y, anchors[i * 3 + 1] * w, anchors[i * 3 + 2] * h);
                         if (d < bestObjD) {
                             bestObjD = d;
                             hitObj = i;
                         }
                     }
                     if (hitObj >= 0) {
-                        selObj = hitObj;
-                        activity.setTunerGizmoActive(true, selObj);
+                        setSelectedObj(hitObj);
                         dragKind = 3;
-                        showInfo(tr("Выбран: ", "Selected: ") + objNames[selObj]);
                     } else {
-                        dragKind = 4;
+                        dragKind = 4; // empty space = orbit camera
                     }
                 }
                 invalidate();
@@ -1859,6 +1897,14 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
 
     private void openSkin3DTuner(final BrcTouchActivity.SkinItem si) {
         if (si == null || si.file == null) return;
+        // Close parent Mods dialog and hide touch buttons so the full 3D scene is unobstructed
+        if (activeModDlg != null) {
+            try { if (activeModDlg.isShowing()) activeModDlg.dismiss(); } catch (Throwable ignored) { }
+            activeModDlg = null;
+        }
+        final int prevVis = getVisibility();
+        setVisibility(View.INVISIBLE);
+
         final String skinPath = si.file.getAbsolutePath();
         final BrcTouchActivity.SkinTunerData td = activity.getSkinTunerData(skinPath);
         if (td.mirror) td.syncRightFromLeftMirrored();
@@ -1874,66 +1920,103 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         final Skin3DGizmoView gizmo = new Skin3DGizmoView(activity, skinPath, td);
         host.addView(gizmo, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        final LinearLayout dock = new LinearLayout(activity);
-        dock.setOrientation(LinearLayout.VERTICAL);
-        float rad = M3Ui.dpF(activity, 18f);
-        dock.setBackground(M3Ui.radiiBg(
-            0xD0181620,
-            new float[] { rad, rad, rad, rad, 0f, 0f, 0f, 0f },
-            M3Ui.dp(activity, 1),
-            M3Ui.OUTLINE_SUBTLE
-        ));
-        int hp = M3Ui.dp(activity, 10);
-        dock.setPadding(hp, M3Ui.dp(activity, 8), hp, M3Ui.dp(activity, 8));
+        int gap = M3Ui.dp(activity, 5);
+        // Compact bottom single-strip toolbar inside HorizontalScrollView
+        final HorizontalScrollView barScroll = new HorizontalScrollView(activity);
+        barScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(M3Ui.roundBg(0xB816141F, M3Ui.dpF(activity, 999f), M3Ui.dp(activity, 1), 0x33FFFFFF));
+        bar.setPadding(M3Ui.dp(activity, 6), M3Ui.dp(activity, 4), M3Ui.dp(activity, 6), M3Ui.dp(activity, 4));
 
-        LinearLayout row1 = new LinearLayout(activity);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.setGravity(Gravity.CENTER_VERTICAL);
-        M3Ui.SegmentedGroup stanceSeg = new M3Ui.SegmentedGroup(activity, new String[] {
-            tr("Пеш", "Foot"), "BMX", tr("Скейт", "Skate"), tr("Рол", "Inline")
-        });
-        stanceSeg.setSelectedIndex(0);
-        stanceSeg.setOnSegmentListener(new M3Ui.OnSegmentListener() {
-            @Override public void onSegmentSelected(int index) {
-                activity.setSkinTunerStyle(index);
-                if (index == 1) gizmo.setSelectedObj(BrcTouchActivity.SkinTunerData.OBJ_BMX);
-                else if (index == 2) gizmo.setSelectedObj(BrcTouchActivity.SkinTunerData.OBJ_BOARD);
-                else if (index == 3) gizmo.setSelectedObj(BrcTouchActivity.SkinTunerData.OBJ_SKATE_L);
-                else gizmo.setSelectedObj(BrcTouchActivity.SkinTunerData.OBJ_MODEL);
+        final TextView[] stanceChips = new TextView[4];
+        final String[] stanceLbls = new String[] { tr("Пеш", "Foot"), "BMX", tr("Скейт", "Skate"), tr("Рол", "Inline") };
+        final int[] curStance = new int[] { 0 };
+        for (int i = 0; i < 4; i++) {
+            final int siIdx = i;
+            stanceChips[i] = tunerChip(stanceLbls[i], i == 0, false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    curStance[0] = siIdx;
+                    for (int k = 0; k < 4; k++) setTunerChipActive(stanceChips[k], k == siIdx);
+                    activity.setSkinTunerStyle(siIdx);
+                    if (siIdx == 1) gizmo.setSelectedObj(BrcTouchActivity.SkinTunerData.OBJ_BMX);
+                    else if (siIdx == 2) gizmo.setSelectedObj(BrcTouchActivity.SkinTunerData.OBJ_BOARD);
+                    else if (siIdx == 3) gizmo.setSelectedObj(BrcTouchActivity.SkinTunerData.OBJ_SKATE_L);
+                    else gizmo.setSelectedObj(BrcTouchActivity.SkinTunerData.OBJ_MODEL);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, gap, 0);
+            bar.addView(stanceChips[i], lp);
+        }
+
+        View sep1 = new View(activity);
+        sep1.setBackgroundColor(0x44FFFFFF);
+        LinearLayout.LayoutParams s1p = new LinearLayout.LayoutParams(M3Ui.dp(activity, 1), M3Ui.dp(activity, 18));
+        s1p.setMargins(gap, 0, gap * 2, 0);
+        bar.addView(sep1, s1p);
+
+        final TextView[] objChips = new TextView[BrcTouchActivity.SkinTunerData.OBJ_COUNT];
+        final String[] objLbls = new String[] { tr("Перс", "Char"), tr("Доска", "Board"), "BMX", "L", "R", tr("Буст", "Boost") };
+        for (int i = 0; i < objChips.length; i++) {
+            final int oi = i;
+            objChips[i] = tunerChip(objLbls[i], i == 0, false, new View.OnClickListener() {
+                @Override public void onClick(View v) { gizmo.setSelectedObj(oi); }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, gap, 0);
+            bar.addView(objChips[i], lp);
+        }
+        gizmo.setOnObjChanged(new Runnable() {
+            @Override public void run() {
+                int s = gizmo.getSelectedObj();
+                for (int k = 0; k < objChips.length; k++) setTunerChipActive(objChips[k], k == s);
             }
         });
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        stLp.setMargins(0, 0, M3Ui.dp(activity, 6), 0);
-        row1.addView(stanceSeg, stLp);
 
-        TextView closeBtn = M3Ui.pillButton(activity, tr("Готово", "Done"), M3Ui.BTN_PRIMARY, new View.OnClickListener() {
-            @Override public void onClick(View v) { dlg.dismiss(); }
-        });
-        row1.addView(closeBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        dock.addView(row1, M3Ui.matchWrap(0, M3Ui.dp(activity, 6)));
+        View sep2 = new View(activity);
+        sep2.setBackgroundColor(0x44FFFFFF);
+        LinearLayout.LayoutParams s2p = new LinearLayout.LayoutParams(M3Ui.dp(activity, 1), M3Ui.dp(activity, 18));
+        s2p.setMargins(gap, 0, gap * 2, 0);
+        bar.addView(sep2, s2p);
 
-        LinearLayout row2 = new LinearLayout(activity);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.setGravity(Gravity.CENTER_VERTICAL);
-        M3Ui.SegmentedGroup modeSeg = new M3Ui.SegmentedGroup(activity, new String[] {
-            tr("Двигать", "Move"), tr("Размер", "Scale"), tr("Поворот", "Rot")
-        });
-        modeSeg.setSelectedIndex(0);
-        modeSeg.setOnSegmentListener(new M3Ui.OnSegmentListener() {
-            @Override public void onSegmentSelected(int index) { gizmo.setEditMode(index); }
-        });
-        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        mLp.setMargins(0, 0, M3Ui.dp(activity, 6), 0);
-        row2.addView(modeSeg, mLp);
+        final TextView[] modeChips = new TextView[3];
+        final String[] modeLbls = new String[] { tr("Двиг", "Move"), tr("Разм", "Scale"), tr("Повор", "Rot") };
+        for (int i = 0; i < 3; i++) {
+            final int mi = i;
+            modeChips[i] = tunerChip(modeLbls[i], i == 0, false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    gizmo.setEditMode(mi);
+                    for (int k = 0; k < 3; k++) setTunerChipActive(modeChips[k], k == mi);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, (i == 2) ? 0 : gap, 0);
+            bar.addView(modeChips[i], lp);
+        }
 
-        TextView slidersBtn = M3Ui.pillButton(activity, tr("Точно", "Exact"), M3Ui.BTN_TONAL, new View.OnClickListener() {
+        barScroll.addView(bar);
+        FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        bLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        bLp.setMargins(M3Ui.dp(activity, 8), 0, M3Ui.dp(activity, 8), M3Ui.dp(activity, 8));
+        host.addView(barScroll, bLp);
+
+        // Minimal top-right action cluster (Exact / Reset / Hide-bar / Done)
+        LinearLayout topRight = new LinearLayout(activity);
+        topRight.setOrientation(LinearLayout.HORIZONTAL);
+        topRight.setGravity(Gravity.CENTER_VERTICAL);
+        topRight.setBackground(M3Ui.roundBg(0xB816141F, M3Ui.dpF(activity, 999f), M3Ui.dp(activity, 1), 0x33FFFFFF));
+        topRight.setPadding(M3Ui.dp(activity, 5), M3Ui.dp(activity, 4), M3Ui.dp(activity, 5), M3Ui.dp(activity, 4));
+
+        TextView exactBtn = tunerChip(tr("Точно", "Exact"), false, false, new View.OnClickListener() {
             @Override public void onClick(View v) { openSkin3DSliderDrawer(skinPath, si.label, td, gizmo); }
         });
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sblp.setMargins(0, 0, M3Ui.dp(activity, 6), 0);
-        row2.addView(slidersBtn, sblp);
+        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ep.setMargins(0, 0, gap, 0);
+        topRight.addView(exactBtn, ep);
 
-        TextView rstBtn = M3Ui.pillButton(activity, tr("Сброс", "Reset"), M3Ui.BTN_OUTLINED, new View.OnClickListener() {
+        TextView rstBtn = tunerChip(tr("Сброс", "Reset"), false, false, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 int s = gizmo.getSelectedObj();
                 td.resetObj(s);
@@ -1943,15 +2026,38 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 activity.saveSkinTunerData(skinPath, td);
             }
         });
-        row2.addView(rstBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        dock.addView(row2);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rp.setMargins(0, 0, gap, 0);
+        topRight.addView(rstBtn, rp);
 
-        FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        dLp.gravity = Gravity.BOTTOM;
-        host.addView(dock, dLp);
+        final boolean[] barVisible = new boolean[] { true };
+        final TextView foldBtn = tunerChip("▾", false, false, null);
+        foldBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                barVisible[0] = !barVisible[0];
+                barScroll.setVisibility(barVisible[0] ? View.VISIBLE : View.GONE);
+                foldBtn.setText(barVisible[0] ? "▾" : "▴");
+            }
+        });
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fp.setMargins(0, 0, gap, 0);
+        topRight.addView(foldBtn, fp);
+
+        TextView doneBtn = tunerChip(tr("Готово", "Done"), false, true, new View.OnClickListener() {
+            @Override public void onClick(View v) { dlg.dismiss(); }
+        });
+        topRight.addView(doneBtn);
+
+        FrameLayout.LayoutParams trLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        trLp.gravity = Gravity.TOP | Gravity.END;
+        trLp.setMargins(0, M3Ui.dp(activity, 6), M3Ui.dp(activity, 8), 0);
+        host.addView(topRight, trLp);
 
         dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override public void onDismiss(DialogInterface d) { gizmo.stop(); }
+            @Override public void onDismiss(DialogInterface d) {
+                gizmo.stop();
+                setVisibility(prevVis);
+            }
         });
         dlg.setContentView(host);
         Window w = dlg.getWindow();
@@ -1968,38 +2074,55 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         final LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        float rad = M3Ui.dpF(activity, 18f);
-        root.setBackground(M3Ui.radiiBg(0xE8181620, new float[] { rad, rad, rad, rad, 0f, 0f, 0f, 0f }, M3Ui.dp(activity, 1), M3Ui.OUTLINE_SUBTLE));
-        int hp = M3Ui.dp(activity, 12);
-        root.setPadding(hp, M3Ui.dp(activity, 8), hp, M3Ui.dp(activity, 10));
+        float rad = M3Ui.dpF(activity, 16f);
+        root.setBackground(M3Ui.radiiBg(0xD816141F, new float[] { rad, rad, 0f, 0f, 0f, 0f, rad, rad }, M3Ui.dp(activity, 1), M3Ui.OUTLINE_SUBTLE));
+        int hp = M3Ui.dp(activity, 10);
+        root.setPadding(hp, M3Ui.dp(activity, 8), hp, M3Ui.dp(activity, 8));
 
         final int[] curObj = new int[] { gizmo.getSelectedObj() };
         LinearLayout hdr = new LinearLayout(activity);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        TextView tTv = M3Ui.bodyText(activity, tr("Точная настройка: ", "Fine Tune: ") + label);
+        TextView tTv = M3Ui.bodyText(activity, label);
         tTv.setTypeface(M3Ui.TF_BOLD);
+        tTv.setSingleLine(true);
         hdr.addView(tTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView okBtn = M3Ui.pillButton(activity, "OK", M3Ui.BTN_PRIMARY, new View.OnClickListener() {
+        TextView okBtn = tunerChip("OK", false, true, new View.OnClickListener() {
             @Override public void onClick(View v) { dlg.dismiss(); }
         });
         hdr.addView(okBtn);
         root.addView(hdr, M3Ui.matchWrap(0, M3Ui.dp(activity, 6)));
 
-        M3Ui.SegmentedGroup objSeg = new M3Ui.SegmentedGroup(activity, new String[] {
-            tr("Перс", "Char"), tr("Доска", "Board"), "BMX", "L", "R", tr("Буст", "Boost")
-        });
-        objSeg.setSelectedIndex(curObj[0]);
-        root.addView(objSeg, M3Ui.matchWrap(0, M3Ui.dp(activity, 6)));
+        HorizontalScrollView objScroll = new HorizontalScrollView(activity);
+        objScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout objRow = new LinearLayout(activity);
+        objRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] objChips = new TextView[BrcTouchActivity.SkinTunerData.OBJ_COUNT];
+        final String[] objLbls = new String[] { tr("Перс", "Char"), tr("Доска", "Board"), "BMX", "L", "R", tr("Буст", "Boost") };
+        final Runnable[] rebuildRef = new Runnable[1];
+        for (int i = 0; i < objChips.length; i++) {
+            final int oi = i;
+            objChips[i] = tunerChip(objLbls[i], i == curObj[0], false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    curObj[0] = oi;
+                    for (int k = 0; k < objChips.length; k++) setTunerChipActive(objChips[k], k == oi);
+                    rebuildRef[0].run();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, M3Ui.dp(activity, 4), 0);
+            objRow.addView(objChips[i], lp);
+        }
+        objScroll.addView(objRow);
+        root.addView(objScroll, M3Ui.matchWrap(0, M3Ui.dp(activity, 6)));
 
         final ScrollView scroll = new ScrollView(activity);
-        scroll.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, M3Ui.dp(activity, 185)));
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         final LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(body);
         root.addView(scroll);
 
-        final Runnable[] rebuildRef = new Runnable[1];
         final Runnable saveAll = new Runnable() {
             @Override public void run() {
                 if (td.mirror && curObj[0] == BrcTouchActivity.SkinTunerData.OBJ_SKATE_L) td.syncRightFromLeftMirrored();
@@ -2013,7 +2136,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 final int idx = curObj[0];
                 gizmo.setSelectedObj(idx);
                 if (idx == BrcTouchActivity.SkinTunerData.OBJ_SKATE_L || idx == BrcTouchActivity.SkinTunerData.OBJ_SKATE_R) {
-                    M3Ui.SwitchRow mirSw = new M3Ui.SwitchRow(activity, tr("Зеркально L = R", "Mirror L = R"), tr("Повторять настройку на оба ролика", "Mirror left/right skate"), td.mirror);
+                    M3Ui.SwitchRow mirSw = new M3Ui.SwitchRow(activity, tr("Зеркально L = R", "Mirror L = R"), null, td.mirror);
                     mirSw.setOnCheckedChangeListener(new M3Ui.OnCheckedListener() {
                         @Override public void onCheckedChanged(M3Ui.SwitchRow row, boolean isChecked) {
                             td.mirror = isChecked;
@@ -2026,13 +2149,13 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 addTunerSlider(body, "Pos X", -lim, lim, 0.005f, td.pos[idx][0], " м", new TunerFloatCb() {
                     @Override public void onVal(float v) { td.pos[idx][0] = v; saveAll.run(); }
                 });
-                addTunerSlider(body, tr("Высота (Y)", "Height (Y)"), -lim, lim, 0.005f, td.pos[idx][1], " м", new TunerFloatCb() {
+                addTunerSlider(body, tr("Высота Y", "Height Y"), -lim, lim, 0.005f, td.pos[idx][1], " м", new TunerFloatCb() {
                     @Override public void onVal(float v) { td.pos[idx][1] = v; saveAll.run(); }
                 });
                 addTunerSlider(body, "Pos Z", -lim, lim, 0.005f, td.pos[idx][2], " м", new TunerFloatCb() {
                     @Override public void onVal(float v) { td.pos[idx][2] = v; saveAll.run(); }
                 });
-                addTunerSlider(body, tr("Размер (Scale)", "Scale"), 0.35f, 2.50f, 0.01f, td.scale[idx], "x", new TunerFloatCb() {
+                addTunerSlider(body, tr("Размер", "Scale"), 0.35f, 2.50f, 0.01f, td.scale[idx], "x", new TunerFloatCb() {
                     @Override public void onVal(float v) { td.scale[idx] = v; saveAll.run(); }
                 });
                 addTunerSlider(body, "Pitch X", -180f, 180f, 1f, td.rot[idx][0], "°", new TunerFloatCb() {
@@ -2046,12 +2169,6 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
                 });
             }
         };
-        objSeg.setOnSegmentListener(new M3Ui.OnSegmentListener() {
-            @Override public void onSegmentSelected(int index) {
-                curObj[0] = index;
-                rebuildRef[0].run();
-            }
-        });
         rebuildRef[0].run();
 
         dlg.setContentView(root);
@@ -2059,8 +2176,8 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setGravity(Gravity.BOTTOM);
-            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.END);
+            w.setLayout(M3Ui.dp(activity, 265), WindowManager.LayoutParams.MATCH_PARENT);
         }
         dlg.show();
     }
@@ -2682,7 +2799,7 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         final M3Ui.SwitchRow policeBox = new M3Ui.SwitchRow(activity, tr("Отключить полицию", "Disable Police"), "No Police", modNoPolice);
         layout.addView(policeBox);
 
-        new M3Ui.M3DialogBuilder(activity)
+        activeModDlg = new M3Ui.M3DialogBuilder(activity)
             .setTitle(tr("Моды (MOD)", "Mods (MOD)"))
             .setView(layout)
             .setPositiveButton(tr("Применить", "Apply"), new DialogInterface.OnClickListener() {
@@ -2714,6 +2831,11 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
             })
             .setNegativeButton(tr("Закрыть", "Close"), null)
             .show();
+        if (activeModDlg != null) {
+            activeModDlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                @Override public void onDismiss(DialogInterface d) { activeModDlg = null; }
+            });
+        }
     }
 
     private void showMusicModsDialog() {
