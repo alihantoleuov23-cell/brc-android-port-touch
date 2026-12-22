@@ -656,12 +656,27 @@ static int32_t hook_cs_seq_anim(void* self, int32_t ch, const void* mi) {
 }
 
 static void hook_cs_create_char(void* self, int32_t ch, int32_t num_in_circle, int32_t start_state, const void* mi) {
-    if (ch > cb_db_characters_max() && g_env.log_fn) {
+    int is_custom = (ch > cb_db_characters_max());
+    if (is_custom && g_env.log_fn) {
         const CbCharacter* cc = cb_db_get_by_char(ch);
-        g_env.log_fn("CB_CYPHER", "CreateCharacterSelectCharacter ch=%d slot=%d state=%d loaded=%d prefab=%p",
+        g_env.log_fn("CB_CYPHER", "CreateCharacterSelectCharacter ch=%d slot=%d state=%d loaded=%d prefab=%p (fallback 3)",
                      ch, num_in_circle, start_state, cc ? cc->loaded : 0, cc ? cc->prefab_go : NULL);
     }
-    if (g_orig_cs_create_char) g_orig_cs_create_char(self, ch, num_in_circle, start_state, mi);
+    int32_t call_ch = is_custom ? 3 : ch;
+    if (g_orig_cs_create_char) g_orig_cs_create_char(self, call_ch, num_in_circle, start_state, mi);
+    if (is_custom && g_f_cs_chars_in_circle && g_f_csc_char && g_env.field_set) {
+        void* arr = get_ref_field(self, g_f_cs_chars_in_circle);
+        if (arr) {
+            uintptr_t len = *(const uintptr_t*)((const uint8_t*)arr + 0x18);
+            if (num_in_circle >= 0 && (uintptr_t)num_in_circle < len) {
+                void* csc = ((void* const*)((const uint8_t*)arr + 0x20))[num_in_circle];
+                if (csc) {
+                    g_env.field_set(csc, g_f_csc_char, &ch);
+                    if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "patched csc.character=%d after fallback", ch);
+                }
+            }
+        }
+    }
 }
 
 static void* hook_ssd_get_progress(void* self, int32_t ch, const void* mi) {
