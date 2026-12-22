@@ -17,6 +17,7 @@ typedef struct {
     int32_t cypher_enabled;   /* 1 = show in CharacterSelect circle */
     int32_t has_graffiti;
     int32_t has_voices;
+    int32_t outfit_count;
     int32_t loaded;
     int32_t active;
     char name[64];
@@ -46,6 +47,7 @@ typedef struct {
     int32_t cypher_enabled;
     int32_t has_graffiti;
     int32_t has_voices;
+    int32_t outfit_count;
 } CbCharDesc;
 
 void cb_db_init(int32_t characters_max);
@@ -54,6 +56,7 @@ int32_t cb_db_count(void);
 CbCharacter* cb_db_register(const CbCharDesc* desc);
 CbCharacter* cb_db_get_by_char(int32_t char_id);
 CbCharacter* cb_db_get_by_vanilla(int32_t vanilla_id);
+CbCharacter* cb_db_get_by_path(const char* bundle_path);
 CbCharacter* cb_db_get_by_sfx_id(int32_t sfx_id);
 CbCharacter* cb_db_get_by_graffiti_title(const char* title);
 CbCharacter* cb_db_get_by_index(int idx);
@@ -62,6 +65,7 @@ void cb_db_set_sfx_col(int32_t char_id, int32_t sfx_id, void* sfx_col);
 const char* cb_db_get_outfit_name(int32_t char_id, int outfit_idx);
 void cb_db_set_selected_outfit_char(int32_t char_id);
 int32_t cb_db_get_selected_outfit_char(void);
+void cb_db_clear_runtime_objs(void);
 void cb_db_clear_all(void);
 
 #endif

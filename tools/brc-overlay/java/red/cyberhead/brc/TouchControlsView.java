@@ -1680,6 +1680,17 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
         }
 
         layout.addView(M3Ui.sectionHeader(activity, tr("CrewBoom 3D скины (.cbb / .zip)", "CrewBoom 3D Skins (.cbb / .zip)")));
+        int cbHooks = activity.getCbHooksCount();
+        int cbChars = activity.getCbCharCount();
+        if (cbHooks > 0 || cbChars > 0) {
+            TextView cbInfoTv = M3Ui.captionText(
+                activity,
+                tr("Движок CrewBoom v3 • хуков: ", "CrewBoom v3 engine • hooks: ") + cbHooks +
+                tr(" • слотов в базе: ", " • registered slots: ") + cbChars
+            );
+            cbInfoTv.setPadding(M3Ui.dp(activity, 2), 0, 0, M3Ui.dp(activity, 6));
+            layout.addView(cbInfoTv);
+        }
 
         final M3Ui.SwitchRow applyStyleSw = new M3Ui.SwitchRow(
             activity,
@@ -1842,7 +1853,18 @@ canvas.drawText(cachedRamStr,hudRect.left+px+dotGap+cachedFpsW,bl,hudTextPaint);
 
                 int initPick = (si.targetChar >= 0 && si.targetChar < 26) ? (si.targetChar + 1) : 0;
                 StringBuilder meta = new StringBuilder();
+                int liveSlot = (si.file != null) ? activity.getCbCharSlotId(si.file.getAbsolutePath()) : -1;
+                if (liveSlot > 26) {
+                    meta.append("#").append(liveSlot).append(" • ");
+                }
                 meta.append(tr("Слот: ", "Slot: ")).append(bindCharNames[initPick]);
+                if (si.hasGraffiti) {
+                    meta.append(" • 🎨");
+                    if (si.graffitiTitle != null && !si.graffitiTitle.isEmpty()) meta.append(" ").append(si.graffitiTitle);
+                }
+                if (si.hasVoices) {
+                    meta.append(" • 🔊");
+                }
                 if (si.defaultMovestyle >= 0 && si.defaultMovestyle < shortStyleNames.length) {
                     meta.append(" • ").append(shortStyleNames[si.defaultMovestyle]);
                 }

@@ -156,6 +156,15 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native int nativeRepairSkinBundle(String bundlePath);
     private static native void nativeInstallCrashHandler(String crashPath);
     private static native void nativeDumpRingBuffer(String outPath);
+    private static native void nativeClearCbCharacters();
+    private static native int nativeRegisterCbCharacter(
+        String path, String name, String prefab,
+        String grafTitle, String grafArtist,
+        int boundVanilla, int canBlink, int fsAnim, int bnAnim, int moveStyle,
+        int hasGraf, int hasVoices, int outfitCount, String outfitNamesJoined);
+    private static native int nativeGetCbCharCount();
+    private static native int nativeGetCbCharSlotId(String path);
+    private static native int nativeGetCbHooksCount();
 
     private TouchControlsView touchOverlay;
 
@@ -1022,16 +1031,55 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     void applySkinFile(File f, String prefabName, String meshName, String texName, String activeRends) {
         applySkinFile(f, prefabName, meshName, texName, activeRends, 0);
     }
+    int getCbCharCount() {
+        if (!isBridgeReady()) return 0;
+        try { return nativeGetCbCharCount(); } catch (Throwable ignored) { return 0; }
+    }
+    int getCbCharSlotId(String path) {
+        if (!isBridgeReady() || path == null || path.isEmpty()) return -1;
+        try { return nativeGetCbCharSlotId(path); } catch (Throwable ignored) { return -1; }
+    }
+    int getCbHooksCount() {
+        if (!isBridgeReady()) return 0;
+        try { return nativeGetCbHooksCount(); } catch (Throwable ignored) { return 0; }
+    }
     void syncBoundSkinsToNative() {
         if (!isBridgeReady()) return;
         try {
             nativeClearBoundSkins();
+            nativeClearCbCharacters();
             List<SkinItem> items = listSkinItems();
             String savedPath = getActiveSkinPath();
             SkinItem savedItem = null;
             for (SkinItem si : items) {
                 if (si.file != null && si.file.getAbsolutePath().equals(savedPath)) {
                     savedItem = si;
+                }
+                if (si.file != null && si.file.isFile() && si.file.getName().toLowerCase(Locale.US).endsWith(".bundle")) {
+                    StringBuilder onJoin = new StringBuilder();
+                    for (int oi = 0; oi < 4; oi++) {
+                        if (oi > 0) onJoin.append('|');
+                        if (si.outfitNames != null && oi < si.outfitNames.length && si.outfitNames[oi] != null) {
+                            onJoin.append(si.outfitNames[oi].replace('|', ' '));
+                        }
+                    }
+                    int regId = nativeRegisterCbCharacter(
+                        si.file.getAbsolutePath(),
+                        (si.characterName != null && !si.characterName.isEmpty()) ? si.characterName : si.label,
+                        si.prefabName == null ? "" : si.prefabName,
+                        si.graffitiTitle == null ? "" : si.graffitiTitle,
+                        si.graffitiArtist == null ? "" : si.graffitiArtist,
+                        si.targetChar,
+                        si.canBlink ? 1 : 0,
+                        si.freestyleAnim,
+                        si.bounceAnim,
+                        si.defaultMovestyle >= 0 ? si.defaultMovestyle : 2,
+                        si.hasGraffiti ? 1 : 0,
+                        si.hasVoices ? 1 : 0,
+                        si.outfitCount > 0 ? si.outfitCount : 4,
+                        onJoin.toString()
+                    );
+                    si.cbSlotId = regId;
                 }
                 if (si.targetChar >= 0 && si.targetChar < 26 && si.file != null && si.file.isFile()) {
                     nativeSetBoundSkinEx(
@@ -1596,6 +1644,14 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         int manifestVer = 0;
         int decodedTextures = 0;
         int unsupportedTextures = 0;
+        boolean hasGraffiti = false;
+        String graffitiTitle = "";
+        String graffitiArtist = "";
+        boolean hasVoices = false;
+        boolean canBlink = false;
+        int freestyleAnim = 3;
+        int bounceAnim = 3;
+        int cbSlotId = -1;
         @Override public String toString() { return label; }
     }
     List<SkinItem> listSkinItems() {
@@ -1706,6 +1762,31 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         int manVer = mo != null ? mo.optInt("manifestVer", 1) : 1;
         int decTex = mo != null ? mo.optInt("decodedTextures", 0) : 0;
         int unsupTex = mo != null ? mo.optInt("unsupportedTextures", 0) : 0;
+        boolean hasGraf = false;
+        String grafTitle = "";
+        String grafArtist = "";
+        boolean hasVoices = false;
+        boolean canBlink = mo != null && mo.optBoolean("canBlink", false);
+        int fsAnim = mo != null ? mo.optInt("freestyleAnim", 3) : 3;
+        int bnAnim = mo != null ? mo.optInt("bounceAnim", 3) : 3;
+        if (mo != null) {
+            JSONObject go = mo.optJSONObject("graffiti");
+            if (go != null) {
+                grafTitle = go.optString("title", "");
+                grafArtist = go.optString("artist", "");
+                String gMat = go.optString("asset", go.optString("material", ""));
+                String gTex = go.optString("textureAsset", go.optString("texture", ""));
+                hasGraf = !grafTitle.isEmpty() || !grafArtist.isEmpty() || !gMat.isEmpty() || !gTex.isEmpty();
+            }
+            JSONObject vo = mo.optJSONObject("voices");
+            if (vo != null && vo.length() > 0) {
+                java.util.Iterator<String> vit = vo.keys();
+                while (vit.hasNext()) {
+                    JSONArray va = vo.optJSONArray(vit.next());
+                    if (va != null && va.length() > 0) { hasVoices = true; break; }
+                }
+            }
+        }
         StringBuilder activeRends = new StringBuilder();
         String[] oNames = new String[] { "Outfit 1", "Outfit 2", "Outfit 3", "Outfit 4" };
         String[] oRends = new String[] { "", "", "", "" };
@@ -1776,6 +1857,13 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 it.manifestVer = manVer;
                 it.decodedTextures = decTex;
                 it.unsupportedTextures = unsupTex;
+                it.hasGraffiti = hasGraf;
+                it.graffitiTitle = grafTitle;
+                it.graffitiArtist = grafArtist;
+                it.hasVoices = hasVoices;
+                it.canBlink = canBlink;
+                it.freestyleAnim = fsAnim;
+                it.bounceAnim = bnAnim;
                 it.activeRends = (selOutfit < 4 && !oRends[selOutfit].isEmpty()) ? oRends[selOutfit] : activeRends.toString();
                 String rel = dir.equals(getSkinsDir()) ? f.getName() : (dir.getName() + "/" + f.getName());
                 if (isB) {

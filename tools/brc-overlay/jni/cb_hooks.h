@@ -11,6 +11,9 @@ typedef struct {
     const void* csharp_img;
     void* (*class_from_name)(const void* img, const char* ns, const char* name);
     void* (*class_get_method)(void* klass, const char* name, int args_count);
+    void* (*class_get_methods)(void* klass, void** iter);
+    const char* (*method_get_name)(void* method);
+    uint32_t (*method_get_param_count)(void* method);
     void* (*class_get_field)(void* klass, const char* name);
     void (*field_get)(void* obj, void* field, void* out);
     void (*field_set)(void* obj, void* field, void* val);
@@ -31,6 +34,9 @@ typedef struct {
 
 int cb_hooks_install(const CbHookEnv* env);
 int cb_hooks_installed_count(void);
+int cb_hooks_total_count(void);
+void* cb_hooks_get_cached_gai(void);
+void* cb_hooks_get_cached_sfx_lib(void);
 
 #ifdef __cplusplus
 }

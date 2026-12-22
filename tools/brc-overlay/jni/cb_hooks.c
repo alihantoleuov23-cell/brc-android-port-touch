@@ -15,7 +15,11 @@ typedef struct { float x, y, z, w; } CbQuat;
 
 static CbHookEnv g_env;
 static int g_hooks_done = 0, g_hooks_ok = 0, g_hooks_total = 0;
-static int32_t g_mode_active_val = 2;
+static int32_t g_mode_active_val = 1;
+
+/* Live pointers captured directly from game hooks */
+static void* g_cached_gai = NULL;
+static void* g_cached_sfx_lib = NULL;
 
 /* Cached IL2CPP fields & methods */
 static void *g_f_msp_skate_l = NULL, *g_f_msp_skate_r = NULL;
@@ -34,6 +38,9 @@ static void *g_f_gg_player = NULL, *g_f_gg_graf_art = NULL, *g_f_gg_gai = NULL;
 static void *g_f_pl_ui = NULL, *g_f_ui_graf_title = NULL, *g_m_tmp_set_text = NULL;
 static void *g_f_osm_player = NULL;
 static void *g_m_gai_find_char = NULL;
+static void *g_f_csui_name = NULL, *g_f_csui_outfits = NULL, *g_m_csui_set_ms = NULL;
+static void *g_f_sl_dict = NULL, *g_m_dict_contains = NULL, *g_m_dict_add = NULL;
+static void *g_m_as_get_playing = NULL;
 static int32_t g_gg_state_show_piece = -1;
 
 /* Original function pointers */
@@ -45,31 +52,77 @@ typedef void* (*fn_get_char_name_s)(int32_t, const void*);
 typedef void* (*fn_get_char_name_i)(void*, int32_t, const void*);
 typedef void* (*fn_get_skin_text_s)(void*, const void*);
 typedef void* (*fn_get_skin_text_i)(void*, void*, const void*);
+typedef void* (*fn_get_skin_text_s2)(void*, void*, const void*);
 typedef void* (*fn_gai_find_char)(void*, int32_t, const void*);
 typedef void* (*fn_gai_find_title)(void*, void*, const void*);
 typedef void (*fn_gg_set_state_visual)(void*, int32_t, const void*);
 typedef int32_t (*fn_am_get_voice_col)(void*, int32_t, const void*);
 typedef int32_t (*fn_am_play_voice_char)(void*, int32_t, int32_t, const void*);
+typedef void (*fn_am_play_voice_full)(void*, int32_t*, int32_t, int32_t, void*, int32_t, const void*);
+typedef void (*fn_sl_init)(void*, const void*);
+typedef void* (*fn_sl_get_col)(void*, int32_t, const void*);
 typedef void (*fn_cs_populate)(void*, void*, const void*);
 typedef void (*fn_cs_set_player)(void*, int32_t, const void*);
+typedef int32_t (*fn_cs_seq_anim)(int32_t, const void*);
+typedef void (*fn_csui_set_info)(void*, int32_t, const void*);
 typedef void (*fn_osm_activate)(void*, const void*);
+typedef void (*fn_osm_btn_ev)(void*, void*, int32_t, const void*);
 
 static fn_cv_init g_orig_cv_init = NULL;
 static fn_cv_set_skates g_orig_cv_set_skates = NULL;
 static fn_cv_anim_static g_orig_cv_freestyle = NULL, g_orig_cv_bounce = NULL;
 static fn_cl_get_fbx g_orig_cl_get_fbx = NULL;
-static fn_get_char_name_s g_orig_get_char_name_s = NULL;
+static fn_get_char_name_s g_orig_get_char_name_s0 = NULL, g_orig_get_char_name_s1 = NULL;
 static fn_get_char_name_i g_orig_get_char_name_i = NULL;
 static fn_get_skin_text_s g_orig_get_skin_text_s = NULL;
 static fn_get_skin_text_i g_orig_get_skin_text_i = NULL;
+static fn_get_skin_text_s2 g_orig_get_skin_text_s2 = NULL;
 static fn_gai_find_char g_orig_gai_find_char = NULL;
 static fn_gai_find_title g_orig_gai_find_title = NULL;
 static fn_gg_set_state_visual g_orig_gg_set_state_visual = NULL;
 static fn_am_get_voice_col g_orig_am_get_voice_col = NULL;
 static fn_am_play_voice_char g_orig_am_play_voice_char = NULL;
+static fn_am_play_voice_full g_orig_am_play_voice_full = NULL;
+static fn_sl_init g_orig_sl_init = NULL;
+static fn_sl_get_col g_orig_sl_get_col = NULL;
 static fn_cs_populate g_orig_cs_populate = NULL;
 static fn_cs_set_player g_orig_cs_set_player = NULL;
+static fn_cs_seq_anim g_orig_cs_seq_anim = NULL;
+static fn_csui_set_info g_orig_csui_set_info = NULL;
 static fn_osm_activate g_orig_osm_activate = NULL;
+static fn_osm_btn_ev g_orig_osm_btn_sel = NULL, g_orig_osm_btn_clk = NULL;
+
+void* cb_hooks_get_cached_gai(void) {
+    void* p = __atomic_load_n(&g_cached_gai, __ATOMIC_RELAXED);
+    if (p && g_env.is_unity_alive && !g_env.is_unity_alive(p)) return NULL;
+    return p;
+}
+
+void* cb_hooks_get_cached_sfx_lib(void) {
+    void* p = __atomic_load_n(&g_cached_sfx_lib, __ATOMIC_RELAXED);
+    if (p && g_env.is_unity_alive && !g_env.is_unity_alive(p)) return NULL;
+    return p;
+}
+
+static void cache_gai(void* gai) {
+    if (!gai) return;
+    if (g_env.is_unity_alive && !g_env.is_unity_alive(gai)) return;
+    void* prev = __atomic_load_n(&g_cached_gai, __ATOMIC_RELAXED);
+    if (prev != gai) {
+        __atomic_store_n(&g_cached_gai, gai, __ATOMIC_RELAXED);
+        if (g_env.log_fn) g_env.log_fn("CB_HOOK", "captured live GraffitiArtInfo=%p", gai);
+    }
+}
+
+static void cache_sfx_lib(void* sl) {
+    if (!sl) return;
+    if (g_env.is_unity_alive && !g_env.is_unity_alive(sl)) return;
+    void* prev = __atomic_load_n(&g_cached_sfx_lib, __ATOMIC_RELAXED);
+    if (prev != sl) {
+        __atomic_store_n(&g_cached_sfx_lib, sl, __ATOMIC_RELAXED);
+        if (g_env.log_fn) g_env.log_fn("CB_HOOK", "captured live SfxLibrary=%p", sl);
+    }
+}
 
 static int is_method_static(void* mi) {
     if (!mi || !g_env.method_get_flags) return -1;
@@ -118,37 +171,53 @@ static void* find_direct_child_ci(void* parent_tf, const char* target) {
         void* s = g_env.runtime_invoke(g_env.m_uobj_get_name, ctf, NULL, &e3);
         if (e3 || !s) continue;
         nm[0] = '\0'; g_env.il2cpp_str_to_utf8(s, nm, (int)sizeof(nm));
-        if (nm[0] && strcasecmp(nm, target) == 0) return ctf;
+        if (strcasecmp(nm, target) == 0) return ctf;
     }
     return NULL;
 }
 
 static void copy_local_trs(void* src_tf, void* dst_tf) {
     if (!src_tf || !dst_tf || !g_env.runtime_invoke) return;
-    if (g_env.is_unity_alive && (!g_env.is_unity_alive(src_tf) || !g_env.is_unity_alive(dst_tf))) return;
-    void* e = NULL;
     if (g_env.m_tf_get_lpos && g_env.m_tf_set_lpos) {
-        void* bp = g_env.runtime_invoke(g_env.m_tf_get_lpos, src_tf, NULL, &e);
-        if (!e && bp) { CbVec3 lp = *(const CbVec3*)((const uint8_t*)bp + 0x10); void* a[1] = { &lp }; void* e2 = NULL; g_env.runtime_invoke(g_env.m_tf_set_lpos, dst_tf, a, &e2); }
+        void* e = NULL; void* b = g_env.runtime_invoke(g_env.m_tf_get_lpos, src_tf, NULL, &e);
+        if (!e && b) { CbVec3 v = *(const CbVec3*)((const uint8_t*)b + 0x10); void* a[1] = { &v }; e = NULL; g_env.runtime_invoke(g_env.m_tf_set_lpos, dst_tf, a, &e); }
     }
     if (g_env.m_tf_get_lrot && g_env.m_tf_set_lrot) {
-        e = NULL;
-        void* br = g_env.runtime_invoke(g_env.m_tf_get_lrot, src_tf, NULL, &e);
-        if (!e && br) { CbQuat lr = *(const CbQuat*)((const uint8_t*)br + 0x10); void* a[1] = { &lr }; void* e2 = NULL; g_env.runtime_invoke(g_env.m_tf_set_lrot, dst_tf, a, &e2); }
+        void* e = NULL; void* b = g_env.runtime_invoke(g_env.m_tf_get_lrot, src_tf, NULL, &e);
+        if (!e && b) { CbQuat q = *(const CbQuat*)((const uint8_t*)b + 0x10); void* a[1] = { &q }; e = NULL; g_env.runtime_invoke(g_env.m_tf_set_lrot, dst_tf, a, &e); }
     }
     if (g_env.m_tf_get_lscale && g_env.m_tf_set_lscale) {
-        e = NULL;
-        void* bs = g_env.runtime_invoke(g_env.m_tf_get_lscale, src_tf, NULL, &e);
-        if (!e && bs) { CbVec3 ls = *(const CbVec3*)((const uint8_t*)bs + 0x10); void* a[1] = { &ls }; void* e2 = NULL; g_env.runtime_invoke(g_env.m_tf_set_lscale, dst_tf, a, &e2); }
+        void* e = NULL; void* b = g_env.runtime_invoke(g_env.m_tf_get_lscale, src_tf, NULL, &e);
+        if (!e && b) { CbVec3 v = *(const CbVec3*)((const uint8_t*)b + 0x10); void* a[1] = { &v }; e = NULL; g_env.runtime_invoke(g_env.m_tf_set_lscale, dst_tf, a, &e); }
     }
 }
 
-/* ---------- 1. CharacterVisual::Init (BlinkPatch) ---------- */
-static void hook_cv_init(void* self, int32_t ch, void* ctrl, uint8_t ik, float gl, const void* mi) {
-    if (g_orig_cv_init) g_orig_cv_init(self, ch, ctrl, ik, gl, mi);
+static void tmp_set_text_str(void* tmp_obj, const char* txt) {
+    if (!tmp_obj || !txt || !g_env.string_new || !g_env.runtime_invoke) return;
+    if (!g_m_tmp_set_text && g_env.object_get_class && g_env.class_get_method) {
+        void* tk = g_env.object_get_class(tmp_obj);
+        if (tk) g_m_tmp_set_text = g_env.class_get_method(tk, "set_text", 1);
+    }
+    if (!g_m_tmp_set_text) return;
+    void* s = g_env.string_new(txt);
+    if (!s) return;
+    void* a[1] = { s };
+    void* e = NULL;
+    g_env.runtime_invoke(g_m_tmp_set_text, tmp_obj, a, &e);
+}
+
+/* ---------- 1. CharacterVisual::Init ---------- */
+static void hook_cv_init(void* self, int32_t ch, void* anim_ctrl, uint8_t ik, float ground_limit, const void* mi) {
+    if (g_orig_cv_init) g_orig_cv_init(self, ch, anim_ctrl, ik, ground_limit, mi);
     if (!self || !g_env.f_cv_can_blink || !g_env.field_set) return;
     const CbCharacter* cc = cb_db_get_by_char(ch);
-    if (cc) { uint8_t nb = cc->loaded ? (uint8_t)(cc->can_blink ? 1 : 0) : 0; g_env.field_set(self, g_env.f_cv_can_blink, &nb); }
+    if (cc) {
+        uint8_t nb = cc->loaded ? (uint8_t)(cc->can_blink ? 1 : 0) : 0;
+        g_env.field_set(self, g_env.f_cv_can_blink, &nb);
+    } else if (ch > cb_db_characters_max()) {
+        uint8_t nb = 0;
+        g_env.field_set(self, g_env.f_cv_can_blink, &nb);
+    }
 }
 
 /* ---------- 2. CharacterVisual::SetInlineSkatesPropsMode ---------- */
@@ -197,11 +266,17 @@ static void* hook_cl_get_fbx(void* self, int32_t ch, const void* mi) {
 }
 
 /* ---------- 6. TextMeshProGameTextLocalizer::GetCharacterName ---------- */
-static void* hook_get_char_name_s(int32_t ch, const void* mi) {
+static void* hook_get_char_name_s0(int32_t ch, const void* mi) {
     const CbCharacter* cc = cb_db_get_by_char(ch);
     if (cc && cc->name[0] && g_env.string_new) return g_env.string_new(cc->name);
     if (ch > cb_db_characters_max()) return g_env.string_new ? g_env.string_new("Custom") : NULL;
-    return g_orig_get_char_name_s ? g_orig_get_char_name_s(ch, mi) : NULL;
+    return g_orig_get_char_name_s0 ? g_orig_get_char_name_s0(ch, mi) : NULL;
+}
+
+static void* hook_get_char_name_s1(int32_t ch, const void* mi) {
+    const CbCharacter* cc = cb_db_get_by_char(ch);
+    if (cc && cc->name[0] && g_env.string_new) return g_env.string_new(cc->name);
+    return g_orig_get_char_name_s1 ? g_orig_get_char_name_s1(ch, mi) : NULL;
 }
 
 static void* hook_get_char_name_i(void* self, int32_t ch, const void* mi) {
@@ -241,8 +316,15 @@ static void* hook_get_skin_text_i(void* self, void* loc_key_str, const void* mi)
     return g_orig_get_skin_text_i ? g_orig_get_skin_text_i(self, loc_key_str, mi) : NULL;
 }
 
+static void* hook_get_skin_text_s2(void* loc_key_str, void* arg2, const void* mi) {
+    void* res = resolve_custom_skin_text(loc_key_str);
+    if (res) return res;
+    return g_orig_get_skin_text_s2 ? g_orig_get_skin_text_s2(loc_key_str, arg2, mi) : NULL;
+}
+
 /* ---------- 8-9. GraffitiArtInfo::FindByCharacter / FindByTitle ---------- */
 static void* hook_gai_find_char(void* self, int32_t ch, const void* mi) {
+    cache_gai(self);
     const CbCharacter* cc = cb_db_get_by_char(ch);
     if (cc && cc->has_graffiti && cc->graf_art && (!g_env.is_unity_alive || g_env.is_unity_alive(cc->graf_art))) {
         return cc->graf_art;
@@ -252,6 +334,7 @@ static void* hook_gai_find_char(void* self, int32_t ch, const void* mi) {
 }
 
 static void* hook_gai_find_title(void* self, void* title_str, const void* mi) {
+    cache_gai(self);
     void* orig = g_orig_gai_find_title ? g_orig_gai_find_title(self, title_str, mi) : NULL;
     if (orig) return orig;
     if (title_str && g_env.il2cpp_str_to_utf8) {
@@ -269,9 +352,13 @@ static void* hook_gai_find_title(void* self, void* title_str, const void* mi) {
     return NULL;
 }
 
-/* ---------- 10. GraffitiGame::SetStateVisual (title update) ---------- */
+/* ---------- 10. GraffitiGame::SetStateVisual (title update + capture gai) ---------- */
 static void hook_gg_set_state_visual(void* self, int32_t set_state, const void* mi) {
     if (g_orig_gg_set_state_visual) g_orig_gg_set_state_visual(self, set_state, mi);
+    if (self && g_f_gg_gai) {
+        void* gai = get_ref_field(self, g_f_gg_gai);
+        if (gai) cache_gai(gai);
+    }
     if (!self || g_gg_state_show_piece < 0 || set_state != g_gg_state_show_piece) return;
     if (!g_f_gg_player || !g_f_gg_graf_art || !g_f_gg_gai || !g_env.f_pl_char || !g_env.field_get ||
         !g_f_pl_ui || !g_f_ui_graf_title || !g_env.string_new || !g_env.runtime_invoke) return;
@@ -285,7 +372,8 @@ static void hook_gg_set_state_visual(void* self, int32_t set_state, const void* 
     void* gai = get_ref_field(self, g_f_gg_gai);
     if (cc->graf_art && ga && ga != cc->graf_art) return;
     if (!cc->graf_art && gai && g_m_gai_find_char && ga) {
-        void* fa[1] = { &pch };
+        int32_t qch = (pch > cb_db_characters_max()) ? 3 : pch;
+        void* fa[1] = { &qch };
         void* exc = NULL;
         void* expected = g_env.runtime_invoke(g_m_gai_find_char, gai, fa, &exc);
         if (exc || expected != ga) return;
@@ -293,25 +381,17 @@ static void hook_gg_set_state_visual(void* self, int32_t set_state, const void* 
     void* ui = get_ref_field(pl, g_f_pl_ui);
     void* tmp = ui ? get_ref_field(ui, g_f_ui_graf_title) : NULL;
     if (!tmp) return;
-    if (!g_m_tmp_set_text && g_env.object_get_class && g_env.class_get_method) {
-        void* tk = g_env.object_get_class(tmp);
-        if (tk) g_m_tmp_set_text = g_env.class_get_method(tk, "set_text", 1);
-    }
-    if (!g_m_tmp_set_text) return;
     char quoted[140];
     snprintf(quoted, sizeof(quoted), "'%s'", cc->graffiti_title);
-    void* qs = g_env.string_new(quoted);
-    if (!qs) return;
-    void* ta[1] = { qs };
-    void* te = NULL;
-    g_env.runtime_invoke(g_m_tmp_set_text, tmp, ta, &te);
+    tmp_set_text_str(tmp, quoted);
 }
 
-/* ---------- 11-12. AudioManager voice hooks ---------- */
+/* ---------- 11-13. AudioManager voice hooks ---------- */
 static int32_t hook_am_get_voice_col(void* self, int32_t ch, const void* mi) {
     if (ch > cb_db_characters_max()) {
         const CbCharacter* cc = cb_db_get_by_char(ch);
-        return (cc && cc->has_voices && cc->sfx_col) ? cc->sfx_id : 0;
+        if (cc && cc->sfx_id > 0) return cc->sfx_id;
+        return 0; /* SfxCollectionID.NONE */
     }
     return g_orig_am_get_voice_col ? g_orig_am_get_voice_col(self, ch, mi) : 0;
 }
@@ -319,9 +399,8 @@ static int32_t hook_am_get_voice_col(void* self, int32_t ch, const void* mi) {
 static int32_t hook_am_play_voice_char(void* self, int32_t ch, int32_t clip_id, const void* mi) {
     if (ch > cb_db_characters_max()) {
         const CbCharacter* cc = cb_db_get_by_char(ch);
-        if (cc && cc->has_voices && cc->sfx_col && self && g_env.runtime_invoke &&
-            g_m_sc_get_random_clip && g_m_am_play_nonloop &&
-            g_f_am_audio_sources && g_f_am_mixer_groups) {
+        if (cc && cc->sfx_col && g_m_sc_get_random_clip && g_m_am_play_nonloop &&
+            g_f_am_audio_sources && g_f_am_mixer_groups && g_env.runtime_invoke) {
             void* as_arr = get_ref_field(self, g_f_am_audio_sources);
             void* mg_arr = get_ref_field(self, g_f_am_mixer_groups);
             if (as_arr && mg_arr) {
@@ -347,7 +426,91 @@ static int32_t hook_am_play_voice_char(void* self, int32_t ch, int32_t clip_id, 
     return g_orig_am_play_voice_char ? g_orig_am_play_voice_char(self, ch, clip_id, mi) : 0;
 }
 
-/* ---------- 13. CharacterSelect::PopulateListOfSelectableCharacters ---------- */
+static void hook_am_play_voice_full(void* self, int32_t* cur_prio, int32_t ch, int32_t clip_id, void* audio_src, int32_t play_prio, const void* mi) {
+    if (ch > cb_db_characters_max()) {
+        const CbCharacter* cc = cb_db_get_by_char(ch);
+        if (cc && cur_prio && audio_src && g_env.runtime_invoke) {
+            int is_playing = 0;
+            if (!g_m_as_get_playing && g_env.object_get_class && g_env.class_get_method) {
+                void* ak = g_env.object_get_class(audio_src);
+                if (ak) g_m_as_get_playing = g_env.class_get_method(ak, "get_isPlaying", 0);
+            }
+            if (g_m_as_get_playing) {
+                void* pe = NULL;
+                void* pb = g_env.runtime_invoke(g_m_as_get_playing, audio_src, NULL, &pe);
+                if (!pe && pb) is_playing = *(const uint8_t*)((const uint8_t*)pb + 0x10) ? 1 : 0;
+            }
+            if (play_prio <= *cur_prio && is_playing) return;
+            if (cc->sfx_col && g_m_sc_get_random_clip && g_m_am_play_nonloop && g_f_am_mixer_groups) {
+                void* mg_arr = get_ref_field(self, g_f_am_mixer_groups);
+                if (mg_arr) {
+                    uintptr_t mg_len = *(const uintptr_t*)((const uint8_t*)mg_arr + 0x18);
+                    if (mg_len > 5) {
+                        void* grp = ((void* const*)((const uint8_t*)mg_arr + 0x20))[5];
+                        void* ga[1] = { &clip_id };
+                        void* ge = NULL;
+                        void* clip = g_env.runtime_invoke(g_m_sc_get_random_clip, cc->sfx_col, ga, &ge);
+                        if (!ge && clip) {
+                            float delay = 0.0f;
+                            void* pa[4] = { audio_src, clip, grp, &delay };
+                            void* pe = NULL;
+                            g_env.runtime_invoke(g_m_am_play_nonloop, self, pa, &pe);
+                            *cur_prio = play_prio;
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if (g_orig_am_play_voice_full) g_orig_am_play_voice_full(self, cur_prio, ch, clip_id, audio_src, play_prio, mi);
+}
+
+/* ---------- 14-15. SfxLibrary hooks ---------- */
+static void hook_sl_init(void* self, const void* mi) {
+    if (g_orig_sl_init) g_orig_sl_init(self, mi);
+    cache_sfx_lib(self);
+    if (!self || !g_f_sl_dict || !g_env.runtime_invoke) return;
+    void* dict = get_ref_field(self, g_f_sl_dict);
+    if (!dict) return;
+    if (!g_m_dict_add && g_env.object_get_class && g_env.class_get_method) {
+        void* dk = g_env.object_get_class(dict);
+        if (dk) {
+            g_m_dict_contains = g_env.class_get_method(dk, "ContainsKey", 1);
+            g_m_dict_add = g_env.class_get_method(dk, "Add", 2);
+        }
+    }
+    if (!g_m_dict_add) return;
+    for (int i = 0, total = cb_db_count(); i < total; i++) {
+        const CbCharacter* cc = cb_db_get_by_index(i);
+        if (!cc || !cc->active || cc->sfx_id <= 0 || !cc->sfx_col) continue;
+        if (g_env.is_unity_alive && !g_env.is_unity_alive(cc->sfx_col)) continue;
+        int32_t sid = cc->sfx_id;
+        int exists = 0;
+        if (g_m_dict_contains) {
+            void* ca[1] = { &sid }; void* ce = NULL;
+            void* cb = g_env.runtime_invoke(g_m_dict_contains, dict, ca, &ce);
+            if (!ce && cb) exists = *(const uint8_t*)((const uint8_t*)cb + 0x10) ? 1 : 0;
+        }
+        if (!exists) {
+            void* aa[2] = { &sid, cc->sfx_col }; void* ae = NULL;
+            g_env.runtime_invoke(g_m_dict_add, dict, aa, &ae);
+        }
+    }
+}
+
+static void* hook_sl_get_col(void* self, int32_t sfx_id, const void* mi) {
+    cache_sfx_lib(self);
+    if (sfx_id >= 10000) {
+        const CbCharacter* cc = cb_db_get_by_sfx_id(sfx_id);
+        if (cc && cc->sfx_col && (!g_env.is_unity_alive || g_env.is_unity_alive(cc->sfx_col))) {
+            return cc->sfx_col;
+        }
+    }
+    return g_orig_sl_get_col ? g_orig_sl_get_col(self, sfx_id, mi) : NULL;
+}
+
+/* ---------- 16-18. CharacterSelect & CharacterSelectUI ---------- */
 static void hook_cs_populate(void* self, void* player, const void* mi) {
     if (g_orig_cs_populate) g_orig_cs_populate(self, player, mi);
     if (!self || !g_f_cs_selectable || !g_env.field_get || !g_env.runtime_invoke) return;
@@ -378,7 +541,6 @@ static void hook_cs_populate(void* self, void* player, const void* mi) {
     }
 }
 
-/* ---------- 14. CharacterSelect::SetPlayerToCharacter ---------- */
 static void hook_cs_set_player(void* self, int32_t index, const void* mi) {
     if (!self || !g_f_cs_chars_in_circle || !g_f_cs_player || !g_f_csc_char || !g_env.field_get ||
         !g_env.f_pl_char || !g_m_pl_set_char || !g_m_pl_init_visual || !g_m_cs_create_char ||
@@ -455,14 +617,49 @@ static void hook_cs_set_player(void* self, int32_t index, const void* mi) {
             g_env.runtime_invoke(g_m_uobj_destroy, NULL, da, &e);
         }
     }
-    int32_t state_bouncing = 1; /* CharSelectCharState.BOUNCING */
+    int32_t state_bouncing = 1;
     void* ca[3] = { &old_ch, &index, &state_bouncing };
     e = NULL;
     g_env.runtime_invoke(g_m_cs_create_char, self, ca, &e);
 }
 
-/* ---------- 15. OutfitSwitchMenu::Activate ---------- */
-static void hook_osm_activate(void* self, const void* mi) {
+static int32_t hook_cs_seq_anim(int32_t ch, const void* mi) {
+    const CbCharacter* cc = cb_db_get_by_char(ch);
+    if (cc) ch = cc->loaded ? cc->freestyle_anim : 3;
+    else if (ch > cb_db_characters_max()) ch = 3;
+    return g_orig_cs_seq_anim ? g_orig_cs_seq_anim(ch, mi) : 0;
+}
+
+static void hook_csui_set_info(void* self, int32_t ch, const void* mi) {
+    if (ch > cb_db_characters_max()) {
+        const CbCharacter* cc = cb_db_get_by_char(ch);
+        if (cc && self) {
+            if (g_f_csui_name) {
+                void* nm_tmp = get_ref_field(self, g_f_csui_name);
+                if (nm_tmp && cc->name[0]) tmp_set_text_str(nm_tmp, cc->name);
+            }
+            if (g_f_csui_outfits) {
+                void* of_tmp = get_ref_field(self, g_f_csui_outfits);
+                if (of_tmp) {
+                    char buf[16];
+                    int oc = (cc->outfit_count > 0 && cc->outfit_count <= CB_MAX_OUTFITS) ? cc->outfit_count : 4;
+                    snprintf(buf, sizeof(buf), "%d/4", oc);
+                    tmp_set_text_str(of_tmp, buf);
+                }
+            }
+            if (g_m_csui_set_ms && g_env.runtime_invoke && cc->move_style >= 0 && cc->move_style <= 4) {
+                int32_t ms = cc->move_style;
+                void* ma[1] = { &ms }; void* me = NULL;
+                g_env.runtime_invoke(g_m_csui_set_ms, self, ma, &me);
+            }
+            return;
+        }
+    }
+    if (g_orig_csui_set_info) g_orig_csui_set_info(self, ch, mi);
+}
+
+/* ---------- 19-21. OutfitSwitchMenu ---------- */
+static void sync_osm_char(void* self) {
     if (self && g_f_osm_player && g_env.f_pl_char && g_env.field_get) {
         void* pl = get_ref_field(self, g_f_osm_player);
         if (pl) {
@@ -471,14 +668,26 @@ static void hook_osm_activate(void* self, const void* mi) {
             cb_db_set_selected_outfit_char(pch);
         }
     }
+}
+
+static void hook_osm_activate(void* self, const void* mi) {
+    sync_osm_char(self);
     if (g_orig_osm_activate) g_orig_osm_activate(self, mi);
 }
 
-/* ---------- Helper ---------- */
-static void try_hook(void* klass, const char* cls_name, const char* meth_name, int argc, void* detour, void** orig, int expect_static) {
+static void hook_osm_btn_sel(void* self, void* btn, int32_t skin_idx, const void* mi) {
+    sync_osm_char(self);
+    if (g_orig_osm_btn_sel) g_orig_osm_btn_sel(self, btn, skin_idx, mi);
+}
+
+static void hook_osm_btn_clk(void* self, void* btn, int32_t skin_idx, const void* mi) {
+    sync_osm_char(self);
+    if (g_orig_osm_btn_clk) g_orig_osm_btn_clk(self, btn, skin_idx, mi);
+}
+
+/* ---------- Helpers ---------- */
+static void try_hook_mi(void* mi, const char* cls_name, const char* meth_name, int argc, void* detour, void** orig, int expect_static) {
     g_hooks_total++;
-    if (!klass || !g_env.class_get_method) return;
-    void* mi = g_env.class_get_method(klass, meth_name, argc);
     if (!mi) {
         if (g_env.log_fn) g_env.log_fn("CB_HOOK", "SKIP %s::%s/%d (not found)", cls_name, meth_name, argc);
         return;
@@ -491,31 +700,39 @@ static void try_hook(void* klass, const char* cls_name, const char* meth_name, i
         }
     }
     char tag[80];
-    snprintf(tag, sizeof(tag), "%s::%s", cls_name, meth_name);
+    snprintf(tag, sizeof(tag), "%s::%s/%d", cls_name, meth_name, argc);
     if (a64_hook_il2cpp_method(mi, detour, orig, tag) == 0) g_hooks_ok++;
 }
 
+static void try_hook(void* klass, const char* cls_name, const char* meth_name, int argc, void* detour, void** orig, int expect_static) {
+    void* mi = (klass && g_env.class_get_method) ? g_env.class_get_method(klass, meth_name, argc) : NULL;
+    try_hook_mi(mi, cls_name, meth_name, argc, detour, orig, expect_static);
+}
+
 int cb_hooks_installed_count(void) { return g_hooks_ok; }
+int cb_hooks_total_count(void) { return g_hooks_total; }
 
 int cb_hooks_install(const CbHookEnv* env) {
     if (g_hooks_done) return g_hooks_ok;
     if (!env || !env->csharp_img || !env->class_from_name || !env->class_get_method) return 0;
     g_env = *env;
-    a64_hook_set_logger(g_env.log_fn);
     g_hooks_done = 1;
     g_hooks_ok = 0;
     g_hooks_total = 0;
 
+    /* Read Characters.MAX from IL2CPP metadata */
     void* k_chars = g_env.class_from_name(g_env.csharp_img, "Reptile", "Characters");
     if (k_chars && g_env.class_get_field && g_env.field_static_get) {
         void* f_max = g_env.class_get_field(k_chars, "MAX");
         if (f_max) {
             int32_t mv = 26;
             g_env.field_static_get(f_max, &mv);
-            cb_db_init(mv);
+            if (mv > 0 && mv < 1000) cb_db_init(mv);
             if (g_env.log_fn) g_env.log_fn("CB_HOOK", "Characters.MAX=%d", mv);
         }
     }
+
+    /* Resolve PlayerMoveStyleProps & MoveStylePropMode */
     void* k_msp = g_env.class_from_name(g_env.csharp_img, "Reptile", "PlayerMoveStyleProps");
     if (k_msp && g_env.class_get_field) {
         g_f_msp_skate_l = g_env.class_get_field(k_msp, "skateL");
@@ -564,24 +781,49 @@ int cb_hooks_install(const CbHookEnv* env) {
         try_hook(k_cl, "CharacterLoader", "GetCharacterFbx", 1, (void*)hook_cl_get_fbx, (void**)&g_orig_cl_get_fbx, 0);
     }
 
-    /* 6-7: TextMeshProGameTextLocalizer */
+    /* 6-8: TextMeshProGameTextLocalizer (both GetCharacterName overloads + GetSkinText probe) */
     void* k_loc = g_env.class_from_name(g_env.csharp_img, "Reptile", "TextMeshProGameTextLocalizer");
     if (k_loc) {
-        void* mi_loc = g_env.class_get_method(k_loc, "GetCharacterName", 1);
-        if (mi_loc) {
-            int st = is_method_static(mi_loc);
-            if (st == 1) try_hook(k_loc, "TextLocalizer", "GetCharacterName", 1, (void*)hook_get_char_name_s, (void**)&g_orig_get_char_name_s, 1);
-            else if (st == 0) try_hook(k_loc, "TextLocalizer", "GetCharacterName", 1, (void*)hook_get_char_name_i, (void**)&g_orig_get_char_name_i, 0);
-        }
-        void* mi_skin = g_env.class_get_method(k_loc, "GetSkinText", 1);
-        if (mi_skin) {
-            int st = is_method_static(mi_skin);
-            if (st == 1) try_hook(k_loc, "TextLocalizer", "GetSkinText", 1, (void*)hook_get_skin_text_s, (void**)&g_orig_get_skin_text_s, 1);
-            else if (st == 0) try_hook(k_loc, "TextLocalizer", "GetSkinText", 1, (void*)hook_get_skin_text_i, (void**)&g_orig_get_skin_text_i, 0);
+        int hooked_cn = 0, hooked_skin = 0;
+        if (g_env.class_get_methods && g_env.method_get_name && g_env.method_get_param_count) {
+            void* iter = NULL; void* m = NULL;
+            char skin_candidates[256]; skin_candidates[0] = '\0';
+            while ((m = g_env.class_get_methods(k_loc, &iter)) != NULL) {
+                const char* mn = g_env.method_get_name(m);
+                if (!mn) continue;
+                uint32_t pc = g_env.method_get_param_count(m);
+                if (strcmp(mn, "GetCharacterName") == 0 && pc == 1) {
+                    int st = is_method_static(m);
+                    if (st == 1 && hooked_cn == 0) {
+                        try_hook_mi(m, "TextLocalizer", "GetCharacterName", 1, (void*)hook_get_char_name_s0, (void**)&g_orig_get_char_name_s0, 1);
+                        hooked_cn++;
+                    } else if (st == 1 && hooked_cn == 1) {
+                        try_hook_mi(m, "TextLocalizer", "GetCharacterName", 1, (void*)hook_get_char_name_s1, (void**)&g_orig_get_char_name_s1, 1);
+                        hooked_cn++;
+                    } else if (st == 0 && !g_orig_get_char_name_i) {
+                        try_hook_mi(m, "TextLocalizer", "GetCharacterName", 1, (void*)hook_get_char_name_i, (void**)&g_orig_get_char_name_i, 0);
+                        hooked_cn++;
+                    }
+                } else if ((strcmp(mn, "GetSkinText") == 0 || strcmp(mn, "GetSkinName") == 0) && !hooked_skin) {
+                    int st = is_method_static(m);
+                    if (pc == 1 && st == 1) { try_hook_mi(m, "TextLocalizer", mn, 1, (void*)hook_get_skin_text_s, (void**)&g_orig_get_skin_text_s, 1); hooked_skin = 1; }
+                    else if (pc == 1 && st == 0) { try_hook_mi(m, "TextLocalizer", mn, 1, (void*)hook_get_skin_text_i, (void**)&g_orig_get_skin_text_i, 0); hooked_skin = 1; }
+                    else if (pc == 2 && st == 1) { try_hook_mi(m, "TextLocalizer", mn, 2, (void*)hook_get_skin_text_s2, (void**)&g_orig_get_skin_text_s2, 1); hooked_skin = 1; }
+                } else if ((strstr(mn, "Skin") || strstr(mn, "Outfit")) && strlen(skin_candidates) < 200) {
+                    size_t l = strlen(skin_candidates);
+                    snprintf(skin_candidates + l, sizeof(skin_candidates) - l, "%s%s/%u", l ? "," : "", mn, (unsigned)pc);
+                }
+            }
+            if (!hooked_skin && g_env.log_fn) {
+                g_env.log_fn("CB_HOOK", "SKIP TextLocalizer::GetSkinText (not found; skin_methods=[%s])", skin_candidates);
+            }
+        } else {
+            try_hook(k_loc, "TextLocalizer", "GetCharacterName", 1, (void*)hook_get_char_name_s0, (void**)&g_orig_get_char_name_s0, -1);
+            try_hook(k_loc, "TextLocalizer", "GetSkinText", 1, (void*)hook_get_skin_text_s, (void**)&g_orig_get_skin_text_s, -1);
         }
     }
 
-    /* 8-10: Graffiti */
+    /* 9-11: Graffiti */
     void* k_gai = g_env.class_from_name(g_env.csharp_img, "Reptile", "GraffitiArtInfo");
     if (k_gai) {
         g_m_gai_find_char = g_env.class_get_method(k_gai, "FindByCharacter", 1);
@@ -601,7 +843,7 @@ int cb_hooks_install(const CbHookEnv* env) {
         try_hook(k_gg, "GraffitiGame", "SetStateVisual", 1, (void*)hook_gg_set_state_visual, (void**)&g_orig_gg_set_state_visual, 0);
     }
 
-    /* 11-12: AudioManager */
+    /* 12-14: AudioManager (GetCharacterVoiceSfxCollection + PlayVoice 2-arg & 5-arg) */
     void* k_am = g_env.class_from_name(g_env.csharp_img, "Reptile", "AudioManager");
     if (k_am) {
         if (g_env.class_get_field) {
@@ -611,11 +853,20 @@ int cb_hooks_install(const CbHookEnv* env) {
         g_m_am_play_nonloop = g_env.class_get_method(k_am, "PlayNonloopingSfx", 4);
         try_hook(k_am, "AudioManager", "GetCharacterVoiceSfxCollection", 1, (void*)hook_am_get_voice_col, (void**)&g_orig_am_get_voice_col, 0);
         try_hook(k_am, "AudioManager", "PlayVoice", 2, (void*)hook_am_play_voice_char, (void**)&g_orig_am_play_voice_char, 0);
+        try_hook(k_am, "AudioManager", "PlayVoice", 5, (void*)hook_am_play_voice_full, (void**)&g_orig_am_play_voice_full, 0);
     }
     void* k_sc = g_env.class_from_name(g_env.csharp_img, "Reptile", "SfxCollection");
     if (k_sc) g_m_sc_get_random_clip = g_env.class_get_method(k_sc, "GetRandomAudioClipById", 1);
 
-    /* 13-14: CharacterSelect */
+    /* 15-16: SfxLibrary */
+    void* k_sl = g_env.class_from_name(g_env.csharp_img, "Reptile", "SfxLibrary");
+    if (k_sl) {
+        if (g_env.class_get_field) g_f_sl_dict = g_env.class_get_field(k_sl, "sfxCollectionIDDictionary");
+        try_hook(k_sl, "SfxLibrary", "Init", 0, (void*)hook_sl_init, (void**)&g_orig_sl_init, 0);
+        try_hook(k_sl, "SfxLibrary", "GetSfxCollectionById", 1, (void*)hook_sl_get_col, (void**)&g_orig_sl_get_col, 0);
+    }
+
+    /* 17-20: CharacterSelect & CharacterSelectUI */
     void* k_csc = g_env.class_from_name(g_env.csharp_img, "Reptile", "CharacterSelectCharacter");
     if (k_csc && g_env.class_get_field) {
         g_f_csc_char = g_env.class_get_field(k_csc, "character");
@@ -630,17 +881,29 @@ int cb_hooks_install(const CbHookEnv* env) {
         g_m_cs_create_char = g_env.class_get_method(k_cs, "CreateCharacterSelectCharacter", 3);
         try_hook(k_cs, "CharacterSelect", "PopulateListOfSelectableCharacters", 1, (void*)hook_cs_populate, (void**)&g_orig_cs_populate, 0);
         try_hook(k_cs, "CharacterSelect", "SetPlayerToCharacter", 1, (void*)hook_cs_set_player, (void**)&g_orig_cs_set_player, 0);
+        try_hook(k_cs, "CharacterSelect", "GetSelectSequenceAnim", 1, (void*)hook_cs_seq_anim, (void**)&g_orig_cs_seq_anim, 1);
+    }
+    void* k_csui = g_env.class_from_name(g_env.csharp_img, "Reptile", "CharacterSelectUI");
+    if (k_csui) {
+        if (g_env.class_get_field) {
+            g_f_csui_name = g_env.class_get_field(k_csui, "characterNameLabel");
+            g_f_csui_outfits = g_env.class_get_field(k_csui, "characterUnlockedOutfitCountLabel");
+        }
+        g_m_csui_set_ms = g_env.class_get_method(k_csui, "SetCharacterSelectUIMoveStyle", 1);
+        try_hook(k_csui, "CharacterSelectUI", "SetCharacterInformation", 1, (void*)hook_csui_set_info, (void**)&g_orig_csui_set_info, 0);
     }
 
-    /* 15: OutfitSwitchMenu */
+    /* 21-23: OutfitSwitchMenu */
     void* k_osm = g_env.class_from_name(g_env.csharp_img, "Reptile", "OutfitSwitchMenu");
     if (k_osm) {
         if (g_env.class_get_field) g_f_osm_player = g_env.class_get_field(k_osm, "player");
         try_hook(k_osm, "OutfitSwitchMenu", "Activate", 0, (void*)hook_osm_activate, (void**)&g_orig_osm_activate, 0);
+        try_hook(k_osm, "OutfitSwitchMenu", "SkinButtonSelected", 2, (void*)hook_osm_btn_sel, (void**)&g_orig_osm_btn_sel, 0);
+        try_hook(k_osm, "OutfitSwitchMenu", "SkinButtonClicked", 2, (void*)hook_osm_btn_clk, (void**)&g_orig_osm_btn_clk, 0);
     }
 
     if (g_env.log_fn) {
-        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=2 mode_active=%d max_char=%d gg_show=%d)",
+        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=3 mode_active=%d max_char=%d gg_show=%d)",
                      g_hooks_ok, g_hooks_total, g_mode_active_val, cb_db_characters_max(), g_gg_state_show_piece);
     }
     return g_hooks_ok;

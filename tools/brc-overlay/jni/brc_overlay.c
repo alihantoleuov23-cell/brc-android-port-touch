@@ -622,6 +622,8 @@ static void* g_k_graf_art = NULL;
 static void* g_f_ga_mat = NULL;
 static void* g_f_ga_title = NULL;
 static void* g_f_ga_artist = NULL;
+static void* g_t_graf_game = NULL;
+static void* g_f_gg_gai = NULL;
 static void* g_k_audio_mgr = NULL;
 static void* g_t_audio_mgr = NULL;
 static void* g_f_am_sfx_lib = NULL;
@@ -896,39 +898,7 @@ static int g_cb_skate_diag_logged = 0;
 static int g_cb_spec_skate_diag_logged = 0;
 static int g_cb_spec_skate_tried = 0;
 static int g_cb_spec_skate_fix_logged = 0;
-#define TUNER_OBJ_COUNT 6
-/* 0=Model, 1=Board(skateboard/special), 2=BMX, 3=SkateL, 4=SkateR, 5=Boost */
-typedef struct {
-    uint8_t active[TUNER_OBJ_COUNT];
-    float pos[TUNER_OBJ_COUNT][3];
-    float rot[TUNER_OBJ_COUNT][3];
-    float scale[TUNER_OBJ_COUNT];
-} SkinTunerCfg;
-static SkinTunerCfg g_skin_tuner = {
-    {0, 0, 0, 0, 0, 0},
-    {{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}},
-    {{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}},
-    {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f}
-};
-static uint32_t g_tuner_gen = 1u;
-static uint32_t g_cb_last_root_gen = 0u;
-static int g_cb_base_model_ok = 0;
-static int g_cb_tuner_root_applied = 0;
-static int g_cb_base_skate_ok[2] = {0, 0};
-static int g_cb_tuner_skate_applied = 0;
-static int g_cb_props_cached = 0;
-static void* g_cb_brd_tfs[2] = { NULL, NULL };
-static int g_cb_brd_base_ok[2] = { 0, 0 };
-static int g_cb_brd_applied[2] = { 0, 0 };
-static void* g_cb_bmx_tfs[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-static int g_cb_bmx_cnt = 0;
-static int g_cb_bmx_base_ok[7] = { 0, 0, 0, 0, 0, 0, 0 };
-static int g_cb_bmx_applied[7] = { 0, 0, 0, 0, 0, 0, 0 };
-static int g_cb_jp_base_ok = 0;
-static int g_cb_jp_applied = 0;
-__attribute__((unused)) static int g_tuner_gizmo_enabled = 0;
-__attribute__((unused)) static int g_tuner_gizmo_sel = 0;
-static float g_tuner_anchors[32] = { 0 };
+/* 3D tuner state removed in CrewBoom Phase 3 */
 #define MAX_CB_OWN_RENDS 128
 static void* g_cb_own_rends[MAX_CB_OWN_RENDS];
 static uint32_t g_cb_own_rend_gcs[MAX_CB_OWN_RENDS];
@@ -1753,6 +1723,13 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     if (g_k_graf_art_info) {
         g_t_graf_art_info = get_refl_type(g_k_graf_art_info);
         g_m_gai_find_char = s_class_get_method(g_k_graf_art_info, "FindByCharacter", 1);
+    }
+    {
+        void* k_gg = s_class_from_name(g_asm_csharp_img, "Reptile", "GraffitiGame");
+        if (k_gg) {
+            g_t_graf_game = get_refl_type(k_gg);
+            g_f_gg_gai = s_class_get_field(k_gg, "graffitiArtInfo");
+        }
     }
     g_k_graf_art = s_class_from_name(g_asm_csharp_img, "Reptile", "GraffitiArt");
     if (g_k_graf_art) {
@@ -5610,20 +5587,7 @@ static void cb_log_jp_children_rec(void* tf, int depth, int* budget) {
 static int g_cb_orig_jp_valid = 0;
 static int g_cb_jp_use_orig_off = 0;
 static Vec3 g_cb_orig_jp_rel_off = { 0.0f, 0.0f, 0.0f };
-static Vec3 g_cb_base_model_lpos = { 0.0f, 0.0f, 0.0f };
-static Quat g_cb_base_model_lrot = { 0.0f, 0.0f, 0.0f, 1.0f };
-static Vec3 g_cb_base_model_lscale = { 1.0f, 1.0f, 1.0f };
-static Vec3 g_cb_base_skate_lpos[2] = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } };
-static Quat g_cb_base_skate_lrot[2] = { { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } };
-static Vec3 g_cb_base_skate_lscale[2] = { { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } };
-static Vec3 g_cb_brd_base_lpos[2] = { {0,0,0}, {0,0,0} };
-static Quat g_cb_brd_base_lrot[2] = { {0,0,0,1}, {0,0,0,1} };
-static Vec3 g_cb_brd_base_lscale[2] = { {1,1,1}, {1,1,1} };
-static Vec3 g_cb_bmx_base_lpos[7] = { {0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0} };
-static Quat g_cb_bmx_base_lrot[7] = { {0,0,0,1},{0,0,0,1},{0,0,0,1},{0,0,0,1},{0,0,0,1},{0,0,0,1},{0,0,0,1} };
-static Vec3 g_cb_bmx_base_lscale[7] = { {1,1,1},{1,1,1},{1,1,1},{1,1,1},{1,1,1},{1,1,1},{1,1,1} };
-static Quat g_cb_jp_base_lrot = { 0, 0, 0, 1 };
-static Vec3 g_cb_jp_base_lscale = { 1, 1, 1 };
+/* base tuner arrays removed in CrewBoom Phase 3 */
 static Quat g_cb_orig_jp_rel_rot = { 0.0f, 0.0f, 0.0f, 1.0f };
 static int g_cb_orig_jp_child_ok[3] = { 0, 0, 0 };
 static Quat g_cb_orig_jp_child_lr[3] = { {0.0f,0.0f,0.0f,1.0f}, {0.0f,0.0f,0.0f,1.0f}, {0.0f,0.0f,0.0f,1.0f} };
@@ -5876,44 +5840,11 @@ static void apply_cb_jetpack_back_offset(void) {
     int has_move = is_unity_obj_alive(g_cb_jp_move_tf);
     if (!has_move && g_boost_sync_tf_count <= 0) return;
     float off_y = 0.0f, off_z = 0.0f;
-    SkinTunerCfg tcfg;
     pthread_mutex_lock(&g_skin_lock);
     off_y = g_boost_off_y;
     off_z = g_boost_off_z;
-    tcfg = g_skin_tuner;
     pthread_mutex_unlock(&g_skin_lock);
-    float inv_rs = (tcfg.scale[0] > 0.05f) ? (1.0f / tcfg.scale[0]) : 1.0f;
-    void* model_tf = is_unity_obj_alive(g_custom_prefab_go) ? cb_get_go_tf(g_custom_prefab_go) : NULL;
-    int jp_child_of_model = (has_move && is_unity_obj_alive(model_tf) && is_tf_descendant_of(g_cb_jp_move_tf, model_tf));
-    int need_jp_comp = (jp_child_of_model && fabsf(inv_rs - 1.0f) > 0.001f);
-    int has_jp_rot = (tcfg.active[5] && (fabsf(tcfg.rot[5][0]) > 0.05f || fabsf(tcfg.rot[5][1]) > 0.05f || fabsf(tcfg.rot[5][2]) > 0.05f));
-    Quat jp_rot_delta = {0.0f, 0.0f, 0.0f, 1.0f};
-    if (has_jp_rot) {
-        const float d2r = 0.01745329251994329577f;
-        Quat qx = quat_axis_angle((Vec3){1,0,0}, tcfg.rot[5][0] * d2r);
-        Quat qy = quat_axis_angle((Vec3){0,1,0}, tcfg.rot[5][1] * d2r);
-        Quat qz = quat_axis_angle((Vec3){0,0,1}, tcfg.rot[5][2] * d2r);
-        jp_rot_delta = quat_normalize(quat_mul(quat_mul(qy, qx), qz));
-    }
-    if (has_move && (tcfg.active[5] || need_jp_comp || g_cb_jp_applied)) {
-        if (!g_cb_jp_base_ok) {
-            if (tf_get_quat(g_m_tf_get_lrot, g_cb_jp_move_tf, &g_cb_jp_base_lrot) &&
-                tf_get_vec3(g_m_tf_get_lscale, g_cb_jp_move_tf, &g_cb_jp_base_lscale)) {
-                g_cb_jp_base_ok = 1;
-            }
-        }
-        if (g_cb_jp_base_ok) {
-            float sc_mul = tcfg.scale[5] * (need_jp_comp ? inv_rs : 1.0f);
-            Vec3 jls = { g_cb_jp_base_lscale.x * sc_mul, g_cb_jp_base_lscale.y * sc_mul, g_cb_jp_base_lscale.z * sc_mul };
-            if (g_m_tf_set_lscale) { void* sa[1] = { &jls }; void* se = NULL; s_runtime_invoke(g_m_tf_set_lscale, g_cb_jp_move_tf, sa, &se); }
-            if (g_m_tf_set_lrot && (tcfg.active[5] || g_cb_jp_applied)) {
-                Quat jlr = has_jp_rot ? quat_normalize(quat_mul(g_cb_jp_base_lrot, jp_rot_delta)) : g_cb_jp_base_lrot;
-                void* rla[1] = { &jlr }; void* rle = NULL; s_runtime_invoke(g_m_tf_set_lrot, g_cb_jp_move_tf, rla, &rle);
-            }
-            g_cb_jp_applied = (tcfg.active[5] || need_jp_comp) ? 1 : 0;
-        }
-    }
-    if (!g_cb_jp_is_fallback && !tcfg.active[5] && fabsf(off_y) < 1e-4f && fabsf(off_z) < 1e-4f) return;
+    if (!g_cb_jp_is_fallback && fabsf(off_y) < 1e-4f && fabsf(off_z) < 1e-4f) return;
 
     Vec3 wp = {0.0f, 0.0f, 0.0f};
     if (!tf_get_vec3(g_m_tf_get_pos, g_cb_jp_back_tf, &wp)) return;
@@ -5925,15 +5856,15 @@ static void apply_cb_jetpack_back_offset(void) {
     }
     Vec3 local_off = { 0.0f, 0.0f, 0.0f };
     if (g_cb_jp_use_orig_off && g_cb_orig_jp_valid) {
-        local_off.x = g_cb_orig_jp_rel_off.x + tcfg.pos[5][0];
-        local_off.y = g_cb_orig_jp_rel_off.y + off_y + tcfg.pos[5][1];
-        local_off.z = g_cb_orig_jp_rel_off.z - off_z + tcfg.pos[5][2];
+        local_off.x = g_cb_orig_jp_rel_off.x;
+        local_off.y = g_cb_orig_jp_rel_off.y + off_y;
+        local_off.z = g_cb_orig_jp_rel_off.z - off_z;
         total_up = local_off.y;
         total_back = -local_off.z;
     } else {
-        total_up = (g_cb_jp_is_fallback ? (g_cb_jp_base_up * g_custom_rig_scale) : 0.0f) + off_y + tcfg.pos[5][1];
-        total_back = (g_cb_jp_is_fallback ? (g_cb_jp_base_back * g_custom_rig_scale) : 0.0f) + off_z - tcfg.pos[5][2];
-        local_off.x = tcfg.pos[5][0];
+        total_up = (g_cb_jp_is_fallback ? (g_cb_jp_base_up * g_custom_rig_scale) : 0.0f) + off_y;
+        total_back = (g_cb_jp_is_fallback ? (g_cb_jp_base_back * g_custom_rig_scale) : 0.0f) + off_z;
+        local_off.x = 0.0f;
         local_off.y = total_up;
         local_off.z = -total_back;
     }
@@ -5943,7 +5874,6 @@ static void apply_cb_jetpack_back_offset(void) {
     Quat target_rot = {0.0f, 0.0f, 0.0f, 1.0f};
     int apply_rot = (g_cb_jp_is_fallback && g_cb_orig_jp_valid && g_m_tf_set_rot);
     if (apply_rot) target_rot = quat_normalize(quat_mul(cv_rot, g_cb_orig_jp_rel_rot));
-    if (apply_rot && has_jp_rot) target_rot = quat_normalize(quat_mul(target_rot, jp_rot_delta));
     void* ra[1] = { &target_rot };
     if (has_move) {
         void* e = NULL;
@@ -6196,7 +6126,7 @@ static void log_cb_bmx_rig_once(void) {
     }
 }
 
-static void log_cb_skate_diag_once(void* sl_tf, void* sr_tf) {
+__attribute__((unused)) static void log_cb_skate_diag_once(void* sl_tf, void* sr_tf) {
     if (g_cb_skate_diag_logged || !is_unity_obj_alive(g_cb_new_cv)) return;
     g_cb_skate_diag_logged = 1;
     void* cv_tf = cb_get_go_tf(g_cb_new_cv);
@@ -6695,361 +6625,7 @@ static void apply_cb_special_skateboard_fallback(void) {
     }
 }
 
-static Quat cb_euler_xyz_quat(float rx_deg, float ry_deg, float rz_deg) {
-    const float d2r = 0.01745329251994329577f;
-    Quat qx = quat_axis_angle((Vec3){1.0f, 0.0f, 0.0f}, rx_deg * d2r);
-    Quat qy = quat_axis_angle((Vec3){0.0f, 1.0f, 0.0f}, ry_deg * d2r);
-    Quat qz = quat_axis_angle((Vec3){0.0f, 0.0f, 1.0f}, rz_deg * d2r);
-    return quat_normalize(quat_mul(quat_mul(qy, qx), qz));
-}
-
-static Quat cb_get_cv_world_rot(void) {
-    Quat cv_rot = {0.0f, 0.0f, 0.0f, 1.0f};
-    if (is_unity_obj_alive(g_cb_new_cv_go)) {
-        void* wtf = cb_get_go_tf(g_cb_new_cv_go);
-        if (is_unity_obj_alive(wtf)) tf_get_quat(g_m_tf_get_rot, wtf, &cv_rot);
-    }
-    return cv_rot;
-}
-
-__attribute__((unused)) static void cb_cache_tuner_props(void) {
-    if (g_cb_props_cached || !is_unity_obj_alive(g_cb_new_cv)) return;
-    void* msp = cb_get_ref_field(g_cb_new_cv, g_f_cv_move_style_props);
-    if (!is_obj_alive(msp) || !s_object_get_class || !s_class_get_field) return;
-    void* mk = s_object_get_class(msp);
-    if (!mk) return;
-    void* f_sk = s_class_get_field(mk, "skateboard");
-    void* f_sp = s_class_get_field(mk, "specialSkateBoard");
-    if (!f_sp) f_sp = s_class_get_field(mk, "specialSkateboard");
-    g_cb_brd_tfs[0] = f_sk ? cb_get_go_tf(cb_get_ref_field(msp, f_sk)) : NULL;
-    g_cb_brd_tfs[1] = f_sp ? cb_get_go_tf(cb_get_ref_field(msp, f_sp)) : NULL;
-    static const char* const k_bmx[7] = {
-        "bmxFrame", "bmxHandlebars", "bmxWheelF", "bmxWheelR",
-        "bmxGear", "bmxPedalL", "bmxPedalR"
-    };
-    void* raw_bmx[7] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-    for (int i = 0; i < 7; i++) {
-        void* f = s_class_get_field(mk, k_bmx[i]);
-        if (f) raw_bmx[i] = cb_get_go_tf(cb_get_ref_field(msp, f));
-    }
-    g_cb_bmx_cnt = 0;
-    for (int i = 0; i < 7; i++) {
-        void* tf = raw_bmx[i];
-        if (!is_unity_obj_alive(tf)) continue;
-        int is_sub = 0;
-        for (int j = 0; j < 7; j++) {
-            if (j == i || !is_unity_obj_alive(raw_bmx[j])) continue;
-            if (raw_bmx[j] == tf) { if (j < i) { is_sub = 1; break; } else continue; }
-            if (is_tf_descendant_of(tf, raw_bmx[j])) { is_sub = 1; break; }
-        }
-        if (!is_sub && g_cb_bmx_cnt < 7) {
-            g_cb_bmx_tfs[g_cb_bmx_cnt++] = tf;
-        }
-    }
-    if (is_unity_obj_alive(g_cb_brd_tfs[0]) || is_unity_obj_alive(g_cb_brd_tfs[1]) || g_cb_bmx_cnt > 0) {
-        g_cb_props_cached = 1;
-    }
-}
-
-__attribute__((unused)) static void cb_apply_prop_delta(
-        void* tf, int* base_ok, Vec3* base_lp, Quat* base_lr, Vec3* base_ls, int* applied,
-        const float pos[3], const float rot[3], float scale, int active,
-        void* model_tf, Quat cv_rot, float inv_rs) {
-    if (!is_unity_obj_alive(tf)) return;
-    int child_of_model = (is_unity_obj_alive(model_tf) && is_tf_descendant_of(tf, model_tf));
-    int need_comp = (child_of_model && fabsf(inv_rs - 1.0f) > 0.001f);
-    if (!active && !need_comp && !(*applied)) return;
-    if (!(*base_ok)) {
-        if (tf_get_vec3(g_m_tf_get_lpos, tf, base_lp) &&
-            tf_get_quat(g_m_tf_get_lrot, tf, base_lr) &&
-            tf_get_vec3(g_m_tf_get_lscale, tf, base_ls)) {
-            *base_ok = 1;
-        } else {
-            return;
-        }
-    }
-    float sc_mul = (active ? scale : 1.0f) * (need_comp ? inv_rs : 1.0f);
-    Vec3 ls = { base_ls->x * sc_mul, base_ls->y * sc_mul, base_ls->z * sc_mul };
-    Quat lr = *base_lr;
-    if (active && (fabsf(rot[0]) > 0.05f || fabsf(rot[1]) > 0.05f || fabsf(rot[2]) > 0.05f)) {
-        lr = quat_normalize(quat_mul(lr, cb_euler_xyz_quat(rot[0], rot[1], rot[2])));
-    }
-    if (g_m_tf_set_lpos) { void* a[1] = { base_lp }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lpos, tf, a, &e); }
-    if (g_m_tf_set_lrot) { void* a[1] = { &lr }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lrot, tf, a, &e); }
-    if (g_m_tf_set_lscale) { void* a[1] = { &ls }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lscale, tf, a, &e); }
-    if (active && (fabsf(pos[0]) > 0.0005f || fabsf(pos[1]) > 0.0005f || fabsf(pos[2]) > 0.0005f) &&
-        g_m_tf_get_pos && g_m_tf_set_pos) {
-        Vec3 wp;
-        if (tf_get_vec3(g_m_tf_get_pos, tf, &wp)) {
-            Vec3 wd = quat_rotate_vec3(cv_rot, (Vec3){ pos[0], pos[1], pos[2] });
-            Vec3 np = { wp.x + wd.x, wp.y + wd.y, wp.z + wd.z };
-            void* a[1] = { &np }; void* e = NULL; s_runtime_invoke(g_m_tf_set_pos, tf, a, &e);
-        }
-    }
-    *applied = (active || need_comp) ? 1 : 0;
-}
-
-__attribute__((unused)) static void apply_cb_skin_tuner_root(void) {
-    if (!g_cb_swapped_active || !is_unity_obj_alive(g_custom_prefab_go)) return;
-    SkinTunerCfg cfg;
-    uint32_t gen;
-    pthread_mutex_lock(&g_skin_lock);
-    cfg = g_skin_tuner;
-    gen = g_tuner_gen;
-    pthread_mutex_unlock(&g_skin_lock);
-    if (gen == g_cb_last_root_gen && g_cb_tuner_root_applied == (int)cfg.active[0]) return;
-    if (!cfg.active[0] && !g_cb_tuner_root_applied) {
-        g_cb_last_root_gen = gen;
-        return;
-    }
-    void* model_tf = cb_get_go_tf(g_custom_prefab_go);
-    if (!is_unity_obj_alive(model_tf)) return;
-    if (!g_cb_base_model_ok) {
-        if (tf_get_vec3(g_m_tf_get_lpos, model_tf, &g_cb_base_model_lpos) &&
-            tf_get_quat(g_m_tf_get_lrot, model_tf, &g_cb_base_model_lrot) &&
-            tf_get_vec3(g_m_tf_get_lscale, model_tf, &g_cb_base_model_lscale)) {
-            g_cb_base_model_ok = 1;
-        } else {
-            return;
-        }
-    }
-    Vec3 lp = g_cb_base_model_lpos;
-    Quat lr = g_cb_base_model_lrot;
-    Vec3 ls = g_cb_base_model_lscale;
-    if (cfg.active[0]) {
-        lp.x += cfg.pos[0][0];
-        lp.y += cfg.pos[0][1];
-        lp.z += cfg.pos[0][2];
-        if (fabsf(cfg.rot[0][0]) > 0.05f || fabsf(cfg.rot[0][1]) > 0.05f || fabsf(cfg.rot[0][2]) > 0.05f) {
-            lr = quat_normalize(quat_mul(lr, cb_euler_xyz_quat(cfg.rot[0][0], cfg.rot[0][1], cfg.rot[0][2])));
-        }
-        ls.x *= cfg.scale[0];
-        ls.y *= cfg.scale[0];
-        ls.z *= cfg.scale[0];
-        g_cb_tuner_root_applied = 1;
-    } else {
-        g_cb_tuner_root_applied = 0;
-    }
-    if (g_m_tf_set_lpos) { void* a[1] = { &lp }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lpos, model_tf, a, &e); }
-    if (g_m_tf_set_lrot) { void* a[1] = { &lr }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lrot, model_tf, a, &e); }
-    if (g_m_tf_set_lscale) { void* a[1] = { &ls }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lscale, model_tf, a, &e); }
-    g_cb_last_root_gen = gen;
-}
-
-__attribute__((unused)) static void apply_cb_board_and_bmx_tuner(void) {
-    if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
-    SkinTunerCfg cfg;
-    pthread_mutex_lock(&g_skin_lock);
-    cfg = g_skin_tuner;
-    pthread_mutex_unlock(&g_skin_lock);
-    float inv_rs = (cfg.scale[0] > 0.05f) ? (1.0f / cfg.scale[0]) : 1.0f;
-    int need_comp = (fabsf(inv_rs - 1.0f) > 0.001f);
-    int any_work = cfg.active[1] || cfg.active[2] || need_comp ||
-                   g_cb_brd_applied[0] || g_cb_brd_applied[1];
-    for (int bi = 0; bi < 7; bi++) { if (g_cb_bmx_applied[bi]) { any_work = 1; break; } }
-    if (!any_work && !__atomic_load_n(&g_tuner_gizmo_enabled, __ATOMIC_RELAXED)) return;
-    cb_cache_tuner_props();
-    void* model_tf = is_unity_obj_alive(g_custom_prefab_go) ? cb_get_go_tf(g_custom_prefab_go) : NULL;
-    Quat cv_rot = cb_get_cv_world_rot();
-    for (int i = 0; i < 2; i++) {
-        cb_apply_prop_delta(g_cb_brd_tfs[i], &g_cb_brd_base_ok[i], &g_cb_brd_base_lpos[i],
-                            &g_cb_brd_base_lrot[i], &g_cb_brd_base_lscale[i], &g_cb_brd_applied[i],
-                            cfg.pos[1], cfg.rot[1], cfg.scale[1], cfg.active[1],
-                            model_tf, cv_rot, inv_rs);
-    }
-    for (int i = 0; i < g_cb_bmx_cnt; i++) {
-        cb_apply_prop_delta(g_cb_bmx_tfs[i], &g_cb_bmx_base_ok[i], &g_cb_bmx_base_lpos[i],
-                            &g_cb_bmx_base_lrot[i], &g_cb_bmx_base_lscale[i], &g_cb_bmx_applied[i],
-                            cfg.pos[2], cfg.rot[2], cfg.scale[2], cfg.active[2],
-                            model_tf, cv_rot, inv_rs);
-    }
-}
-
-__attribute__((unused)) static int cb_w2s_norm(void* cam, float pw, float ph, Vec3 wp, float* nx, float* ny) {
-    if (!cam || !g_m_cam_w2s || pw < 1.0f || ph < 1.0f) return 0;
-    Vec3 in = wp;
-    void* a[1] = { &in };
-    void* exc = NULL;
-    void* b = s_runtime_invoke(g_m_cam_w2s, cam, a, &exc);
-    if (exc || !b) return 0;
-    const Vec3* p = (const Vec3*)(s_object_unbox ? s_object_unbox(b) : (const void*)((const uint8_t*)b + 0x10));
-    if (!isfinite(p->x) || !isfinite(p->y) || !isfinite(p->z) || p->z <= 0.05f) return 0;
-    *nx = p->x / pw;
-    *ny = 1.0f - (p->y / ph);
-    return 1;
-}
-
-static int invoke_get_i32(void* m, void* obj, int32_t* out);
-
-__attribute__((unused)) static void update_cb_tuner_gizmo_anchors(void) {
-    if (!__atomic_load_n(&g_tuner_gizmo_enabled, __ATOMIC_RELAXED)) return;
-    float buf[32];
-    for (int i = 0; i < 32; i++) buf[i] = 0.0f;
-    if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_swap_pl) || !g_m_cam_get_main || !g_m_cam_w2s) {
-        pthread_mutex_lock(&g_skin_lock);
-        for (int i = 0; i < 32; i++) g_tuner_anchors[i] = 0.0f;
-        pthread_mutex_unlock(&g_skin_lock);
-        return;
-    }
-    void* exc = NULL;
-    void* cam = s_runtime_invoke(g_m_cam_get_main, NULL, NULL, &exc);
-    if (exc || !is_unity_obj_alive(cam)) return;
-    int pw_i = g_live_scr_w, ph_i = g_live_scr_h;
-    if (g_m_cam_get_pw && g_m_cam_get_ph) {
-        int cpw = 0, cph = 0;
-        if (invoke_get_i32(g_m_cam_get_pw, cam, &cpw) && invoke_get_i32(g_m_cam_get_ph, cam, &cph) && cpw > 0 && cph > 0) {
-            pw_i = cpw; ph_i = cph;
-        }
-    }
-    float pw = (float)pw_i, ph = (float)ph_i;
-    if (pw < 10.0f || ph < 10.0f) return;
-    cb_cache_tuner_props();
-    int32_t ms = -1;
-    if (g_f_pl_move_style && s_field_get) s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
-    int sel = __atomic_load_n(&g_tuner_gizmo_sel, __ATOMIC_RELAXED);
-    if (sel < 0 || sel >= TUNER_OBJ_COUNT) sel = 0;
-    Vec3 wps[TUNER_OBJ_COUNT];
-    int has[TUNER_OBJ_COUNT] = { 0, 0, 0, 0, 0, 0 };
-    void* mtf = is_unity_obj_alive(g_custom_prefab_go) ? cb_get_go_tf(g_custom_prefab_go) : NULL;
-    if (is_unity_obj_alive(mtf) && tf_get_vec3(g_m_tf_get_pos, mtf, &wps[0])) {
-        wps[0].y += 0.90f;
-        has[0] = 1;
-    }
-    if (ms == 2 || ms == 4) {
-        void* bt = (ms == 4 && is_unity_obj_alive(g_cb_brd_tfs[1])) ? g_cb_brd_tfs[1] : g_cb_brd_tfs[0];
-        if (is_unity_obj_alive(bt) && tf_get_vec3(g_m_tf_get_pos, bt, &wps[1])) has[1] = 1;
-    }
-    if (ms == 1 && g_cb_bmx_cnt > 0 && is_unity_obj_alive(g_cb_bmx_tfs[0])) {
-        if (tf_get_vec3(g_m_tf_get_pos, g_cb_bmx_tfs[0], &wps[2])) has[2] = 1;
-    }
-    if (ms == 3) {
-        if (!is_unity_obj_alive(g_cb_skate_l_go) || !is_unity_obj_alive(g_cb_skate_r_go)) cb_cache_inline_skate_offsets(g_cb_new_cv);
-        void* slt = cb_get_go_tf(g_cb_skate_l_go);
-        void* srt = cb_get_go_tf(g_cb_skate_r_go);
-        if (is_unity_obj_alive(slt) && tf_get_vec3(g_m_tf_get_pos, slt, &wps[3])) has[3] = 1;
-        if (is_unity_obj_alive(srt) && tf_get_vec3(g_m_tf_get_pos, srt, &wps[4])) has[4] = 1;
-    }
-    if (is_unity_obj_alive(g_cb_jp_move_tf) && tf_get_vec3(g_m_tf_get_pos, g_cb_jp_move_tf, &wps[5])) has[5] = 1;
-    else if (is_unity_obj_alive(g_cb_jp_back_tf) && tf_get_vec3(g_m_tf_get_pos, g_cb_jp_back_tf, &wps[5])) has[5] = 1;
-    for (int i = 0; i < TUNER_OBJ_COUNT; i++) {
-        if (!has[i]) continue;
-        float nx = 0.0f, ny = 0.0f;
-        if (cb_w2s_norm(cam, pw, ph, wps[i], &nx, &ny)) {
-            buf[i * 3 + 0] = 1.0f;
-            buf[i * 3 + 1] = nx;
-            buf[i * 3 + 2] = ny;
-        }
-    }
-    if (has[sel] && buf[sel * 3 + 0] > 0.5f) {
-        Quat cv_rot = cb_get_cv_world_rot();
-        const float ax_len = 0.40f;
-        Vec3 dirs[3] = {
-            quat_rotate_vec3(cv_rot, (Vec3){ ax_len, 0.0f, 0.0f }),
-            quat_rotate_vec3(cv_rot, (Vec3){ 0.0f, ax_len, 0.0f }),
-            quat_rotate_vec3(cv_rot, (Vec3){ 0.0f, 0.0f, ax_len })
-        };
-        for (int a = 0; a < 3; a++) {
-            Vec3 tip = { wps[sel].x + dirs[a].x, wps[sel].y + dirs[a].y, wps[sel].z + dirs[a].z };
-            float tx = 0.0f, ty = 0.0f;
-            if (cb_w2s_norm(cam, pw, ph, tip, &tx, &ty)) {
-                buf[18 + a * 2 + 0] = tx;
-                buf[18 + a * 2 + 1] = ty;
-            } else {
-                buf[18 + a * 2 + 0] = buf[sel * 3 + 1];
-                buf[18 + a * 2 + 1] = buf[sel * 3 + 2];
-            }
-        }
-    }
-    buf[24] = (float)ms;
-    buf[25] = (float)sel;
-    buf[26] = 1.0f;
-    pthread_mutex_lock(&g_skin_lock);
-    for (int i = 0; i < 32; i++) g_tuner_anchors[i] = buf[i];
-    pthread_mutex_unlock(&g_skin_lock);
-}
-
-/* Replicates PC CrewBoom CharacterPatches.InlineSkatesTransformPatch 1:1:
-   If the character defines skateOffsetL and skateOffsetR, copy their local transform to skateL/R.
-   When the user adjusts per-skin 3D tuner sliders or character scale, apply deltas cleanly in character space. */
-__attribute__((unused)) static void apply_cb_inline_skate_offsets(void) {
-    if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
-    if (!g_f_pl_move_style || !s_field_get) return;
-    int32_t ms = -1;
-    s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
-    if (ms != 3 /* MoveStyle.INLINE */) return;
-    if (!is_unity_obj_alive(g_cb_skate_l_go) || !is_unity_obj_alive(g_cb_skate_r_go)) {
-        cb_cache_inline_skate_offsets(g_cb_new_cv);
-    }
-    void* sl_tf = cb_get_go_tf(g_cb_skate_l_go);
-    void* sr_tf = cb_get_go_tf(g_cb_skate_r_go);
-    SkinTunerCfg cfg;
-    pthread_mutex_lock(&g_skin_lock);
-    cfg = g_skin_tuner;
-    pthread_mutex_unlock(&g_skin_lock);
-    float inv_rs = (cfg.scale[0] > 0.05f) ? (1.0f / cfg.scale[0]) : 1.0f;
-    int need_comp_any = (fabsf(inv_rs - 1.0f) > 0.001f);
-    int skate_active = (cfg.active[3] || cfg.active[4]);
-    int has_prefab_off = (is_unity_obj_alive(g_cb_skate_off_l_tf) && is_unity_obj_alive(g_cb_skate_off_r_tf));
-    if ((has_prefab_off || skate_active || need_comp_any || g_cb_tuner_skate_applied) &&
-        is_unity_obj_alive(sl_tf) && is_unity_obj_alive(sr_tf)) {
-        void* offs[2] = { g_cb_skate_off_l_tf, g_cb_skate_off_r_tf };
-        void* dsts[2] = { sl_tf, sr_tf };
-        void* model_tf = is_unity_obj_alive(g_custom_prefab_go) ? cb_get_go_tf(g_custom_prefab_go) : NULL;
-        Quat cv_rot = cb_get_cv_world_rot();
-        for (int i = 0; i < 2; i++) {
-            int slot = 3 + i;
-            int child_of_model = (is_unity_obj_alive(model_tf) && is_tf_descendant_of(dsts[i], model_tf));
-            int comp = (child_of_model && need_comp_any);
-            Vec3 lp = {0.0f, 0.0f, 0.0f}, ls = {1.0f, 1.0f, 1.0f};
-            Quat lr = {0.0f, 0.0f, 0.0f, 1.0f};
-            int have_lp = 0, have_lr = 0, have_ls = 0;
-            if (has_prefab_off) {
-                have_lp = tf_get_vec3(g_m_tf_get_lpos, offs[i], &lp);
-                have_lr = tf_get_quat(g_m_tf_get_lrot, offs[i], &lr);
-                have_ls = tf_get_vec3(g_m_tf_get_lscale, offs[i], &ls);
-            } else {
-                if (!g_cb_base_skate_ok[i]) {
-                    if (tf_get_vec3(g_m_tf_get_lpos, dsts[i], &g_cb_base_skate_lpos[i]) &&
-                        tf_get_quat(g_m_tf_get_lrot, dsts[i], &g_cb_base_skate_lrot[i]) &&
-                        tf_get_vec3(g_m_tf_get_lscale, dsts[i], &g_cb_base_skate_lscale[i])) {
-                        g_cb_base_skate_ok[i] = 1;
-                    }
-                }
-                if (g_cb_base_skate_ok[i]) {
-                    lp = g_cb_base_skate_lpos[i];
-                    lr = g_cb_base_skate_lrot[i];
-                    ls = g_cb_base_skate_lscale[i];
-                    have_lp = have_lr = have_ls = 1;
-                }
-            }
-            if (cfg.active[slot] && have_lr && (fabsf(cfg.rot[slot][0]) > 0.05f || fabsf(cfg.rot[slot][1]) > 0.05f || fabsf(cfg.rot[slot][2]) > 0.05f)) {
-                lr = quat_normalize(quat_mul(lr, cb_euler_xyz_quat(cfg.rot[slot][0], cfg.rot[slot][1], cfg.rot[slot][2])));
-            }
-            if (have_ls) {
-                float sc_mul = (cfg.active[slot] ? cfg.scale[slot] : 1.0f) * (comp ? inv_rs : 1.0f);
-                ls.x *= sc_mul; ls.y *= sc_mul; ls.z *= sc_mul;
-            }
-            if (have_lp && g_m_tf_set_lpos) { void* a[1] = { &lp }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lpos, dsts[i], a, &e); }
-            if (have_lr && g_m_tf_set_lrot) { void* a[1] = { &lr }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lrot, dsts[i], a, &e); }
-            if (have_ls && g_m_tf_set_lscale) { void* a[1] = { &ls }; void* e = NULL; s_runtime_invoke(g_m_tf_set_lscale, dsts[i], a, &e); }
-            if (cfg.active[slot] && (fabsf(cfg.pos[slot][0]) > 0.0005f || fabsf(cfg.pos[slot][1]) > 0.0005f || fabsf(cfg.pos[slot][2]) > 0.0005f) &&
-                g_m_tf_get_pos && g_m_tf_set_pos) {
-                Vec3 wp;
-                if (tf_get_vec3(g_m_tf_get_pos, dsts[i], &wp)) {
-                    Vec3 wd = quat_rotate_vec3(cv_rot, (Vec3){ cfg.pos[slot][0], cfg.pos[slot][1], cfg.pos[slot][2] });
-                    Vec3 np = { wp.x + wd.x, wp.y + wd.y, wp.z + wd.z };
-                    void* a[1] = { &np }; void* e = NULL; s_runtime_invoke(g_m_tf_set_pos, dsts[i], a, &e);
-                }
-            }
-        }
-        g_cb_tuner_skate_applied = (skate_active || need_comp_any) ? 1 : 0;
-        if (has_prefab_off && !g_cb_skate_off_logged) {
-            g_cb_skate_off_logged = 1;
-            diag_log("CB_SWAP", "inline skateOffset L/R applied");
-        }
-    }
-    log_cb_skate_diag_once(sl_tf, sr_tf);
-}
+/* Legacy 3D tuner helper functions removed in CrewBoom Phase 3 */
 
 static void cb_clear_swap_handles(void) {
     if (s_gchandle_free && g_cb_orig_cv_gc) { s_gchandle_free(g_cb_orig_cv_gc); g_cb_orig_cv_gc = 0; }
@@ -7084,20 +6660,7 @@ static void cb_clear_swap_handles(void) {
     g_cb_spec_skate_diag_logged = 0;
     g_cb_spec_skate_tried = 0;
     g_cb_spec_skate_fix_logged = 0;
-    g_cb_last_root_gen = 0u;
-    g_cb_base_model_ok = 0;
-    g_cb_tuner_root_applied = 0;
-    g_cb_base_skate_ok[0] = 0;
-    g_cb_base_skate_ok[1] = 0;
-    g_cb_tuner_skate_applied = 0;
-    g_cb_props_cached = 0;
-    g_cb_brd_tfs[0] = NULL; g_cb_brd_tfs[1] = NULL;
-    g_cb_brd_base_ok[0] = 0; g_cb_brd_base_ok[1] = 0;
-    g_cb_brd_applied[0] = 0; g_cb_brd_applied[1] = 0;
-    g_cb_bmx_cnt = 0;
-    for (int bi = 0; bi < 7; bi++) { g_cb_bmx_tfs[bi] = NULL; g_cb_bmx_base_ok[bi] = 0; g_cb_bmx_applied[bi] = 0; }
-    g_cb_jp_base_ok = 0; g_cb_jp_applied = 0;
-    for (int ai = 0; ai < 32; ai++) g_tuner_anchors[ai] = 0.0f;
+
     g_cb_jp_move_tf = NULL;
     g_cb_jp_back_tf = NULL;
     g_cb_jp_is_fallback = 0;
@@ -7771,7 +7334,8 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     {
         CbCharDesc cd;
         memset(&cd, 0, sizeof(cd));
-        cd.name = (man && man->valid && man->graf_title[0]) ? man->graf_title : "Custom";
+        const CbCharacter* existing_cb = cb_db_get_by_path(g_applied_skin_path);
+        cd.name = (existing_cb && existing_cb->name[0]) ? NULL : ((man && man->valid && man->graf_title[0]) ? man->graf_title : "Custom");
         cd.bundle_path = g_applied_skin_path[0] ? g_applied_skin_path : "custom.bundle";
         cd.prefab_name = (man && man->valid) ? man->primary_prefab : "";
         cd.graffiti_title = (man && man->valid) ? man->graf_title : "";
@@ -8415,33 +7979,60 @@ static void cb_restore_media(void) {
 }
 
 static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
-    if (!man || !man->has_graf || !is_unity_obj_alive(ab) || !is_unity_obj_alive(pl)) return 1;
-    if (!g_f_pl_char || !s_field_get || !g_m_gai_find_char || !g_f_ga_mat || !g_m_mat_set_tex || !s_string_new) return 1;
+    if (!man || !man->has_graf) return 1;
+    if (!is_unity_obj_alive(ab) || !is_unity_obj_alive(pl)) {
+        diag_log("CB_GRAF_SKIP", "dead obj ab=%d pl=%d", is_unity_obj_alive(ab), is_unity_obj_alive(pl));
+        return 1;
+    }
+    if (!g_f_pl_char || !s_field_get || !g_m_gai_find_char || !g_f_ga_mat || !g_m_mat_set_tex || !s_string_new) {
+        diag_log("CB_GRAF_SKIP", "missing syms plc=%p fg=%p find=%p mat=%p st=%p sn=%p",
+                 g_f_pl_char, s_field_get, g_m_gai_find_char, g_f_ga_mat, g_m_mat_set_tex, s_string_new);
+        return 1;
+    }
     int32_t ch = -1;
     s_field_get(pl, g_f_pl_char, &ch);
-    if (ch < 0 || ch >= MAX_BOUND_CHARS) return 1;
+    if (ch < 0 || ch >= MAX_BOUND_CHARS) {
+        diag_log("CB_GRAF_SKIP", "ch=%d out of range [0..%d)", (int)ch, MAX_BOUND_CHARS);
+        return 1;
+    }
 
-    /* [PATCH:cb-graf-enh] */
-    void* gai = find_first_unity_obj_of_type(g_t_graf_art_info);
+    const char* gai_src = "hook";
+    void* gai = cb_hooks_get_cached_gai();
+    if (!is_unity_obj_alive(gai)) {
+        gai_src = "find_gai";
+        gai = find_first_unity_obj_of_type(g_t_graf_art_info);
+    }
     if (!is_unity_obj_alive(gai) && g_t_graf_loader && g_f_gl_info) {
+        gai_src = "loader";
         void* gl = find_first_unity_obj_of_type(g_t_graf_loader);
         if (is_unity_obj_alive(gl)) gai = cb_get_ref_field(gl, g_f_gl_info);
     }
-    if (!is_unity_obj_alive(gai)) return 0;
+    if (!is_unity_obj_alive(gai) && g_t_graf_game && g_f_gg_gai) {
+        gai_src = "graf_game";
+        void* gg = find_first_unity_obj_of_type(g_t_graf_game);
+        if (is_unity_obj_alive(gg)) gai = cb_get_ref_field(gg, g_f_gg_gai);
+    }
+    if (!is_unity_obj_alive(gai)) {
+        diag_log("CB_GRAF_SKIP", "gai=NULL (t_gai=%p t_gl=%p t_gg=%p ch=%d) will retry",
+                 g_t_graf_art_info, g_t_graf_loader, g_t_graf_game, (int)ch);
+        return 0;
+    }
 
-    void* fa[1] = { &ch };
+    int32_t qch = (ch > cb_db_characters_max()) ? 3 : ch;
+    void* fa[1] = { &qch };
     void* exc = NULL;
     void* art = s_runtime_invoke(g_m_gai_find_char, gai, fa, &exc);
     if (exc || !art || (uintptr_t)art < 0x10000u) {
-        diag_log("CB_GRAF", "char=%d gai=%p art=NULL exc=%p", (int)ch, gai, exc);
+        diag_log("CB_GRAF", "char=%d qch=%d src=%s gai=%p art=NULL exc=%p", (int)ch, (int)qch, gai_src, gai, exc);
         return 1;
     }
     void* mat = cb_get_ref_field(art, g_f_ga_mat);
     if (!is_unity_obj_alive(mat)) {
-        diag_log("CB_GRAF", "char=%d art=%p mat=NULL", (int)ch, art);
+        diag_log("CB_GRAF", "char=%d src=%s art=%p mat=NULL", (int)ch, gai_src, art);
         return 1;
     }
 
+    const char* tex_src = "none";
     void* custom_tex = NULL;
     if (man->graf_tex_asset[0] && g_m_ab_load_asset && g_t_tex2d) {
         void* ks = s_string_new(man->graf_tex_asset);
@@ -8449,7 +8040,8 @@ static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
             void* la[2] = { ks, g_t_tex2d };
             void* e2 = NULL;
             void* t = s_runtime_invoke(g_m_ab_load_asset, ab, la, &e2);
-            if (!e2 && is_unity_obj_alive(t)) custom_tex = t;
+            if (!e2 && is_unity_obj_alive(t)) { custom_tex = t; tex_src = "tex2d"; }
+            else diag_log("CB_GRAF_SKIP", "tex2d load failed asset='%s' t=%p exc=%p", man->graf_tex_asset, t, e2);
         }
     }
     if (!custom_tex && man->graf_asset[0] && g_m_ab_load_asset && g_t_material && g_m_mat_get_tex) {
@@ -8468,7 +8060,9 @@ static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
                 if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_AlbedoMap");
                 if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_Diffuse");
                 if (!is_unity_obj_alive(t)) t = get_mat_tex_by_name(cm, "_Tex");
-                if (is_unity_obj_alive(t)) custom_tex = t;
+                if (is_unity_obj_alive(t)) { custom_tex = t; tex_src = "mat"; }
+            } else {
+                diag_log("CB_GRAF_SKIP", "mat load failed asset='%s' cm=%p exc=%p", man->graf_asset, cm, e2);
             }
         }
     }
@@ -8529,8 +8123,8 @@ static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
         if (as) s_field_set(art, g_f_ga_artist, as);
     }
     cb_db_set_graffiti_obj((int32_t)ch, art);
-    diag_log("CB_GRAF", "char=%d tex_ok=%d tex='%s' mat='%s' title='%s' artist='%s'",
-             (int)ch, tex_ok, man->graf_tex_asset, man->graf_asset, man->graf_title, man->graf_artist);
+    diag_log("CB_GRAF", "char=%d src=%s tex_src=%s tex_ok=%d tex='%s' mat='%s' title='%s' artist='%s'",
+             (int)ch, gai_src, tex_src, tex_ok, man->graf_tex_asset, man->graf_asset, man->graf_title, man->graf_artist);
     return 1;
 }
 
@@ -8729,9 +8323,10 @@ static void tick_cb_media_retry(void* pl) {
         g_cb_media_pending_voice = 0;
         return;
     }
-    if (++g_cb_media_retry_frames < 60) return;
+    if (++g_cb_media_retry_frames < 20) return;
     g_cb_media_retry_frames = 0;
-    if (++g_cb_media_retry_tries > 10) {
+    if (++g_cb_media_retry_tries > 30) {
+        diag_log("CB_GRAF_RETRY", "gave up after 30 retries (graf=%d voice=%d)", g_cb_media_pending_graf, g_cb_media_pending_voice);
         g_cb_media_pending_graf = 0;
         g_cb_media_pending_voice = 0;
         return;
@@ -8743,7 +8338,7 @@ static void tick_cb_media_retry(void* pl) {
 }
 static void clear_custom_skin_on_player(void) {
     g_applied_skin_path[0] = '\0';
-    cb_db_clear_all();
+    cb_db_clear_runtime_objs();
     cb_restore_media();
     g_active_manifest_valid = 0;
     if (g_has_orig_cv_blink && g_f_cv_can_blink && s_field_set && is_unity_obj_alive(g_orig_blink_cv)) {
@@ -10462,12 +10057,17 @@ static int ensure_ready(void) {
     install_mouse_hooks(asms, count);
     resolve_mod_syms(asms, count);
     install_late_update_hook(asms, count);
-    if (g_asm_csharp_img && g_mod_syms_resolved) {
+    static int s_cb_hooks_init_done = 0;
+    if (!s_cb_hooks_init_done && g_asm_csharp_img && g_mod_syms_resolved) {
+        s_cb_hooks_init_done = 1;
         CbHookEnv henv;
         memset(&henv, 0, sizeof(henv));
         henv.csharp_img = g_asm_csharp_img;
         henv.class_from_name = s_class_from_name;
         henv.class_get_method = s_class_get_method;
+        henv.class_get_methods = s_class_get_methods;
+        henv.method_get_name = s_method_get_name;
+        henv.method_get_param_count = s_method_get_param_count;
         henv.class_get_field = s_class_get_field;
         henv.field_get = s_field_get;
         henv.field_set = s_field_set;
@@ -10499,7 +10099,7 @@ static int ensure_ready(void) {
         henv.f_cv_msp = g_f_cv_move_style_props;
         henv.f_pl_char = g_f_pl_char;
         int cb_hc = cb_hooks_install(&henv);
-        diag_log("CB_BUILD", "phase=2 hooks=%d", cb_hc);
+        diag_log("CB_BUILD", "phase=3 hooks=%d/%d", cb_hc, cb_hooks_total_count());
     }
     resolve_music_syms(asms, count);
     return 1;
@@ -11142,4 +10742,93 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeDumpRingBuffer(
         close(fd);
     }
     (*env)->ReleaseStringUTFChars(env, outPath, cp);
+}
+
+JNIEXPORT void JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeClearCbCharacters(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    cb_db_clear_all();
+}
+
+JNIEXPORT jint JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeRegisterCbCharacter(
+        JNIEnv* env, jclass cls,
+        jstring path, jstring name, jstring prefab,
+        jstring grafTitle, jstring grafArtist,
+        jint boundVanilla, jint canBlink, jint fsAnim, jint bnAnim, jint moveStyle,
+        jint hasGraf, jint hasVoices, jint outfitCount, jstring outfitNamesJoined) {
+    (void)cls;
+    if (!path) return -1;
+    const char* cp = (*env)->GetStringUTFChars(env, path, NULL);
+    const char* cn = name ? (*env)->GetStringUTFChars(env, name, NULL) : NULL;
+    const char* cpf = prefab ? (*env)->GetStringUTFChars(env, prefab, NULL) : NULL;
+    const char* cgt = grafTitle ? (*env)->GetStringUTFChars(env, grafTitle, NULL) : NULL;
+    const char* cga = grafArtist ? (*env)->GetStringUTFChars(env, grafArtist, NULL) : NULL;
+    const char* con = outfitNamesJoined ? (*env)->GetStringUTFChars(env, outfitNamesJoined, NULL) : NULL;
+    int32_t out_id = -1;
+    char obuf[CB_MAX_OUTFITS][64];
+    memset(obuf, 0, sizeof(obuf));
+    if (con && con[0]) {
+        int oi = 0, ci = 0;
+        for (const char* q = con; *q && oi < CB_MAX_OUTFITS; q++) {
+            if (*q == '|') { obuf[oi][ci] = '\0'; oi++; ci = 0; }
+            else if (ci < 63) { obuf[oi][ci++] = *q; }
+        }
+    }
+    if (cp && cp[0]) {
+        CbCharDesc cd;
+        memset(&cd, 0, sizeof(cd));
+        cd.bundle_path = cp;
+        cd.name = (cn && cn[0]) ? cn : "Custom";
+        cd.prefab_name = (cpf && cpf[0]) ? cpf : "";
+        cd.graffiti_title = (cgt && cgt[0]) ? cgt : "";
+        cd.graffiti_artist = (cga && cga[0]) ? cga : "";
+        for (int i = 0; i < CB_MAX_OUTFITS; i++) {
+            if (obuf[i][0]) cd.outfit_names[i] = obuf[i];
+        }
+        cd.bound_vanilla = (int32_t)boundVanilla;
+        cd.can_blink = canBlink ? 1 : 0;
+        cd.freestyle_anim = (int32_t)fsAnim;
+        cd.bounce_anim = (int32_t)bnAnim;
+        cd.move_style = (int32_t)moveStyle;
+        cd.cypher_enabled = 1;
+        cd.has_graffiti = hasGraf ? 1 : 0;
+        cd.has_voices = hasVoices ? 1 : 0;
+        cd.outfit_count = (int32_t)outfitCount;
+        CbCharacter* reg = cb_db_register(&cd);
+        if (reg) out_id = reg->char_id;
+    }
+    if (cp) (*env)->ReleaseStringUTFChars(env, path, cp);
+    if (cn) (*env)->ReleaseStringUTFChars(env, name, cn);
+    if (cpf) (*env)->ReleaseStringUTFChars(env, prefab, cpf);
+    if (cgt) (*env)->ReleaseStringUTFChars(env, grafTitle, cgt);
+    if (cga) (*env)->ReleaseStringUTFChars(env, grafArtist, cga);
+    if (con) (*env)->ReleaseStringUTFChars(env, outfitNamesJoined, con);
+    return (jint)out_id;
+}
+
+JNIEXPORT jint JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetCbCharCount(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    return (jint)cb_db_count();
+}
+
+JNIEXPORT jint JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetCbCharSlotId(JNIEnv* env, jclass cls, jstring path) {
+    (void)cls;
+    if (!path) return -1;
+    const char* cp = (*env)->GetStringUTFChars(env, path, NULL);
+    int32_t id = -1;
+    if (cp && cp[0]) {
+        const CbCharacter* c = cb_db_get_by_path(cp);
+        if (c) id = c->char_id;
+    }
+    if (cp) (*env)->ReleaseStringUTFChars(env, path, cp);
+    return (jint)id;
+}
+
+JNIEXPORT jint JNICALL
+Java_red_cyberhead_brc_BrcTouchActivity_nativeGetCbHooksCount(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    return (jint)cb_hooks_installed_count();
 }
