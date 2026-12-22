@@ -72,6 +72,8 @@ typedef void (*fn_osm_activate)(void*, const void*);
 typedef void (*fn_osm_btn_ev)(void*, void*, int32_t, const void*);
 
 static fn_cv_init g_orig_cv_init = NULL;
+typedef void* (*fn_cc_get_visual)(int32_t, const void*);
+static fn_cc_get_visual g_orig_cc_get_visual = NULL;
 static fn_cv_set_skates g_orig_cv_set_skates = NULL;
 static fn_cv_anim_static g_orig_cv_freestyle = NULL, g_orig_cv_bounce = NULL;
 static fn_cl_get_fbx g_orig_cl_get_fbx = NULL;
@@ -209,6 +211,15 @@ static void tmp_set_text_str(void* tmp_obj, const char* txt) {
     void* a[1] = { s };
     void* e = NULL;
     g_env.runtime_invoke(g_m_tmp_set_text, tmp_obj, a, &e);
+}
+
+/* ---------- 0. CharacterConstructor::GetCharacterVisual ---------- */
+static void* hook_cc_get_visual(int32_t ch, const void* mi) {
+    if (ch > cb_db_characters_max()) {
+        if (g_env.log_fn) g_env.log_fn("CB_CC", "GetCharacterVisual ch=%d -> fallback 3", ch);
+        ch = 3;
+    }
+    return g_orig_cc_get_visual ? g_orig_cc_get_visual(ch, mi) : NULL;
 }
 
 /* ---------- 1. CharacterVisual::Init ---------- */
@@ -835,6 +846,12 @@ int cb_hooks_install(const CbHookEnv* env) {
         try_hook(k_cv, "CharacterVisual", "SetInlineSkatesPropsMode", 1, (void*)hook_cv_set_skates, (void**)&g_orig_cv_set_skates, 0);
         try_hook(k_cv, "CharacterVisual", "GetCharacterFreestyleAnim", 1, (void*)hook_cv_freestyle, (void**)&g_orig_cv_freestyle, 1);
         try_hook(k_cv, "CharacterVisual", "GetCharacterBounceAnim", 1, (void*)hook_cv_bounce, (void**)&g_orig_cv_bounce, 1);
+    }
+
+    /* 4b: CharacterConstructor::GetCharacterVisual */
+    void* k_cc = g_env.class_from_name(g_env.csharp_img, "Reptile", "CharacterConstructor");
+    if (k_cc) {
+        try_hook(k_cc, "CharacterConstructor", "GetCharacterVisual", 1, (void*)hook_cc_get_visual, (void**)&g_orig_cc_get_visual, 1);
     }
 
     /* 5: CharacterLoader */
