@@ -21,6 +21,7 @@
 #include <math.h>
 #include "cbb_convert.h"
 /* [PATCH:cb-inline-hooks-v2] */
+/* [PATCH:cb-phase2] */
 #include "hook_arm64.h"
 #include "cb_database.h"
 #include "cb_hooks.h"
@@ -925,8 +926,8 @@ static int g_cb_bmx_base_ok[7] = { 0, 0, 0, 0, 0, 0, 0 };
 static int g_cb_bmx_applied[7] = { 0, 0, 0, 0, 0, 0, 0 };
 static int g_cb_jp_base_ok = 0;
 static int g_cb_jp_applied = 0;
-static int g_tuner_gizmo_enabled = 0;
-static int g_tuner_gizmo_sel = 0;
+__attribute__((unused)) static int g_tuner_gizmo_enabled = 0;
+__attribute__((unused)) static int g_tuner_gizmo_sel = 0;
 static float g_tuner_anchors[32] = { 0 };
 #define MAX_CB_OWN_RENDS 128
 static void* g_cb_own_rends[MAX_CB_OWN_RENDS];
@@ -6970,7 +6971,7 @@ __attribute__((unused)) static void update_cb_tuner_gizmo_anchors(void) {
 /* Replicates PC CrewBoom CharacterPatches.InlineSkatesTransformPatch 1:1:
    If the character defines skateOffsetL and skateOffsetR, copy their local transform to skateL/R.
    When the user adjusts per-skin 3D tuner sliders or character scale, apply deltas cleanly in character space. */
-static void apply_cb_inline_skate_offsets(void) {
+__attribute__((unused)) static void apply_cb_inline_skate_offsets(void) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
     if (!g_f_pl_move_style || !s_field_get) return;
     int32_t ms = -1;
@@ -7783,6 +7784,11 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
         cd.cypher_enabled = 1;
         cd.has_graffiti = (man && man->valid) ? man->has_graf : 0;
         cd.has_voices = (man && man->valid) ? man->has_voices : 0;
+        if (man && man->valid) {
+            for (int oi = 0; oi < CB_MAX_OUTFITS && oi < SM_MAX_OUTFITS; oi++) {
+                if (man->outfits[oi].name[0]) cd.outfit_names[oi] = man->outfits[oi].name;
+            }
+        }
         CbCharacter* reg = cb_db_register(&cd);
         if (reg) {
             reg->loaded = 1;
@@ -8417,7 +8423,7 @@ static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
 
     /* [PATCH:cb-graf-enh] */
     void* gai = find_first_unity_obj_of_type(g_t_graf_art_info);
-    if (!is_unity_obj_alive(gai) && is_unity_obj_alive(g_t_graf_loader) && g_f_gl_info) {
+    if (!is_unity_obj_alive(gai) && g_t_graf_loader && g_f_gl_info) {
         void* gl = find_first_unity_obj_of_type(g_t_graf_loader);
         if (is_unity_obj_alive(gl)) gai = cb_get_ref_field(gl, g_f_gl_info);
     }
@@ -8522,6 +8528,7 @@ static int cb_try_apply_graffiti(void* pl, void* ab, const SkinManifest* man) {
         void* as = s_string_new(man->graf_artist);
         if (as) s_field_set(art, g_f_ga_artist, as);
     }
+    cb_db_set_graffiti_obj((int32_t)ch, art);
     diag_log("CB_GRAF", "char=%d tex_ok=%d tex='%s' mat='%s' title='%s' artist='%s'",
              (int)ch, tex_ok, man->graf_tex_asset, man->graf_asset, man->graf_title, man->graf_artist);
     return 1;
@@ -8694,6 +8701,7 @@ static int cb_try_apply_voices(void* pl, void* ab, const SkinManifest* man) {
         diag_log("CB_VOICE", "char=%d col_id=%d slots=0 clips=0 miss=%d clen=%d ids=[%s]",
                  (int)ch, (int)col_id, clips_miss, (int)clen, ids_buf);
     } else {
+        cb_db_set_sfx_col((int32_t)ch, col_id, sfx_col);
         diag_log("CB_VOICE", "char=%d col_id=%d slots=%d clips=%d miss=%d",
                  (int)ch, (int)col_id, slots_patched, clips_total, clips_miss);
     }
@@ -10479,14 +10487,19 @@ static int ensure_ready(void) {
         henv.m_tf_set_lscale = g_m_tf_set_lscale;
         henv.m_tf_child_cnt = g_m_tf_child_cnt;
         henv.m_tf_get_child = g_m_tf_get_child;
+        henv.m_tf_get_fwd = g_m_tf_get_fwd;
         henv.m_go_get_tf = g_m_go_get_tf;
+        henv.m_comp_get_go = g_m_comp_get_go;
+        henv.m_comp_get_tf = g_m_comp_get_tf;
         henv.m_uobj_get_name = g_m_uobj_get_name;
+        henv.m_uobj_destroy1 = g_m_uobj_destroy1;
         henv.f_cv_can_blink = g_f_cv_can_blink;
         henv.f_cv_footl = g_f_cv_footl;
         henv.f_cv_footr = g_f_cv_footr;
         henv.f_cv_msp = g_f_cv_move_style_props;
         henv.f_pl_char = g_f_pl_char;
-        (void)cb_hooks_install(&henv);
+        int cb_hc = cb_hooks_install(&henv);
+        diag_log("CB_BUILD", "phase=2 hooks=%d", cb_hc);
     }
     resolve_music_syms(asms, count);
     return 1;
@@ -10760,114 +10773,7 @@ Java_red_cyberhead_brc_BrcTouchActivity_nativeSetBoostVfxConfig(
     diag_log("BOOST_VFX", "cfg hide_all=%d hide_burst=%d offY=%.2f offZ=%.2f", hide_all, hide_burst, cy, cz);
 }
 
-static float clamp_tuner_f(float v, float lo, float hi, float def_v) {
-    if (!isfinite(v)) return def_v;
-    if (v < lo) return lo;
-    if (v > hi) return hi;
-    return v;
-}
-
-static int cb_tuner_slot_is_active(const SkinTunerCfg* c, int i) {
-    return (fabsf(c->pos[i][0]) > 0.0005f || fabsf(c->pos[i][1]) > 0.0005f || fabsf(c->pos[i][2]) > 0.0005f ||
-            fabsf(c->rot[i][0]) > 0.05f || fabsf(c->rot[i][1]) > 0.05f || fabsf(c->rot[i][2]) > 0.05f ||
-            fabsf(c->scale[i] - 1.0f) > 0.001f) ? 1 : 0;
-}
-
-JNIEXPORT void JNICALL
-Java_red_cyberhead_brc_BrcTouchActivity_nativeSetSkinTunerAll(
-        JNIEnv* env, jclass cls, jfloatArray vals) {
-    (void)cls;
-    if (!vals) return;
-    jsize len = (*env)->GetArrayLength(env, vals);
-    if (len < TUNER_OBJ_COUNT * 7) return;
-    jfloat* buf = (*env)->GetFloatArrayElements(env, vals, NULL);
-    if (!buf) return;
-    SkinTunerCfg c;
-    for (int i = 0; i < TUNER_OBJ_COUNT; i++) {
-        float* f = &buf[i * 7];
-        float lim_p = (i == 0 || i == 2) ? 1.50f : 0.80f;
-        c.pos[i][0] = clamp_tuner_f(f[0], -lim_p, lim_p, 0.0f);
-        c.pos[i][1] = clamp_tuner_f(f[1], -lim_p, lim_p, 0.0f);
-        c.pos[i][2] = clamp_tuner_f(f[2], -lim_p, lim_p, 0.0f);
-        c.rot[i][0] = clamp_tuner_f(f[3], -180.0f, 180.0f, 0.0f);
-        c.rot[i][1] = clamp_tuner_f(f[4], -180.0f, 180.0f, 0.0f);
-        c.rot[i][2] = clamp_tuner_f(f[5], -180.0f, 180.0f, 0.0f);
-        c.scale[i] = clamp_tuner_f(f[6], 0.35f, 2.50f, 1.0f);
-        c.active[i] = (uint8_t)cb_tuner_slot_is_active(&c, i);
-    }
-    (*env)->ReleaseFloatArrayElements(env, vals, buf, JNI_ABORT);
-    pthread_mutex_lock(&g_skin_lock);
-    g_skin_tuner = c;
-    g_tuner_gen++;
-    if (g_tuner_gen == 0u) g_tuner_gen = 1u;
-    pthread_mutex_unlock(&g_skin_lock);
-}
-
-JNIEXPORT void JNICALL
-Java_red_cyberhead_brc_BrcTouchActivity_nativeSetSkinTunerConfig(
-        JNIEnv* env, jclass cls,
-        jfloat rootY, jfloat rootZ, jfloat rootScale, jfloat rootYaw,
-        jfloat lpx, jfloat lpy, jfloat lpz, jfloat lrx, jfloat lry, jfloat lrz, jfloat lsc,
-        jfloat rpx, jfloat rpy, jfloat rpz, jfloat rrx, jfloat rry, jfloat rrz, jfloat rsc) {
-    (void)env; (void)cls;
-    pthread_mutex_lock(&g_skin_lock);
-    SkinTunerCfg c = g_skin_tuner;
-    c.pos[0][1] = clamp_tuner_f((float)rootY, -1.50f, 1.50f, 0.0f);
-    c.pos[0][2] = clamp_tuner_f((float)rootZ, -1.50f, 1.50f, 0.0f);
-    c.rot[0][1] = clamp_tuner_f((float)rootYaw, -180.0f, 180.0f, 0.0f);
-    c.scale[0] = clamp_tuner_f((float)rootScale, 0.35f, 2.50f, 1.0f);
-    c.active[0] = (uint8_t)cb_tuner_slot_is_active(&c, 0);
-    c.pos[3][0] = clamp_tuner_f((float)lpx, -0.80f, 0.80f, 0.0f);
-    c.pos[3][1] = clamp_tuner_f((float)lpy, -0.80f, 0.80f, 0.0f);
-    c.pos[3][2] = clamp_tuner_f((float)lpz, -0.80f, 0.80f, 0.0f);
-    c.rot[3][0] = clamp_tuner_f((float)lrx, -180.0f, 180.0f, 0.0f);
-    c.rot[3][1] = clamp_tuner_f((float)lry, -180.0f, 180.0f, 0.0f);
-    c.rot[3][2] = clamp_tuner_f((float)lrz, -180.0f, 180.0f, 0.0f);
-    c.scale[3] = clamp_tuner_f((float)lsc, 0.35f, 2.50f, 1.0f);
-    c.active[3] = (uint8_t)cb_tuner_slot_is_active(&c, 3);
-    c.pos[4][0] = clamp_tuner_f((float)rpx, -0.80f, 0.80f, 0.0f);
-    c.pos[4][1] = clamp_tuner_f((float)rpy, -0.80f, 0.80f, 0.0f);
-    c.pos[4][2] = clamp_tuner_f((float)rpz, -0.80f, 0.80f, 0.0f);
-    c.rot[4][0] = clamp_tuner_f((float)rrx, -180.0f, 180.0f, 0.0f);
-    c.rot[4][1] = clamp_tuner_f((float)rry, -180.0f, 180.0f, 0.0f);
-    c.rot[4][2] = clamp_tuner_f((float)rrz, -180.0f, 180.0f, 0.0f);
-    c.scale[4] = clamp_tuner_f((float)rsc, 0.35f, 2.50f, 1.0f);
-    c.active[4] = (uint8_t)cb_tuner_slot_is_active(&c, 4);
-    g_skin_tuner = c;
-    g_tuner_gen++;
-    if (g_tuner_gen == 0u) g_tuner_gen = 1u;
-    pthread_mutex_unlock(&g_skin_lock);
-}
-
-JNIEXPORT void JNICALL
-Java_red_cyberhead_brc_BrcTouchActivity_nativeSetTunerGizmoActive(
-        JNIEnv* env, jclass cls, jboolean active, jint selectedObj) {
-    (void)env; (void)cls;
-    int sel = (int)selectedObj;
-    if (sel < 0 || sel >= TUNER_OBJ_COUNT) sel = 0;
-    __atomic_store_n(&g_tuner_gizmo_sel, sel, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_tuner_gizmo_enabled, active ? 1 : 0, __ATOMIC_RELAXED);
-}
-
-JNIEXPORT jboolean JNICALL
-Java_red_cyberhead_brc_BrcTouchActivity_nativeGetTunerAnchors(
-        JNIEnv* env, jclass cls, jfloatArray outArr) {
-    (void)cls;
-    if (!outArr) return JNI_FALSE;
-    jsize len = (*env)->GetArrayLength(env, outArr);
-    if (len < 27) return JNI_FALSE;
-    jfloat* dst = (*env)->GetFloatArrayElements(env, outArr, NULL);
-    if (!dst) return JNI_FALSE;
-    int valid = 0;
-    pthread_mutex_lock(&g_skin_lock);
-    if (g_tuner_anchors[26] > 0.5f) {
-        for (int i = 0; i < 27; i++) dst[i] = g_tuner_anchors[i];
-        valid = 1;
-    }
-    pthread_mutex_unlock(&g_skin_lock);
-    (*env)->ReleaseFloatArrayElements(env, outArr, dst, 0);
-    return valid ? JNI_TRUE : JNI_FALSE;
-}
+/* 3D tuner JNI removed in Phase 2 (pure CrewBoom port) */
 
 JNIEXPORT void JNICALL
 Java_red_cyberhead_brc_BrcTouchActivity_nativeClearSkin(JNIEnv* env, jclass cls) {

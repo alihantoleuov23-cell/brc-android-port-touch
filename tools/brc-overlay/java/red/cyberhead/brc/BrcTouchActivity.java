@@ -1,4 +1,5 @@
 package red.cyberhead.brc;
+/* [PATCH:cb-phase2-no-tuner] */
 
 import android.content.DialogInterface;
 import android.content.ClipData;
@@ -149,13 +150,6 @@ public class BrcTouchActivity extends UnityPlayerActivity {
     private static native String nativeConvertCbb(String inPath, String outDir);
     private static native void nativeClearSkin();
     private static native void nativeSetBoostVfxConfig(int hideVfx, float offY, float offZ);
-    private static native void nativeSetSkinTunerConfig(
-        float rootY, float rootZ, float rootScale, float rootYaw,
-        float lpx, float lpy, float lpz, float lrx, float lry, float lrz, float lsc,
-        float rpx, float rpy, float rpz, float rrx, float rry, float rrz, float rsc);
-    private static native void nativeSetSkinTunerAll(float[] vals);
-    private static native void nativeSetTunerGizmoActive(boolean active, int selectedObj);
-    private static native boolean nativeGetTunerAnchors(float[] outArr);
     private static native void nativeSetDiagRecording(boolean enabled, String logPath);
     private static native boolean nativeIsDiagRecording();
     private static native void nativeLogDiagEvent(String tag, String msg);
@@ -861,7 +855,6 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                 }
             }
             setActiveSkinPath(boundPath);
-            pushSkinTunerConfigToNative(boundPath);
         }
         if (!isBridgeReady()) return;
         try {
@@ -973,166 +966,6 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         } catch (Throwable ignored) { }
     }
 
-    static final class SkinTunerData {
-        static final int OBJ_COUNT = 6;
-        static final int OBJ_MODEL = 0;
-        static final int OBJ_BOARD = 1;
-        static final int OBJ_BMX = 2;
-        static final int OBJ_SKATE_L = 3;
-        static final int OBJ_SKATE_R = 4;
-        static final int OBJ_BOOST = 5;
-
-        final float[][] pos = new float[OBJ_COUNT][3];
-        final float[][] rot = new float[OBJ_COUNT][3];
-        final float[] scale = new float[] { 1f, 1f, 1f, 1f, 1f, 1f };
-        boolean mirror = true;
-
-        void resetObj(int idx) {
-            if (idx < 0 || idx >= OBJ_COUNT) return;
-            pos[idx][0] = 0f; pos[idx][1] = 0f; pos[idx][2] = 0f;
-            rot[idx][0] = 0f; rot[idx][1] = 0f; rot[idx][2] = 0f;
-            scale[idx] = 1f;
-        }
-        void resetAll() {
-            for (int i = 0; i < OBJ_COUNT; i++) resetObj(i);
-        }
-        void syncRightFromLeftMirrored() {
-            pos[OBJ_SKATE_R][0] = -pos[OBJ_SKATE_L][0];
-            pos[OBJ_SKATE_R][1] = pos[OBJ_SKATE_L][1];
-            pos[OBJ_SKATE_R][2] = pos[OBJ_SKATE_L][2];
-            rot[OBJ_SKATE_R][0] = rot[OBJ_SKATE_L][0];
-            rot[OBJ_SKATE_R][1] = -rot[OBJ_SKATE_L][1];
-            rot[OBJ_SKATE_R][2] = -rot[OBJ_SKATE_L][2];
-            scale[OBJ_SKATE_R] = scale[OBJ_SKATE_L];
-        }
-        void syncLeftFromRightMirrored() {
-            pos[OBJ_SKATE_L][0] = -pos[OBJ_SKATE_R][0];
-            pos[OBJ_SKATE_L][1] = pos[OBJ_SKATE_R][1];
-            pos[OBJ_SKATE_L][2] = pos[OBJ_SKATE_R][2];
-            rot[OBJ_SKATE_L][0] = rot[OBJ_SKATE_R][0];
-            rot[OBJ_SKATE_L][1] = -rot[OBJ_SKATE_R][1];
-            rot[OBJ_SKATE_L][2] = -rot[OBJ_SKATE_R][2];
-            scale[OBJ_SKATE_L] = scale[OBJ_SKATE_R];
-        }
-        float[] pack() {
-            float[] out = new float[OBJ_COUNT * 7];
-            for (int i = 0; i < OBJ_COUNT; i++) {
-                int b = i * 7;
-                out[b + 0] = pos[i][0]; out[b + 1] = pos[i][1]; out[b + 2] = pos[i][2];
-                out[b + 3] = rot[i][0]; out[b + 4] = rot[i][1]; out[b + 5] = rot[i][2];
-                out[b + 6] = scale[i];
-            }
-            return out;
-        }
-    }
-
-    SkinTunerData getSkinTunerData(String skinPath) {
-        SkinTunerData d = new SkinTunerData();
-        if (skinPath == null || skinPath.isEmpty()) return d;
-        try {
-            String raw = getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE)
-                .getString("skin_tuner_" + boostPrefSuffix(skinPath), "");
-            if (raw != null && !raw.isEmpty()) {
-                JSONObject o = new JSONObject(raw);
-                d.mirror = o.optBoolean("mir", true);
-                JSONArray arr = o.optJSONArray("objs");
-                if (arr != null && arr.length() >= SkinTunerData.OBJ_COUNT) {
-                    for (int i = 0; i < SkinTunerData.OBJ_COUNT; i++) {
-                        JSONArray a = arr.optJSONArray(i);
-                        if (a != null && a.length() >= 7) {
-                            d.pos[i][0] = (float) a.optDouble(0, 0.0);
-                            d.pos[i][1] = (float) a.optDouble(1, 0.0);
-                            d.pos[i][2] = (float) a.optDouble(2, 0.0);
-                            d.rot[i][0] = (float) a.optDouble(3, 0.0);
-                            d.rot[i][1] = (float) a.optDouble(4, 0.0);
-                            d.rot[i][2] = (float) a.optDouble(5, 0.0);
-                            d.scale[i] = (float) a.optDouble(6, 1.0);
-                        }
-                    }
-                } else {
-                    // Legacy v1 migration
-                    d.pos[0][1] = (float) o.optDouble("ry", 0.0);
-                    d.pos[0][2] = (float) o.optDouble("rz", 0.0);
-                    d.scale[0] = (float) o.optDouble("rs", 1.0);
-                    d.rot[0][1] = (float) o.optDouble("rw", 0.0);
-                    d.pos[3][0] = (float) o.optDouble("lpx", 0.0);
-                    d.pos[3][1] = (float) o.optDouble("lpy", 0.0);
-                    d.pos[3][2] = (float) o.optDouble("lpz", 0.0);
-                    d.rot[3][0] = (float) o.optDouble("lrx", 0.0);
-                    d.rot[3][1] = (float) o.optDouble("lry", 0.0);
-                    d.rot[3][2] = (float) o.optDouble("lrz", 0.0);
-                    d.scale[3] = (float) o.optDouble("lsc", 1.0);
-                    d.pos[4][0] = (float) o.optDouble("rpx", 0.0);
-                    d.pos[4][1] = (float) o.optDouble("rpy", 0.0);
-                    d.pos[4][2] = (float) o.optDouble("rpz", 0.0);
-                    d.rot[4][0] = (float) o.optDouble("rrx", 0.0);
-                    d.rot[4][1] = (float) o.optDouble("rry", 0.0);
-                    d.rot[4][2] = (float) o.optDouble("rrz", 0.0);
-                    d.scale[4] = (float) o.optDouble("rsc", 1.0);
-                }
-            }
-        } catch (Throwable ignored) { }
-        return d;
-    }
-
-    void saveSkinTunerData(String skinPath, SkinTunerData d) {
-        if (skinPath == null || skinPath.isEmpty() || d == null) return;
-        try {
-            JSONObject o = new JSONObject();
-            o.put("mir", d.mirror);
-            JSONArray arr = new JSONArray();
-            for (int i = 0; i < SkinTunerData.OBJ_COUNT; i++) {
-                JSONArray a = new JSONArray();
-                a.put(d.pos[i][0]); a.put(d.pos[i][1]); a.put(d.pos[i][2]);
-                a.put(d.rot[i][0]); a.put(d.rot[i][1]); a.put(d.rot[i][2]);
-                a.put(d.scale[i]);
-                arr.put(a);
-            }
-            o.put("objs", arr);
-            getSharedPreferences("brc_touch_layout_v1", Context.MODE_PRIVATE).edit()
-                .putString("skin_tuner_" + boostPrefSuffix(skinPath), o.toString()).apply();
-        } catch (Throwable ignored) { }
-        pushSkinTunerConfigToNative(skinPath);
-    }
-
-    void applySkinTunerLive(SkinTunerData d) {
-        if (!nativeLoaded || d == null) return;
-        try {
-            nativeSetSkinTunerAll(d.pack());
-        } catch (Throwable ignored) { }
-    }
-
-    void pushSkinTunerConfigToNative(String skinPath) {
-        if (!nativeLoaded) return;
-        try {
-            SkinTunerData d = getSkinTunerData(skinPath);
-            nativeSetSkinTunerAll(d.pack());
-        } catch (Throwable ignored) { }
-    }
-
-    void setTunerGizmoActive(boolean active, int selectedObj) {
-        if (!nativeLoaded) return;
-        try {
-            nativeSetTunerGizmoActive(active, selectedObj);
-        } catch (Throwable ignored) { }
-    }
-
-    boolean getTunerAnchors(float[] outArr) {
-        if (!nativeLoaded || outArr == null || outArr.length < 27) return false;
-        try {
-            return nativeGetTunerAnchors(outArr);
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    void setSkinTunerStyle(int moveStyleId) {
-        if (!isBridgeReady()) return;
-        try {
-            nativeSetPlayerLook(-1, -1, moveStyleId);
-        } catch (Throwable ignored) { }
-    }
-
     static int mapCrewBoomCharName(String name) {
         if (name == null) return -1;
         String k = name.trim().toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
@@ -1229,7 +1062,6 @@ public class BrcTouchActivity extends UnityPlayerActivity {
                     activateSkinItem(savedItem, savedItem.selectedOutfit, isSkinApplyDefaultStyle());
                 } else {
                     pushBoostVfxConfigToNative(savedPath);
-                    pushSkinTunerConfigToNative(savedPath);
                 }
             }
         } catch (Throwable ignored) { }
@@ -1243,7 +1075,6 @@ public class BrcTouchActivity extends UnityPlayerActivity {
         diagLog("SKIN_UI", "activate label=" + si.label + " path=" + si.file.getAbsolutePath() + " sz=" + si.file.length() + " char=" + si.targetChar + " outfit=" + oi + " style=" + applyDefaultStyle + " pf=" + si.prefabName + " ready=" + isBridgeReady());
         if (!isBridgeReady()) return;
         pushBoostVfxConfigToNative(si.file.getAbsolutePath());
-        pushSkinTunerConfigToNative(si.file.getAbsolutePath());
         try {
             int ms = (applyDefaultStyle && si.defaultMovestyle >= 0 && si.defaultMovestyle <= 4) ? si.defaultMovestyle : -1;
             if (si.targetChar >= 0 && si.targetChar < 26) {
@@ -1277,7 +1108,6 @@ public class BrcTouchActivity extends UnityPlayerActivity {
 
     void clearCustomSkin() {
         setActiveSkinPath("");
-        pushSkinTunerConfigToNative("");
         diagLog("SKIN_UI", "clearCustomSkin");
         if (!isBridgeReady()) return;
         try {

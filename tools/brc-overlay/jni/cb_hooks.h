@@ -24,7 +24,8 @@ typedef struct {
     void (*log_fn)(const char* tag, const char* fmt, ...);
     void *m_tf_get_lpos, *m_tf_set_lpos, *m_tf_get_lrot, *m_tf_set_lrot;
     void *m_tf_get_lscale, *m_tf_set_lscale, *m_tf_child_cnt, *m_tf_get_child;
-    void *m_go_get_tf, *m_uobj_get_name;
+    void *m_tf_get_fwd, *m_go_get_tf, *m_comp_get_go, *m_comp_get_tf;
+    void *m_uobj_get_name, *m_uobj_destroy1;
     void *f_cv_can_blink, *f_cv_footl, *f_cv_footr, *f_cv_msp, *f_pl_char;
 } CbHookEnv;
 
