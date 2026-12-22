@@ -16,6 +16,7 @@ typedef struct { float x, y, z, w; } CbQuat;
 static CbHookEnv g_env;
 static int g_hooks_done = 0, g_hooks_ok = 0, g_hooks_total = 0;
 static int32_t g_mode_active_val = 1;
+static int g_skates_hook_logged = 0;
 
 /* Live pointers captured directly from game hooks */
 static void* g_cached_gai = NULL;
@@ -63,7 +64,9 @@ typedef void (*fn_sl_init)(void*, const void*);
 typedef void* (*fn_sl_get_col)(void*, int32_t, const void*);
 typedef void (*fn_cs_populate)(void*, void*, const void*);
 typedef void (*fn_cs_set_player)(void*, int32_t, const void*);
-typedef int32_t (*fn_cs_seq_anim)(int32_t, const void*);
+typedef int32_t (*fn_cs_seq_anim)(void*, int32_t, const void*);
+typedef void (*fn_cs_create_char)(void*, int32_t, int32_t, int32_t, const void*);
+typedef void* (*fn_ssd_get_progress)(void*, int32_t, const void*);
 typedef void (*fn_csui_set_info)(void*, int32_t, const void*);
 typedef void (*fn_osm_activate)(void*, const void*);
 typedef void (*fn_osm_btn_ev)(void*, void*, int32_t, const void*);
@@ -88,6 +91,8 @@ static fn_sl_get_col g_orig_sl_get_col = NULL;
 static fn_cs_populate g_orig_cs_populate = NULL;
 static fn_cs_set_player g_orig_cs_set_player = NULL;
 static fn_cs_seq_anim g_orig_cs_seq_anim = NULL;
+static fn_cs_create_char g_orig_cs_create_char = NULL;
+static fn_ssd_get_progress g_orig_ssd_get_progress = NULL;
 static fn_csui_set_info g_orig_csui_set_info = NULL;
 static fn_osm_activate g_orig_osm_activate = NULL;
 static fn_osm_btn_ev g_orig_osm_btn_sel = NULL, g_orig_osm_btn_clk = NULL;
@@ -231,9 +236,13 @@ static void hook_cv_set_skates(void* self, int32_t mode, const void* mi) {
     if (!fl || !fr || !msp) return;
     void* ol = find_direct_child_ci(fl, "skateOffsetL");
     void* or_ = find_direct_child_ci(fr, "skateOffsetR");
-    if (!ol || !or_) return;
     void* sl = get_ref_field(msp, g_f_msp_skate_l);
     void* sr = get_ref_field(msp, g_f_msp_skate_r);
+    if (!g_skates_hook_logged && g_env.log_fn) {
+        g_skates_hook_logged = 1;
+        g_env.log_fn("CB_SKATES", "ACTIVE offL=%p offR=%p skateL=%p skateR=%p", ol, or_, sl, sr);
+    }
+    if (!ol || !or_) return;
     void* slt = obj_to_tf(sl);
     void* srt = obj_to_tf(sr);
     if (slt) copy_local_trs(ol, slt);
@@ -524,15 +533,19 @@ static void hook_cs_populate(void* self, void* player, const void* mi) {
     int32_t pchar = -1;
     if (player && g_env.f_pl_char) g_env.field_get(player, g_env.f_pl_char, &pchar);
     int32_t max_c = cb_db_characters_max();
-    int added = 0;
+    int added = 0, skipped_unloaded = 0;
     for (int i = 0, total = cb_db_count(); i < total; i++) {
         const CbCharacter* cc = cb_db_get_by_index(i);
-        if (!cc || !cc->active || cc->char_id <= max_c || !cc->cypher_enabled || !cc->loaded || cc->char_id == pchar) continue;
+        if (!cc || !cc->active || cc->char_id <= max_c || !cc->cypher_enabled || cc->char_id == pchar) continue;
+        if (!cc->loaded) { skipped_unloaded++; continue; }
         int32_t val = cc->char_id;
         void* args[1] = { &val };
         void* exc = NULL;
         g_env.runtime_invoke(g_m_list_add, list, args, &exc);
         if (!exc) added++;
+    }
+    if (g_env.log_fn && (added > 0 || skipped_unloaded > 0)) {
+        g_env.log_fn("CB_CYPHER", "populate added=%d skipped_unloaded=%d pchar=%d", added, skipped_unloaded, pchar);
     }
     if (added > 0 && g_m_cs_shuffle) {
         void* args[1] = { list };
@@ -572,6 +585,7 @@ static void hook_cs_set_player(void* self, int32_t index, const void* mi) {
     }
     int32_t old_ch = -1;
     g_env.field_get(pl, g_env.f_pl_char, &old_ch);
+    if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "SetPlayerToCharacter idx=%d %d->%d", index, old_ch, target_ch);
 
     void* e = NULL;
     int32_t zero_outfit = 0;
@@ -623,11 +637,29 @@ static void hook_cs_set_player(void* self, int32_t index, const void* mi) {
     g_env.runtime_invoke(g_m_cs_create_char, self, ca, &e);
 }
 
-static int32_t hook_cs_seq_anim(int32_t ch, const void* mi) {
+static int32_t hook_cs_seq_anim(void* self, int32_t ch, const void* mi) {
     const CbCharacter* cc = cb_db_get_by_char(ch);
     if (cc) ch = cc->loaded ? cc->freestyle_anim : 3;
     else if (ch > cb_db_characters_max()) ch = 3;
-    return g_orig_cs_seq_anim ? g_orig_cs_seq_anim(ch, mi) : 0;
+    return g_orig_cs_seq_anim ? g_orig_cs_seq_anim(self, ch, mi) : 0;
+}
+
+static void hook_cs_create_char(void* self, int32_t ch, int32_t num_in_circle, int32_t start_state, const void* mi) {
+    if (ch > cb_db_characters_max() && g_env.log_fn) {
+        const CbCharacter* cc = cb_db_get_by_char(ch);
+        g_env.log_fn("CB_CYPHER", "CreateCharacterSelectCharacter ch=%d slot=%d state=%d loaded=%d prefab=%p",
+                     ch, num_in_circle, start_state, cc ? cc->loaded : 0, cc ? cc->prefab_go : NULL);
+    }
+    if (g_orig_cs_create_char) g_orig_cs_create_char(self, ch, num_in_circle, start_state, mi);
+}
+
+static void* hook_ssd_get_progress(void* self, int32_t ch, const void* mi) {
+    if (ch > cb_db_characters_max()) {
+        const CbCharacter* cc = cb_db_get_by_char(ch);
+        int32_t fb = (cc && cc->bound_vanilla >= 0 && cc->bound_vanilla <= cb_db_characters_max()) ? cc->bound_vanilla : 3;
+        return g_orig_ssd_get_progress ? g_orig_ssd_get_progress(self, fb, mi) : NULL;
+    }
+    return g_orig_ssd_get_progress ? g_orig_ssd_get_progress(self, ch, mi) : NULL;
 }
 
 static void hook_csui_set_info(void* self, int32_t ch, const void* mi) {
@@ -686,6 +718,36 @@ static void hook_osm_btn_clk(void* self, void* btn, int32_t skin_idx, const void
 }
 
 /* ---------- Helpers ---------- */
+static void probe_class_methods(void* klass, const char* tag, int only_text_related) {
+    if (!klass || !g_env.class_get_methods || !g_env.method_get_name || !g_env.method_get_param_count || !g_env.log_fn) return;
+    void* iter = NULL; void* m = NULL;
+    char line[240]; line[0] = '\0';
+    int part = 0;
+    while ((m = g_env.class_get_methods(klass, &iter)) != NULL && part < 6) {
+        const char* mn = g_env.method_get_name(m);
+        if (!mn) continue;
+        if (only_text_related &&
+            !strstr(mn, "Skin") && !strstr(mn, "Outfit") && !strstr(mn, "Text") &&
+            !strstr(mn, "Name") && !strstr(mn, "Local") && !strstr(mn, "Label")) {
+            continue;
+        }
+        uint32_t pc = g_env.method_get_param_count(m);
+        int st = is_method_static(m);
+        char item[64];
+        snprintf(item, sizeof(item), "%s/%u(%c)", mn, (unsigned)pc, st == 1 ? 'S' : (st == 0 ? 'I' : '?'));
+        size_t l = strlen(line), il = strlen(item);
+        if (l > 0 && l + il + 2 >= sizeof(line)) {
+            g_env.log_fn("CB_PROBE", "%s[%d]: %s", tag, part++, line);
+            line[0] = '\0';
+            l = 0;
+        }
+        if (l + il + 2 < sizeof(line)) {
+            if (l > 0) { line[l++] = ','; line[l] = '\0'; }
+            memcpy(line + l, item, il + 1);
+        }
+    }
+    if (line[0] && part < 6) g_env.log_fn("CB_PROBE", "%s[%d]: %s", tag, part, line);
+}
 static void try_hook_mi(void* mi, const char* cls_name, const char* meth_name, int argc, void* detour, void** orig, int expect_static) {
     g_hooks_total++;
     if (!mi) {
@@ -816,6 +878,9 @@ int cb_hooks_install(const CbHookEnv* env) {
             }
             if (!hooked_skin && g_env.log_fn) {
                 g_env.log_fn("CB_HOOK", "SKIP TextLocalizer::GetSkinText (not found; skin_methods=[%s])", skin_candidates);
+                probe_class_methods(k_loc, "TextLocalizer", 0);
+                void* k_ig = g_env.class_from_name(g_env.csharp_img, "Reptile", "IGameTextLocalizer");
+                if (k_ig) probe_class_methods(k_ig, "IGameTextLocalizer", 1);
             }
         } else {
             try_hook(k_loc, "TextLocalizer", "GetCharacterName", 1, (void*)hook_get_char_name_s0, (void**)&g_orig_get_char_name_s0, -1);
@@ -881,7 +946,8 @@ int cb_hooks_install(const CbHookEnv* env) {
         g_m_cs_create_char = g_env.class_get_method(k_cs, "CreateCharacterSelectCharacter", 3);
         try_hook(k_cs, "CharacterSelect", "PopulateListOfSelectableCharacters", 1, (void*)hook_cs_populate, (void**)&g_orig_cs_populate, 0);
         try_hook(k_cs, "CharacterSelect", "SetPlayerToCharacter", 1, (void*)hook_cs_set_player, (void**)&g_orig_cs_set_player, 0);
-        try_hook(k_cs, "CharacterSelect", "GetSelectSequenceAnim", 1, (void*)hook_cs_seq_anim, (void**)&g_orig_cs_seq_anim, 1);
+        try_hook(k_cs, "CharacterSelect", "GetSelectSequenceAnim", 1, (void*)hook_cs_seq_anim, (void**)&g_orig_cs_seq_anim, 0);
+        try_hook(k_cs, "CharacterSelect", "CreateCharacterSelectCharacter", 3, (void*)hook_cs_create_char, (void**)&g_orig_cs_create_char, 0);
     }
     void* k_csui = g_env.class_from_name(g_env.csharp_img, "Reptile", "CharacterSelectUI");
     if (k_csui) {
@@ -900,10 +966,17 @@ int cb_hooks_install(const CbHookEnv* env) {
         try_hook(k_osm, "OutfitSwitchMenu", "Activate", 0, (void*)hook_osm_activate, (void**)&g_orig_osm_activate, 0);
         try_hook(k_osm, "OutfitSwitchMenu", "SkinButtonSelected", 2, (void*)hook_osm_btn_sel, (void**)&g_orig_osm_btn_sel, 0);
         try_hook(k_osm, "OutfitSwitchMenu", "SkinButtonClicked", 2, (void*)hook_osm_btn_clk, (void**)&g_orig_osm_btn_clk, 0);
+        probe_class_methods(k_osm, "OutfitSwitchMenu", 1);
+    }
+
+    /* 23: SaveSlotData::GetCharacterProgress (protects standalone > MAX slots) */
+    void* k_ssd = g_env.class_from_name(g_env.csharp_img, "Reptile", "SaveSlotData");
+    if (k_ssd) {
+        try_hook(k_ssd, "SaveSlotData", "GetCharacterProgress", 1, (void*)hook_ssd_get_progress, (void**)&g_orig_ssd_get_progress, 0);
     }
 
     if (g_env.log_fn) {
-        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=3 mode_active=%d max_char=%d gg_show=%d)",
+        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=4 mode_active=%d max_char=%d gg_show=%d)",
                      g_hooks_ok, g_hooks_total, g_mode_active_val, cb_db_characters_max(), g_gg_state_show_piece);
     }
     return g_hooks_ok;

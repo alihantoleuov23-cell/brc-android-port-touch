@@ -1127,6 +1127,7 @@ static void* g_orig_smr = NULL;
 static void* g_orig_smr_mesh = NULL;
 static void* g_custom_prefab_go = NULL;
 static uint32_t g_custom_prefab_gc = 0;
+static uint32_t g_cb_prefab_asset_gc = 0;
 static void* g_custom_anim = NULL;
 static uint32_t g_custom_anim_gc = 0;
 static int g_anim_is_human = 0;
@@ -7355,8 +7356,10 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
         }
         CbCharacter* reg = cb_db_register(&cd);
         if (reg) {
+            if (s_gchandle_free && g_cb_prefab_asset_gc) { s_gchandle_free(g_cb_prefab_asset_gc); g_cb_prefab_asset_gc = 0; }
+            g_cb_prefab_asset_gc = (s_gchandle_new && prefab_asset) ? s_gchandle_new(prefab_asset, 0) : 0;
             reg->loaded = 1;
-            reg->prefab_go = model;
+            reg->prefab_go = prefab_asset;
             reg->visual_go = wrapper;
         }
     }
@@ -8393,6 +8396,7 @@ static void clear_custom_skin_on_player(void) {
     }
     if (s_gchandle_free && g_custom_prefab_gc) { s_gchandle_free(g_custom_prefab_gc); g_custom_prefab_gc = 0; }
     g_custom_prefab_go = NULL;
+    if (s_gchandle_free && g_cb_prefab_asset_gc) { s_gchandle_free(g_cb_prefab_asset_gc); g_cb_prefab_asset_gc = 0; }
     for (int i = 0; i < g_custom_mat_count; i++) {
         if (dfn && is_unity_obj_alive(g_custom_mats[i])) {
             void* a[1] = { g_custom_mats[i] }; void* exc = NULL;
@@ -10099,7 +10103,7 @@ static int ensure_ready(void) {
         henv.f_cv_msp = g_f_cv_move_style_props;
         henv.f_pl_char = g_f_pl_char;
         int cb_hc = cb_hooks_install(&henv);
-        diag_log("CB_BUILD", "phase=3 hooks=%d/%d", cb_hc, cb_hooks_total_count());
+        diag_log("CB_BUILD", "phase=4 hooks=%d/%d", cb_hc, cb_hooks_total_count());
     }
     resolve_music_syms(asms, count);
     return 1;
