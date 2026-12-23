@@ -518,6 +518,8 @@ static void* g_m_cv_get_bounce = NULL;
 /* CrewBoom single-Animator CharacterVisual replacement parity symbols */
 static void* g_k_cv = NULL;
 static void* g_t_cv = NULL;
+static void* g_t_csc = NULL;
+static void* g_t_playable_dir = NULL;
 static void* g_f_cv_is_girl = NULL;
 static void* g_f_cv_fs_hash = NULL;
 static void* g_f_cv_bn_hash = NULL;
@@ -1423,6 +1425,10 @@ static void resolve_mod_syms(const void** asms, size_t count) {
     if (k_cv) {
         g_k_cv = k_cv;
         g_t_cv = get_refl_type(k_cv);
+        void* k_csc_r = s_class_from_name(g_asm_csharp_img, "Reptile", "CharacterSelectCharacter");
+        if (k_csc_r) g_t_csc = get_refl_type(k_csc_r);
+        void* k_pd_r = find_class_any(asms, count, "UnityEngine.Playables", "PlayableDirector");
+        if (k_pd_r) g_t_playable_dir = get_refl_type(k_pd_r);
         g_f_cv_tf = s_class_get_field(k_cv, "tf");
         g_f_cv_anim = s_class_get_field(k_cv, "anim");
         g_f_cv_char_obj = s_class_get_field(k_cv, "characterObject");
@@ -6829,6 +6835,29 @@ static void cb_rollback_mats_from(int start_idx) {
     }
 }
 
+static void cb_apply_cypher_mats(void* model_go, int32_t ch) {
+    (void)ch;
+    if (!is_unity_obj_alive(model_go) || g_custom_mat_count <= 0 || !is_unity_obj_alive(g_custom_mats[0])) return;
+    if (!g_t_renderer || !g_m_go_get_comps_children || !g_m_rend_set_shmats || !g_k_mat || !s_array_new || !s_runtime_invoke) return;
+    uint8_t inc = 1;
+    void* a[2] = { g_t_renderer, &inc };
+    void* exc = NULL;
+    void* arr = s_runtime_invoke(g_m_go_get_comps_children, model_go, a, &exc);
+    if (exc || !arr) return;
+    void* marr = s_array_new(g_k_mat, 1);
+    if (!marr) return;
+    ((void**)((uint8_t*)marr + 0x20))[0] = g_custom_mats[0];
+    int32_t len = *(const int32_t*)((const uint8_t*)arr + 0x18);
+    void** items = (void**)((uint8_t*)arr + 0x20);
+    void* ma[1] = { marr };
+    for (int32_t i = 0; i < len; i++) {
+        if (is_unity_obj_alive(items[i])) {
+            void* me = NULL;
+            s_runtime_invoke(g_m_rend_set_shmats, items[i], ma, &me);
+        }
+    }
+}
+
 static void cb_set_smr_offscreen(void* root_go) {
     if (!is_unity_obj_alive(root_go) || !g_t_skinned_rend || !g_m_go_get_comps_children || !g_m_smr_set_offscr) return;
     uint8_t inc = 1;
@@ -9155,7 +9184,7 @@ static int compute_ui_state_on_main_thread(void) {
             s_field_get(ui, g_f_ui_cs_ui, &csui);
             if (is_obj_alive(csui) && invoke_bool1(g_m_ui_is_top_menu, ui, csui)) return UI_STATE_GAMEPLAY;
         }
-        if (cb_hooks_is_in_cypher()) return UI_STATE_GAMEPLAY;
+        if (!g_f_ui_cs_ui && cb_hooks_is_in_cypher()) return UI_STATE_GAMEPLAY;
         return UI_STATE_MENU;
     }
 
@@ -10141,6 +10170,11 @@ static int ensure_ready(void) {
         henv.m_go_get_tf = g_m_go_get_tf;
         henv.m_comp_get_go = g_m_comp_get_go;
         henv.m_comp_get_tf = g_m_comp_get_tf;
+        henv.m_tf_get_pos = g_m_tf_get_pos;
+        henv.m_tf_set_pos = g_m_tf_set_pos;
+        henv.m_tf_set_rot = g_m_tf_set_rot;
+        henv.m_quat_look_rot = g_m_quat_look_rot;
+        henv.apply_cypher_mats_fn = cb_apply_cypher_mats;
         henv.m_uobj_get_name = g_m_uobj_get_name;
         henv.m_uobj_destroy1 = g_m_uobj_destroy1;
         henv.m_uobj_inst1 = g_m_uobj_inst1;
@@ -10160,13 +10194,17 @@ static int ensure_ready(void) {
         henv.t_cv = g_t_cv;
         henv.t_animator = g_t_animator;
         henv.t_skinned_rend = g_t_skinned_rend;
+        henv.t_csc = g_t_csc;
+        henv.t_playable_dir = g_t_playable_dir;
         henv.f_cv_can_blink = g_f_cv_can_blink;
         henv.f_cv_footl = g_f_cv_footl;
         henv.f_cv_footr = g_f_cv_footr;
         henv.f_cv_msp = g_f_cv_move_style_props;
         henv.f_pl_char = g_f_pl_char;
+        henv.f_pl_anim_ctrl = g_f_pl_anim_ctrl;
+        henv.f_pl_motor = g_f_pl_motor;
         int cb_hc = cb_hooks_install(&henv);
-        diag_log("CB_BUILD", "phase=5 hooks=%d/%d", cb_hc, cb_hooks_total_count());
+        diag_log("CB_BUILD", "phase=6 hooks=%d/%d", cb_hc, cb_hooks_total_count());
     }
     resolve_music_syms(asms, count);
     return 1;

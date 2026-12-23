@@ -23,6 +23,21 @@ static void* g_cached_gai = NULL;
 static void* g_cached_sfx_lib = NULL;
 static void* g_active_cs_obj = NULL;
 static int g_skin_text_logged = 0;
+#define CB_MAX_CUSTOM_CVS 32
+static void* g_custom_cv_ptrs[CB_MAX_CUSTOM_CVS];
+static int g_custom_cv_ptr_cnt = 0;
+static void* g_f_cs_positions = NULL;
+static void* g_f_cs_directions = NULL;
+static void* g_f_cs_tf = NULL;
+static void* g_f_cs_char_col = NULL;
+static void* g_f_cs_char_trig = NULL;
+static void* g_f_cs_swap_seq = NULL;
+static void* g_m_list_vec_get = NULL;
+static void* g_m_csc_init = NULL;
+static void* g_m_csc_set_state = NULL;
+static void* g_f_pl_motor_gd = NULL;
+static void* g_f_gd_ground_limit = NULL;
+static void* g_f_osc_char = NULL;
 
 /* Cached IL2CPP fields & methods */
 static void *g_f_msp_skate_l = NULL, *g_f_msp_skate_r = NULL;
@@ -100,7 +115,9 @@ static fn_cs_populate g_orig_cs_populate = NULL;
 static fn_cs_set_player g_orig_cs_set_player = NULL;
 static fn_cs_seq_anim g_orig_cs_seq_anim = NULL;
 static fn_cs_create_char g_orig_cs_create_char = NULL;
+typedef void (*fn_osc_set_mat)(void*, int32_t, const void*);
 static fn_ssd_get_progress g_orig_ssd_get_progress = NULL;
+static fn_osc_set_mat g_orig_osc_set_mat = NULL;
 static fn_csui_set_info g_orig_csui_set_info = NULL;
 static fn_osm_activate g_orig_osm_activate = NULL;
 static fn_osm_btn_ev g_orig_osm_btn_sel = NULL, g_orig_osm_btn_clk = NULL;
@@ -283,6 +300,7 @@ static void* build_cb_custom_visual(int32_t ch, const CbCharacter* cc, void* ani
         uint8_t wp_stays = 0; void* pa[2] = { wrap_tf, &wp_stays };
         exc = NULL; g_env.runtime_invoke(g_env.m_tf_set_parent, model_tf, pa, &exc);
     }
+    if (g_env.apply_cypher_mats_fn) g_env.apply_cypher_mats_fn(model, ch);
     exc = NULL; g_env.runtime_invoke(g_env.m_go_set_active, model, sa_on, &exc);
     if (g_env.t_animator && g_env.m_go_get_comp) {
         void* aa[1] = { g_env.t_animator }; exc = NULL;
@@ -324,6 +342,11 @@ static void* build_cb_custom_visual(int32_t ch, const CbCharacter* cc, void* ani
         if (g_m_uobj_destroy) { void* da[1] = { wrapper }; void* de = NULL; g_env.runtime_invoke(g_m_uobj_destroy, NULL, da, &de); }
         return NULL;
     }
+    if (g_custom_cv_ptr_cnt < CB_MAX_CUSTOM_CVS) {
+        g_custom_cv_ptrs[g_custom_cv_ptr_cnt++] = new_cv;
+    } else {
+        g_custom_cv_ptrs[0] = new_cv;
+    }
     exc = NULL; g_env.runtime_invoke(g_env.m_go_set_active, wrapper, sa_on, &exc);
     return new_cv;
 }
@@ -340,6 +363,25 @@ static void* hook_cc_create_visual(void* self, int32_t ch, void* anim_ctrl, uint
         return g_orig_cc_create_visual ? g_orig_cc_create_visual(self, 3, anim_ctrl, ik, ground_limit, mi) : NULL;
     }
     return g_orig_cc_create_visual ? g_orig_cc_create_visual(self, ch, anim_ctrl, ik, ground_limit, mi) : NULL;
+}
+
+/* ---------- 0d. OutfitSwappableCharacter::SetMaterialAndOutfit guard ---------- */
+static int is_tracked_custom_cv(void* obj) {
+    if (!obj) return 0;
+    for (int i = 0; i < g_custom_cv_ptr_cnt; i++) {
+        if (g_custom_cv_ptrs[i] == obj) return 1;
+    }
+    if (g_f_osc_char && g_env.field_get) {
+        int32_t ch = -1;
+        g_env.field_get(obj, g_f_osc_char, &ch);
+        if (ch > cb_db_characters_max()) return 1;
+    }
+    return 0;
+}
+
+static void hook_osc_set_mat(void* self, int32_t outfit_idx, const void* mi) {
+    if (is_tracked_custom_cv(self)) return;
+    if (g_orig_osc_set_mat) g_orig_osc_set_mat(self, outfit_idx, mi);
 }
 
 /* ---------- 1. CharacterVisual::Init ---------- */
@@ -788,30 +830,158 @@ static int32_t hook_cs_seq_anim(void* self, int32_t ch, const void* mi) {
     return g_orig_cs_seq_anim ? g_orig_cs_seq_anim(self, ch, mi) : 0;
 }
 
-static void hook_cs_create_char(void* self, int32_t ch, int32_t num_in_circle, int32_t start_state, const void* mi) {
-    int is_custom = (ch > cb_db_characters_max());
-    int use_fb = (is_custom && !g_orig_cc_create_visual);
-    if (is_custom && g_env.log_fn) {
-        const CbCharacter* cc = cb_db_get_by_char(ch);
-        g_env.log_fn("CB_CYPHER", "CreateCharacterSelectCharacter ch=%d slot=%d state=%d loaded=%d prefab=%p mode=%s",
-                     ch, num_in_circle, start_state, cc ? cc->loaded : 0, cc ? cc->prefab_go : NULL,
-                     use_fb ? "fallback3" : "custom");
+static int cb_list_get_vec3(void* list, int32_t idx, CbVec3* out) {
+    if (!list || !out || !g_env.runtime_invoke) return 0;
+    if (!g_m_list_vec_get && g_env.object_get_class && g_env.class_get_method) {
+        void* lk = g_env.object_get_class(list);
+        if (lk) g_m_list_vec_get = g_env.class_get_method(lk, "get_Item", 1);
     }
-    int32_t call_ch = use_fb ? 3 : ch;
-    if (g_orig_cs_create_char) g_orig_cs_create_char(self, call_ch, num_in_circle, start_state, mi);
-    if (use_fb && g_f_cs_chars_in_circle && g_f_csc_char && g_env.field_set) {
-        void* arr = get_ref_field(self, g_f_cs_chars_in_circle);
-        if (arr) {
-            uintptr_t len = *(const uintptr_t*)((const uint8_t*)arr + 0x18);
-            if (num_in_circle >= 0 && (uintptr_t)num_in_circle < len) {
-                void* csc = ((void* const*)((const uint8_t*)arr + 0x20))[num_in_circle];
-                if (csc) {
-                    g_env.field_set(csc, g_f_csc_char, &ch);
-                    if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "patched csc.character=%d after fallback", ch);
+    if (!g_m_list_vec_get) return 0;
+    void* a[1] = { &idx };
+    void* exc = NULL;
+    void* boxed = g_env.runtime_invoke(g_m_list_vec_get, list, a, &exc);
+    if (exc || !boxed) return 0;
+    *out = *(const CbVec3*)((const uint8_t*)boxed + 0x10);
+    return 1;
+}
+
+static int build_cb_custom_csc(void* cs, int32_t ch, int32_t slot, int32_t start_state) {
+    const CbCharacter* cc = cb_db_get_by_char(ch);
+    if (!cc || !cc->loaded || !cc->prefab_go) return 0;
+    if (!cs || !g_f_cs_player || !g_f_cs_chars_in_circle || !g_f_cs_positions || !g_f_cs_directions ||
+        !g_f_cs_char_col || !g_f_cs_char_trig || !g_f_cs_swap_seq ||
+        !g_m_csc_init || !g_m_csc_set_state || !g_env.t_csc || !g_env.m_go_add_comp ||
+        !g_env.m_tf_set_pos || !g_env.m_tf_set_rot || !g_env.m_tf_get_pos || !g_env.m_tf_set_parent ||
+        !g_env.m_quat_look_rot || !g_env.m_uobj_inst1 || !g_env.f_pl_anim_ctrl || !g_env.runtime_invoke) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR missing syms for custom csc");
+        return 0;
+    }
+    void* arr = get_ref_field(cs, g_f_cs_chars_in_circle);
+    void* pl = get_ref_field(cs, g_f_cs_player);
+    void* pos_list = get_ref_field(cs, g_f_cs_positions);
+    void* dir_list = get_ref_field(cs, g_f_cs_directions);
+    void* cs_tf = g_f_cs_tf ? get_ref_field(cs, g_f_cs_tf) : obj_to_tf(cs);
+    void* char_col = get_ref_field(cs, g_f_cs_char_col);
+    void* char_trig = get_ref_field(cs, g_f_cs_char_trig);
+    void* swap_seq = get_ref_field(cs, g_f_cs_swap_seq);
+    if (!arr || !pl || !pos_list || !dir_list || !cs_tf || !swap_seq) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR null cs refs arr=%p pl=%p tf=%p seq=%p", arr, pl, cs_tf, swap_seq);
+        return 0;
+    }
+    uintptr_t alen = *(const uintptr_t*)((const uint8_t*)arr + 0x18);
+    if (slot < 0 || (uintptr_t)slot >= alen) return 0;
+    CbVec3 cpos = {0, 0, 0}, cdir = {0, 0, 1}, cs_pos = {0, 0, 0};
+    if (!cb_list_get_vec3(pos_list, slot, &cpos) || !cb_list_get_vec3(dir_list, slot, &cdir)) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR get_Item slot=%d failed", slot);
+        return 0;
+    }
+    void* exc = NULL;
+    void* b_csp = g_env.runtime_invoke(g_env.m_tf_get_pos, cs_tf, NULL, &exc);
+    if (!exc && b_csp) cs_pos = *(const CbVec3*)((const uint8_t*)b_csp + 0x10);
+    void* anim_ctrl = get_ref_field(pl, g_env.f_pl_anim_ctrl);
+    float ground_limit = 45.0f;
+    if (g_env.f_pl_motor && g_env.class_get_field && g_env.object_get_class && g_env.field_get) {
+        void* motor = get_ref_field(pl, g_env.f_pl_motor);
+        if (motor) {
+            if (!g_f_pl_motor_gd) {
+                void* mk = g_env.object_get_class(motor);
+                if (mk) g_f_pl_motor_gd = g_env.class_get_field(mk, "groundDetection");
+            }
+            void* gd = g_f_pl_motor_gd ? get_ref_field(motor, g_f_pl_motor_gd) : NULL;
+            if (gd) {
+                if (!g_f_gd_ground_limit) {
+                    void* gk = g_env.object_get_class(gd);
+                    if (gk) g_f_gd_ground_limit = g_env.class_get_field(gk, "groundLimit");
                 }
+                if (g_f_gd_ground_limit) g_env.field_get(gd, g_f_gd_ground_limit, &ground_limit);
             }
         }
     }
+    void* new_cv = build_cb_custom_visual(ch, cc, anim_ctrl, 1, ground_limit);
+    if (!new_cv) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR build_cb_custom_visual NULL ch=%d", ch);
+        return 0;
+    }
+    void* cv_go = g_m_comp_get_go ? g_env.runtime_invoke(g_m_comp_get_go, new_cv, NULL, &exc) : NULL;
+    if (exc || !cv_go) return 0;
+    void* aca[1] = { g_env.t_csc };
+    exc = NULL;
+    void* csc = g_env.runtime_invoke(g_env.m_go_add_comp, cv_go, aca, &exc);
+    if (exc || !csc) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR AddComponent<CSC> exc=%p", exc);
+        if (g_m_uobj_destroy) { void* da[1] = { cv_go }; void* de = NULL; g_env.runtime_invoke(g_m_uobj_destroy, NULL, da, &de); }
+        return 0;
+    }
+    ((void**)((uint8_t*)arr + 0x20))[slot] = csc;
+    void* csc_tf = obj_to_tf(csc);
+    if (csc_tf) {
+        void* pa[1] = { &cpos }; exc = NULL; g_env.runtime_invoke(g_env.m_tf_set_pos, csc_tf, pa, &exc);
+        CbVec3 ndir = { -cdir.x, -cdir.y, -cdir.z };
+        void* la[1] = { &ndir }; exc = NULL;
+        void* bq = g_env.runtime_invoke(g_env.m_quat_look_rot, NULL, la, &exc);
+        if (!exc && bq) {
+            float rot4[4];
+            memcpy(rot4, (const uint8_t*)bq + 0x10, sizeof(rot4));
+            void* ra[1] = { rot4 }; exc = NULL; g_env.runtime_invoke(g_env.m_tf_set_rot, csc_tf, ra, &exc);
+        }
+        uint8_t wp_stays = 1;
+        void* spa[2] = { cs_tf, &wp_stays }; exc = NULL; g_env.runtime_invoke(g_env.m_tf_set_parent, csc_tf, spa, &exc);
+    }
+    void* director = NULL;
+    void* ia[1] = { swap_seq }; exc = NULL;
+    void* seq_go = g_env.runtime_invoke(g_env.m_uobj_inst1, NULL, ia, &exc);
+    if (!exc && seq_go) {
+        void* seq_tf = obj_to_tf(seq_go);
+        if (seq_tf && csc_tf) {
+            uint8_t wp_stays = 0; void* spa[2] = { csc_tf, &wp_stays }; exc = NULL;
+            g_env.runtime_invoke(g_env.m_tf_set_parent, seq_tf, spa, &exc);
+        }
+        if (g_env.t_playable_dir && g_env.m_go_get_comp) {
+            void* ga[1] = { g_env.t_playable_dir }; exc = NULL;
+            void* pd = g_env.runtime_invoke(g_env.m_go_get_comp, seq_go, ga, &exc);
+            if (!exc && pd) director = pd;
+        }
+    }
+    void* init_a[6] = { cs, &ch, char_col, char_trig, &cs_pos, director };
+    exc = NULL;
+    g_env.runtime_invoke(g_m_csc_init, csc, init_a, &exc);
+    if (exc) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR csc.Init threw exc=%p ch=%d pd=%p", exc, ch, director);
+        ((void**)((uint8_t*)arr + 0x20))[slot] = NULL;
+        if (g_m_uobj_destroy) { void* da[1] = { cv_go }; void* de = NULL; g_env.runtime_invoke(g_m_uobj_destroy, NULL, da, &de); }
+        return 0;
+    }
+    void* st_a[1] = { &start_state };
+    exc = NULL;
+    g_env.runtime_invoke(g_m_csc_set_state, csc, st_a, &exc);
+    if (exc) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "WARN csc.SetState threw exc=%p ch=%d", exc, ch);
+    }
+    if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "custom csc OK ch=%d slot=%d csc=%p cv=%p pd=%p", ch, slot, csc, new_cv, director);
+    return 1;
+}
+
+static void hook_cs_create_char(void* self, int32_t ch, int32_t num_in_circle, int32_t start_state, const void* mi) {
+    int is_custom = (ch > cb_db_characters_max());
+    if (is_custom) {
+        if (build_cb_custom_csc(self, ch, num_in_circle, start_state)) {
+            return;
+        }
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "fallback3 ch=%d slot=%d", ch, num_in_circle);
+        if (g_orig_cs_create_char) g_orig_cs_create_char(self, 3, num_in_circle, start_state, mi);
+        if (g_f_cs_chars_in_circle && g_f_csc_char && g_env.field_set) {
+            void* arr = get_ref_field(self, g_f_cs_chars_in_circle);
+            if (arr) {
+                uintptr_t len = *(const uintptr_t*)((const uint8_t*)arr + 0x18);
+                if (num_in_circle >= 0 && (uintptr_t)num_in_circle < len) {
+                    void* csc = ((void* const*)((const uint8_t*)arr + 0x20))[num_in_circle];
+                    if (csc) g_env.field_set(csc, g_f_csc_char, &ch);
+                }
+            }
+        }
+        return;
+    }
+    if (g_orig_cs_create_char) g_orig_cs_create_char(self, ch, num_in_circle, start_state, mi);
 }
 
 static void* hook_ssd_get_progress(void* self, int32_t ch, const void* mi) {
@@ -1100,17 +1270,34 @@ int cb_hooks_install(const CbHookEnv* env) {
         try_hook(k_sl, "SfxLibrary", "GetSfxCollectionById", 1, (void*)hook_sl_get_col, (void**)&g_orig_sl_get_col, 0);
     }
 
+    /* 16b: OutfitSwappableCharacter::SetMaterialAndOutfit guard */
+    void* k_osc = g_env.class_from_name(g_env.csharp_img, "Reptile", "OutfitSwappableCharacter");
+    if (k_osc) {
+        if (g_env.class_get_field) g_f_osc_char = g_env.class_get_field(k_osc, "character");
+        try_hook(k_osc, "OutfitSwappableCharacter", "SetMaterialAndOutfit", 1, (void*)hook_osc_set_mat, (void**)&g_orig_osc_set_mat, 0);
+    }
+
     /* 17-20: CharacterSelect & CharacterSelectUI */
     void* k_csc = g_env.class_from_name(g_env.csharp_img, "Reptile", "CharacterSelectCharacter");
-    if (k_csc && g_env.class_get_field) {
-        g_f_csc_char = g_env.class_get_field(k_csc, "character");
-        g_f_csc_visual = g_env.class_get_field(k_csc, "visual");
+    if (k_csc) {
+        if (g_env.class_get_field) {
+            g_f_csc_char = g_env.class_get_field(k_csc, "character");
+            g_f_csc_visual = g_env.class_get_field(k_csc, "visual");
+        }
+        g_m_csc_init = g_env.class_get_method(k_csc, "Init", 6);
+        g_m_csc_set_state = g_env.class_get_method(k_csc, "SetState", 1);
     }
     void* k_cs = g_env.class_from_name(g_env.csharp_img, "Reptile", "CharacterSelect");
     if (k_cs && g_env.class_get_field) {
         g_f_cs_selectable = g_env.class_get_field(k_cs, "selectableCharacters");
         g_f_cs_chars_in_circle = g_env.class_get_field(k_cs, "charactersInCircle");
         g_f_cs_player = g_env.class_get_field(k_cs, "player");
+        g_f_cs_positions = g_env.class_get_field(k_cs, "characterPositions");
+        g_f_cs_directions = g_env.class_get_field(k_cs, "characterDirections");
+        g_f_cs_tf = g_env.class_get_field(k_cs, "tf");
+        g_f_cs_char_col = g_env.class_get_field(k_cs, "charCollision");
+        g_f_cs_char_trig = g_env.class_get_field(k_cs, "charTrigger");
+        g_f_cs_swap_seq = g_env.class_get_field(k_cs, "swapSequence");
         g_m_cs_shuffle = g_env.class_get_method(k_cs, "Shuffle", 1);
         g_m_cs_create_char = g_env.class_get_method(k_cs, "CreateCharacterSelectCharacter", 3);
         try_hook(k_cs, "CharacterSelect", "PopulateListOfSelectableCharacters", 1, (void*)hook_cs_populate, (void**)&g_orig_cs_populate, 0);
@@ -1145,7 +1332,7 @@ int cb_hooks_install(const CbHookEnv* env) {
     }
 
     if (g_env.log_fn) {
-        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=5 mode_active=%d max_char=%d gg_show=%d)",
+        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=6 mode_active=%d max_char=%d gg_show=%d)",
                      g_hooks_ok, g_hooks_total, g_mode_active_val, cb_db_characters_max(), g_gg_state_show_piece);
     }
     return g_hooks_ok;
