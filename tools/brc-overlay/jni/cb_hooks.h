@@ -28,7 +28,12 @@ typedef struct {
     void *m_tf_get_lpos, *m_tf_set_lpos, *m_tf_get_lrot, *m_tf_set_lrot;
     void *m_tf_get_lscale, *m_tf_set_lscale, *m_tf_child_cnt, *m_tf_get_child;
     void *m_tf_get_fwd, *m_go_get_tf, *m_comp_get_go, *m_comp_get_tf;
-    void *m_uobj_get_name, *m_uobj_destroy1;
+    void *m_uobj_get_name, *m_uobj_destroy1, *m_uobj_inst1;
+    void *m_go_ctor1, *m_go_add_comp, *m_go_get_comp, *m_go_set_active, *m_go_get_comps_children;
+    void *m_go_get_active_hier, *m_tf_set_parent;
+    void *m_cv_init, *m_anim_set_root_mot, *m_anim_set_cull, *m_smr_set_offscr;
+    void* (*object_new)(void* klass);
+    void *k_gameobject, *t_cv, *t_animator, *t_skinned_rend;
     void *f_cv_can_blink, *f_cv_footl, *f_cv_footr, *f_cv_msp, *f_pl_char;
 } CbHookEnv;
 
@@ -37,6 +42,7 @@ int cb_hooks_installed_count(void);
 int cb_hooks_total_count(void);
 void* cb_hooks_get_cached_gai(void);
 void* cb_hooks_get_cached_sfx_lib(void);
+int cb_hooks_is_in_cypher(void);
 
 #ifdef __cplusplus
 }

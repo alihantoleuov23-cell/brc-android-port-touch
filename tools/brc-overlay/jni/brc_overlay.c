@@ -648,6 +648,7 @@ static void* g_m_ui_is_showing_menu = NULL;
 static void* g_m_ui_is_top_menu = NULL;
 static void* g_f_ui_dance_ui = NULL;
 static void* g_f_ui_notif_ui = NULL;
+static void* g_f_ui_cs_ui = NULL;
 static void* g_f_seq_instance = NULL;
 static void* g_m_seq_is_in = NULL;
 static void* g_m_wh_get_cur_player = NULL;
@@ -894,6 +895,7 @@ static int g_cb_skate_off_logged = 0;
 static void* g_cb_skate_l_go = NULL;
 static void* g_cb_skate_r_go = NULL;
 static int g_cb_bmx_rig_logged = 0;
+static uint64_t g_cb_bmx_enter_ms = 0;
 static int g_cb_skate_diag_logged = 0;
 static int g_cb_spec_skate_diag_logged = 0;
 static int g_cb_spec_skate_tried = 0;
@@ -1795,6 +1797,20 @@ static void resolve_mod_syms(const void** asms, size_t count) {
         g_m_ui_is_top_menu = s_class_get_method(k_ui, "IsTopMenu", 1);
         g_f_ui_dance_ui = s_class_get_field(k_ui, "danceAbilityUI");
         g_f_ui_notif_ui = s_class_get_field(k_ui, "gameNotificationUI");
+        g_f_ui_cs_ui = s_class_get_field(k_ui, "characterSelectUI");
+        if (!g_f_ui_cs_ui) g_f_ui_cs_ui = s_class_get_field(k_ui, "charSelectUI");
+        if (!g_f_ui_cs_ui && s_class_get_fields && s_field_get_type && s_type_get_name && s_field_get_name) {
+            void* uiter = NULL; void* uf = NULL;
+            while ((uf = s_class_get_fields(k_ui, &uiter)) != NULL) {
+                void* ft = s_field_get_type(uf);
+                char* tn = ft ? s_type_get_name(ft) : NULL;
+                if (tn && strstr(tn, "CharacterSelectUI")) {
+                    g_f_ui_cs_ui = uf;
+                    diag_log("UI_CYPHER", "matched cs_ui field='%s' type='%s'", s_field_get_name(uf), tn);
+                    break;
+                }
+            }
+        }
     }
     void* k_seq = s_class_from_name(g_asm_csharp_img, "Reptile", "SequenceHandler");
     if (k_seq) {
@@ -6022,12 +6038,28 @@ static void cb_log_tf_ref(const char* tag, const char* label, void* obj) {
 }
 
 static void log_cb_bmx_rig_once(void) {
-    if (g_cb_bmx_rig_logged || !g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
+    if (g_cb_bmx_rig_logged >= 2 || !g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !is_unity_obj_alive(g_cb_swap_pl)) return;
     if (!g_f_pl_move_style || !s_field_get) return;
     int32_t ms = -1;
     s_field_get(g_cb_swap_pl, g_f_pl_move_style, &ms);
     if (ms != 1 /* MoveStyle.BMX */) return;
-    g_cb_bmx_rig_logged = 1;
+    uint64_t now_b = cb_mono_ms();
+    if (g_cb_bmx_rig_logged == 1) {
+        if (g_cb_bmx_enter_ms == 0 || (now_b - g_cb_bmx_enter_ms) < 1500ull) return;
+        g_cb_bmx_rig_logged = 2;
+    } else {
+        g_cb_bmx_rig_logged = 1;
+        g_cb_bmx_enter_ms = now_b;
+    }
+    const char* btag = (g_cb_bmx_rig_logged == 2) ? "BMX_SEAT_SS" : "BMX_SEAT";
+    if (g_cb_bmx_rig_logged == 2) {
+        void* cv_tf_ss = cb_get_go_tf(g_cb_new_cv);
+        Vec3 cvp = {0};
+        if (is_unity_obj_alive(cv_tf_ss)) tf_get_vec3(g_m_tf_get_pos, cv_tf_ss, &cvp);
+        float hth_ss = -1.0f;
+        if (g_f_pl_height_to_head) s_field_get(g_cb_swap_pl, g_f_pl_height_to_head, &hth_ss);
+        diag_log("BMX_SEAT_SS", "meta cv_y=%.3f hth=%.3f orig_hth=%.3f rig_scale=%.3f", cvp.y, hth_ss, g_cb_orig_hth, g_custom_rig_scale);
+    }
     Vec3 hl = {0.0f, 0.0f, 0.0f}, hr = {0.0f, 0.0f, 0.0f};
     if (is_unity_obj_alive(g_custom_hand_l_tf)) tf_get_vec3(g_m_tf_get_pos, g_custom_hand_l_tf, &hl);
     if (is_unity_obj_alive(g_custom_hand_r_tf)) tf_get_vec3(g_m_tf_get_pos, g_custom_hand_r_tf, &hr);
@@ -6118,16 +6150,16 @@ static void log_cb_bmx_rig_once(void) {
                 Vec3 flp = {0}; Quat flr = {0,0,0,1};
                 tf_get_vec3(g_m_tf_get_lpos, ptfs[pi], &flp);
                 tf_get_quat(g_m_tf_get_lrot, ptfs[pi], &flr);
-                diag_log("BMX_SEAT", "%s wb=%.3f fur=(%.3f,%.3f,%.3f) lpos=(%.3f,%.3f,%.3f) lrot=(%.3f,%.3f,%.3f,%.3f)",
+                diag_log(btag, "%s wb=%.3f fur=(%.3f,%.3f,%.3f) lpos=(%.3f,%.3f,%.3f) lrot=(%.3f,%.3f,%.3f,%.3f)",
                          pnames[pi], wb, pf, pu, pr, flp.x, flp.y, flp.z, flr.x, flr.y, flr.z, flr.w);
             } else {
-                diag_log("BMX_SEAT", "%s wb=%.3f fur=(%.3f,%.3f,%.3f)", pnames[pi], wb, pf, pu, pr);
+                diag_log(btag, "%s wb=%.3f fur=(%.3f,%.3f,%.3f)", pnames[pi], wb, pf, pu, pr);
             }
         }
     }
 }
 
-__attribute__((unused)) static void log_cb_skate_diag_once(void* sl_tf, void* sr_tf) {
+static void log_cb_skate_diag_once(void* sl_tf, void* sr_tf) {
     if (g_cb_skate_diag_logged || !is_unity_obj_alive(g_cb_new_cv)) return;
     g_cb_skate_diag_logged = 1;
     void* cv_tf = cb_get_go_tf(g_cb_new_cv);
@@ -6657,6 +6689,7 @@ static void cb_clear_swap_handles(void) {
     g_cb_skate_r_go = NULL;
     g_cb_skate_off_logged = 0;
     g_cb_bmx_rig_logged = 0;
+    g_cb_bmx_enter_ms = 0;
     g_cb_skate_diag_logged = 0;
     g_cb_spec_skate_diag_logged = 0;
     g_cb_spec_skate_tried = 0;
@@ -9117,6 +9150,12 @@ static int compute_ui_state_on_main_thread(void) {
             s_field_get(ui, g_f_ui_notif_ui, &nui);
             if (is_obj_alive(nui) && invoke_bool1(g_m_ui_is_top_menu, ui, nui)) return UI_STATE_GAMEPLAY;
         }
+        if (g_f_ui_cs_ui && s_field_get && g_m_ui_is_top_menu) {
+            void* csui = NULL;
+            s_field_get(ui, g_f_ui_cs_ui, &csui);
+            if (is_obj_alive(csui) && invoke_bool1(g_m_ui_is_top_menu, ui, csui)) return UI_STATE_GAMEPLAY;
+        }
+        if (cb_hooks_is_in_cypher()) return UI_STATE_GAMEPLAY;
         return UI_STATE_MENU;
     }
 
@@ -9725,6 +9764,13 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
         apply_cb_jetpack_back_offset();
         apply_cb_special_skateboard_fallback();
         log_cb_bmx_rig_once();
+        if (!g_cb_skate_diag_logged && g_f_pl_move_style && s_field_get && is_unity_obj_alive(g_cb_swap_pl)) {
+            int32_t cms = -1;
+            s_field_get(g_cb_swap_pl, g_f_pl_move_style, &cms);
+            if (cms == 3 /* MoveStyle.INLINE */) {
+                log_cb_skate_diag_once(cb_get_go_tf(g_cb_skate_l_go), cb_get_go_tf(g_cb_skate_r_go));
+            }
+        }
         set_crash_step("late_hook_done");
         g_in_late_hook = 0;
         return res;
@@ -10097,13 +10143,30 @@ static int ensure_ready(void) {
         henv.m_comp_get_tf = g_m_comp_get_tf;
         henv.m_uobj_get_name = g_m_uobj_get_name;
         henv.m_uobj_destroy1 = g_m_uobj_destroy1;
+        henv.m_uobj_inst1 = g_m_uobj_inst1;
+        henv.m_go_ctor1 = g_m_go_ctor1;
+        henv.m_go_add_comp = g_m_go_add_comp;
+        henv.m_go_get_comp = g_m_go_get_comp;
+        henv.m_go_set_active = g_m_go_set_active;
+        henv.m_go_get_comps_children = g_m_go_get_comps_children;
+        henv.m_go_get_active_hier = g_m_go_get_active_hier;
+        henv.m_tf_set_parent = g_m_tf_set_parent;
+        henv.m_cv_init = g_m_cv_init;
+        henv.m_anim_set_root_mot = g_m_anim_set_root_mot;
+        henv.m_anim_set_cull = g_m_anim_set_cull;
+        henv.m_smr_set_offscr = g_m_smr_set_offscr;
+        henv.object_new = s_object_new;
+        henv.k_gameobject = g_k_gameobject;
+        henv.t_cv = g_t_cv;
+        henv.t_animator = g_t_animator;
+        henv.t_skinned_rend = g_t_skinned_rend;
         henv.f_cv_can_blink = g_f_cv_can_blink;
         henv.f_cv_footl = g_f_cv_footl;
         henv.f_cv_footr = g_f_cv_footr;
         henv.f_cv_msp = g_f_cv_move_style_props;
         henv.f_pl_char = g_f_pl_char;
         int cb_hc = cb_hooks_install(&henv);
-        diag_log("CB_BUILD", "phase=4 hooks=%d/%d", cb_hc, cb_hooks_total_count());
+        diag_log("CB_BUILD", "phase=5 hooks=%d/%d", cb_hc, cb_hooks_total_count());
     }
     resolve_music_syms(asms, count);
     return 1;
