@@ -277,25 +277,41 @@ static void* hook_cc_get_visual(void* self, int32_t ch, const void* mi) {
 }
 
 static void* build_cb_custom_visual(int32_t ch, const CbCharacter* cc, void* anim_ctrl, uint8_t ik, float ground_limit) {
-    if (!cc || !cc->loaded || !cc->prefab_go) return NULL;
-    if (g_env.is_unity_alive && !g_env.is_unity_alive(cc->prefab_go)) return NULL;
+    if (!cc || !cc->loaded || !cc->prefab_go) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR build_cv ch=%d reason=bad_cc(cc=%p ld=%d p=%p)", ch, cc, cc ? cc->loaded : -1, cc ? cc->prefab_go : NULL);
+        return NULL;
+    }
+    if (g_env.is_unity_alive && !g_env.is_unity_alive(cc->prefab_go)) {
+        if (g_env.log_fn) g_env.log_fn("VISUAL_WARN", "CYPHER build_cv ch=%d reason=prefab_dead(p=%p)", ch, cc->prefab_go);
+        return NULL;
+    }
     if (!g_env.object_new || !g_env.k_gameobject || !g_env.m_go_ctor1 || !g_env.m_go_add_comp ||
         !g_env.m_go_set_active || !g_env.m_tf_set_parent || !g_env.m_uobj_inst1 ||
-        !g_env.t_cv || !g_env.m_cv_init || !g_env.runtime_invoke) return NULL;
+        !g_env.t_cv || !g_env.m_cv_init || !g_env.runtime_invoke) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR build_cv ch=%d reason=missing_api", ch);
+        return NULL;
+    }
     void* wrapper = g_env.object_new(g_env.k_gameobject);
-    if (!wrapper) return NULL;
+    if (!wrapper) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR build_cv ch=%d reason=obj_new_null", ch);
+        return NULL;
+    }
     char wlabel[96];
     snprintf(wlabel, sizeof(wlabel), "%s Visuals", cc->name[0] ? cc->name : "Custom");
     void* wname = g_env.string_new ? g_env.string_new(wlabel) : NULL;
     void* exc = NULL;
     if (wname) { void* ca[1] = { wname }; g_env.runtime_invoke(g_env.m_go_ctor1, wrapper, ca, &exc); }
-    if (exc || (g_env.is_unity_alive && !g_env.is_unity_alive(wrapper))) return NULL;
+    if (exc || (g_env.is_unity_alive && !g_env.is_unity_alive(wrapper))) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR build_cv ch=%d reason=go_ctor exc=%p", ch, exc);
+        return NULL;
+    }
     uint8_t off = 0, on = 1;
     void* sa_off[1] = { &off };
     void* sa_on[1] = { &on };
     exc = NULL; g_env.runtime_invoke(g_env.m_go_set_active, wrapper, sa_off, &exc);
     void* wrap_tf = obj_to_tf(wrapper);
     if (!wrap_tf) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR build_cv ch=%d reason=wrap_tf_null", ch);
         if (g_m_uobj_destroy) { void* da[1] = { wrapper }; void* de = NULL; g_env.runtime_invoke(g_m_uobj_destroy, NULL, da, &de); }
         return NULL;
     }
@@ -303,6 +319,7 @@ static void* build_cb_custom_visual(int32_t ch, const CbCharacter* cc, void* ani
     exc = NULL;
     void* model = g_env.runtime_invoke(g_env.m_uobj_inst1, NULL, ia, &exc);
     if (exc || !model || (g_env.is_unity_alive && !g_env.is_unity_alive(model))) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR build_cv ch=%d reason=inst_fail exc=%p model=%p", ch, exc, model);
         if (g_m_uobj_destroy) { void* da[1] = { wrapper }; void* de = NULL; g_env.runtime_invoke(g_m_uobj_destroy, NULL, da, &de); }
         return NULL;
     }
@@ -343,6 +360,7 @@ static void* build_cb_custom_visual(int32_t ch, const CbCharacter* cc, void* ani
     void* aca[1] = { g_env.t_cv }; exc = NULL;
     void* new_cv = g_env.runtime_invoke(g_env.m_go_add_comp, wrapper, aca, &exc);
     if (exc || !new_cv || (g_env.is_unity_alive && !g_env.is_unity_alive(new_cv))) {
+        if (g_env.log_fn) g_env.log_fn("CB_CYPHER", "ERR build_cv ch=%d reason=add_cv_fail exc=%p cv=%p", ch, exc, new_cv);
         if (g_m_uobj_destroy) { void* da[1] = { wrapper }; void* de = NULL; g_env.runtime_invoke(g_m_uobj_destroy, NULL, da, &de); }
         return NULL;
     }
@@ -735,6 +753,11 @@ static void hook_cs_populate(void* self, void* player, const void* mi) {
         const CbCharacter* cc = cb_db_get_by_index(i);
         if (!cc || !cc->active || cc->char_id <= max_c || !cc->cypher_enabled || cc->char_id == pchar) continue;
         if (!cc->loaded) { skipped_unloaded++; continue; }
+        if (!cc->prefab_go || (g_env.is_unity_alive && !g_env.is_unity_alive(cc->prefab_go))) {
+            skipped_unloaded++;
+            if (g_env.log_fn) g_env.log_fn("VISUAL_WARN", "CYPHER populate dead_prefab ch=%d p=%p", cc->char_id, cc->prefab_go);
+            continue;
+        }
         int32_t val = cc->char_id;
         void* args[1] = { &val };
         void* exc = NULL;
@@ -1012,6 +1035,35 @@ static void hook_cs_create_char(void* self, int32_t ch, int32_t num_in_circle, i
         return;
     }
     if (g_orig_cs_create_char) g_orig_cs_create_char(self, ch, num_in_circle, start_state, mi);
+    if (g_env.log_fn && g_f_cs_chars_in_circle && g_env.m_tf_get_pos && g_f_csc_visual && g_env.runtime_invoke) {
+        void* arr = get_ref_field(self, g_f_cs_chars_in_circle);
+        if (arr) {
+            uintptr_t len = *(const uintptr_t*)((const uint8_t*)arr + 0x18);
+            void* const* items = (void* const*)((const uint8_t*)arr + 0x20);
+            CbVec3 pos[16]; int ids[16]; int cnt = 0;
+            for (uintptr_t i = 0; i < len && i < 16; i++) {
+                void* ci = items[i];
+                if (!ci || (g_env.is_unity_alive && !g_env.is_unity_alive(ci))) continue;
+                void* cv = get_ref_field(ci, g_f_csc_visual);
+                void* tf = cv ? obj_to_tf(cv) : NULL;
+                if (!tf) continue;
+                void* pe = NULL; void* bp = g_env.runtime_invoke(g_env.m_tf_get_pos, tf, NULL, &pe);
+                if (pe || !bp) continue;
+                pos[cnt] = *(const CbVec3*)((const uint8_t*)bp + 0x10);
+                ids[cnt] = (int)i;
+                cnt++;
+            }
+            for (int a = 0; a < cnt; a++) {
+                for (int b = a + 1; b < cnt; b++) {
+                    float dx = pos[a].x - pos[b].x, dz = pos[a].z - pos[b].z;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < 0.35f * 0.35f) {
+                        g_env.log_fn("VISUAL_WARN", "CYPHER overlap slot=%d slot=%d dist_sq=%.3f", ids[a], ids[b], d2);
+                    }
+                }
+            }
+        }
+    }
 }
 
 static void* hook_ssd_get_progress(void* self, int32_t ch, const void* mi) {
@@ -1375,7 +1427,7 @@ int cb_hooks_install(const CbHookEnv* env) {
     }
 
     if (g_env.log_fn) {
-        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=8 mode_active=%d max_char=%d gg_show=%d)",
+        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=9 mode_active=%d max_char=%d gg_show=%d)",
                      g_hooks_ok, g_hooks_total, g_mode_active_val, cb_db_characters_max(), g_gg_state_show_piece);
     }
     return g_hooks_ok;
