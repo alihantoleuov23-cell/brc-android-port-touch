@@ -28,8 +28,8 @@
 
 typedef void* (*fn_ab_get_names)(void* ab_self);
 
-#define DIAG_RING_LINES 240
-#define DIAG_LINE_CAP 320
+#define DIAG_RING_LINES 2048
+#define DIAG_LINE_CAP 512
 static pthread_mutex_t g_diag_lock = PTHREAD_MUTEX_INITIALIZER;
 static FILE* g_diag_fp = NULL;
 static int g_diag_recording = 0;
@@ -902,6 +902,9 @@ static int g_cb_skate_diag_logged = 0;
 static int g_cb_skate_auto_aligned = 0;
 static float g_cb_skate_auto_lrot[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 static float g_cb_skate_auto_rrot[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+static int g_cb_orig_skate_basis_ok[2] = { 0, 0 };
+static float g_cb_orig_skate_basis[2][4] = { { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } };
+static int g_cb_prop_cs_logged_mask = 0;
 static float g_cb_height_scale = 1.0f;
 static int g_cb_spec_skate_diag_logged = 0;
 static int g_cb_spec_skate_tried = 0;
@@ -5518,8 +5521,8 @@ static uint64_t cb_mono_ms(void) {
 
 /* [PATCH:board-pos-multi-anim] */
 static int g_cb_board_pos_cnt = 0;
-static int32_t g_cb_board_pos_ms[6] = { -1, -1, -1, -1, -1, -1 };
-static int32_t g_cb_board_pos_anims[6] = { 0, 0, 0, 0, 0, 0 };
+static int32_t g_cb_board_pos_ms[32];
+static int32_t g_cb_board_pos_anims[32];
 static uint64_t g_cb_board_pos_last_ms = 0;
 
 static void* cb_obj_to_go(void* obj);
@@ -5580,6 +5583,130 @@ static void cb_sample_orig_props_diag(void* orig_cv) {
         Vec3 dc = quat_rotate_vec3(inv_o_cv, vec3_sub(wp, o_cv_p));
         diag_log("BOARD_ORIG", "%s lpos=(%.3f,%.3f,%.3f) lrot=(%.3f,%.3f,%.3f,%.3f) lsc=(%.2f,%.2f,%.2f) d_cv=(%.3f,%.3f,%.3f)",
                  k_brd_orig[i], lp.x, lp.y, lp.z, lr.x, lr.y, lr.z, lr.w, ls.x, ls.y, ls.z, dc.x, dc.y, dc.z);
+    }
+}
+
+static Quat cb_mat3_to_quat(float m00, float m01, float m02, float m10, float m11, float m12, float m20, float m21, float m22) {
+    float tr = m00 + m11 + m22;
+    Quat q;
+    if (tr > 0.0f) {
+        float s = sqrtf(tr + 1.0f) * 2.0f;
+        q.x = (m21 - m12) / s; q.y = (m02 - m20) / s; q.z = (m10 - m01) / s; q.w = 0.25f * s;
+    } else if (m00 > m11 && m00 > m22) {
+        float s = sqrtf(1.0f + m00 - m11 - m22) * 2.0f;
+        q.x = 0.25f * s; q.y = (m01 + m10) / s; q.z = (m02 + m20) / s; q.w = (m21 - m12) / s;
+    } else if (m11 > m22) {
+        float s = sqrtf(1.0f + m11 - m00 - m22) * 2.0f;
+        q.x = (m01 + m10) / s; q.y = 0.25f * s; q.z = (m12 + m21) / s; q.w = (m02 - m20) / s;
+    } else {
+        float s = sqrtf(1.0f + m22 - m00 - m11) * 2.0f;
+        q.x = (m02 + m20) / s; q.y = (m12 + m21) / s; q.z = 0.25f * s; q.w = (m10 - m01) / s;
+    }
+    return quat_normalize(q);
+}
+
+static Quat cb_snap_quat_cube(Quat q) {
+    Vec3 cx = quat_rotate_vec3(q, (Vec3){ 1.0f, 0.0f, 0.0f });
+    Vec3 cy = quat_rotate_vec3(q, (Vec3){ 0.0f, 1.0f, 0.0f });
+    Vec3 cz = quat_rotate_vec3(q, (Vec3){ 0.0f, 0.0f, 1.0f });
+    float cols[3][3] = {
+        { cx.x, cx.y, cx.z },
+        { cy.x, cy.y, cy.z },
+        { cz.x, cz.y, cz.z }
+    };
+    static const float axes[6][3] = {
+        { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }
+    };
+    float best = -1e9f;
+    int bx = 0, by = 2, bz = 4;
+    for (int ix = 0; ix < 6; ix++) {
+        for (int iy = 0; iy < 6; iy++) {
+            if (ix / 2 == iy / 2) continue;
+            float crx = axes[ix][1] * axes[iy][2] - axes[ix][2] * axes[iy][1];
+            float cry = axes[ix][2] * axes[iy][0] - axes[ix][0] * axes[iy][2];
+            float crz = axes[ix][0] * axes[iy][1] - axes[ix][1] * axes[iy][0];
+            int iz = -1;
+            for (int k = 0; k < 6; k++) {
+                if (axes[k][0] == crx && axes[k][1] == cry && axes[k][2] == crz) { iz = k; break; }
+            }
+            if (iz < 0) continue;
+            float sc = (cols[0][0] * axes[ix][0] + cols[0][1] * axes[ix][1] + cols[0][2] * axes[ix][2]) +
+                       (cols[1][0] * axes[iy][0] + cols[1][1] * axes[iy][1] + cols[1][2] * axes[iy][2]) +
+                       (cols[2][0] * axes[iz][0] + cols[2][1] * axes[iz][1] + cols[2][2] * axes[iz][2]);
+            if (sc > best) { best = sc; bx = ix; by = iy; bz = iz; }
+        }
+    }
+    return cb_mat3_to_quat(
+        axes[bx][0], axes[by][0], axes[bz][0],
+        axes[bx][1], axes[by][1], axes[bz][1],
+        axes[bx][2], axes[by][2], axes[bz][2]
+    );
+}
+
+static void cb_capture_orig_skate_basis(void* orig_cv) {
+    g_cb_orig_skate_basis_ok[0] = 0;
+    g_cb_orig_skate_basis_ok[1] = 0;
+    if (!is_unity_obj_alive(orig_cv) || !g_m_tf_get_rot || !g_m_tf_get_pos) return;
+    void* o_cv_tf = cb_get_go_tf(orig_cv);
+    if (!is_unity_obj_alive(o_cv_tf)) return;
+    Quat o_cv_q = { 0, 0, 0, 1 };
+    if (!tf_get_quat(g_m_tf_get_rot, o_cv_tf, &o_cv_q)) return;
+    Vec3 o_cv_up = quat_rotate_vec3(o_cv_q, (Vec3){ 0.0f, 1.0f, 0.0f });
+    Vec3 o_cv_fwd = quat_rotate_vec3(o_cv_q, (Vec3){ 0.0f, 0.0f, 1.0f });
+    o_cv_fwd.y = 0.0f;
+    if (vec3_len(o_cv_fwd) < 1e-4f) o_cv_fwd = (Vec3){ 0.0f, 0.0f, 1.0f };
+    o_cv_fwd = vec3_norm(o_cv_fwd);
+    void* o_anim = cb_get_ref_field(orig_cv, g_f_cv_anim);
+    void* o_feet[2] = { cb_get_ref_field(orig_cv, g_f_cv_footl), cb_get_ref_field(orig_cv, g_f_cv_footr) };
+    int32_t toe_ids[2] = { 19, 20 };
+    const char* fn[2] = { "L", "R" };
+    for (int i = 0; i < 2; i++) {
+        if (!is_unity_obj_alive(o_feet[i])) continue;
+        Quat o_fq = { 0, 0, 0, 1 };
+        Vec3 o_fp = { 0, 0, 0 }, o_tp = { 0, 0, 0 };
+        if (!tf_get_quat(g_m_tf_get_rot, o_feet[i], &o_fq)) continue;
+        int has_fp = tf_get_vec3(g_m_tf_get_pos, o_feet[i], &o_fp);
+        void* o_toe = get_anim_bone_safe(o_anim, toe_ids[i]);
+        int has_toe = is_unity_obj_alive(o_toe) && has_fp && tf_get_vec3(g_m_tf_get_pos, o_toe, &o_tp);
+        Vec3 o_fw = o_cv_fwd;
+        float dy_ft = 9.0f;
+        if (has_toe) {
+            dy_ft = o_tp.y - o_fp.y;
+            Vec3 d = { o_tp.x - o_fp.x, 0.0f, o_tp.z - o_fp.z };
+            if (vec3_len(d) > 0.03f) o_fw = vec3_norm(d);
+        }
+        Quat o_look = cb_quat_look_rot(o_fw, (Vec3){ 0.0f, 1.0f, 0.0f });
+        Quat q_raw = quat_normalize(quat_mul(cb_quat_conj(o_look), o_fq));
+        Quat q_snap = cb_snap_quat_cube(q_raw);
+        int flat = (o_cv_up.y > 0.90f && has_toe && fabsf(dy_ft) < 0.09f) ? 1 : 0;
+        Quat q_use = flat ? q_raw : q_snap;
+        g_cb_orig_skate_basis[i][0] = q_use.x;
+        g_cb_orig_skate_basis[i][1] = q_use.y;
+        g_cb_orig_skate_basis[i][2] = q_use.z;
+        g_cb_orig_skate_basis[i][3] = q_use.w;
+        g_cb_orig_skate_basis_ok[i] = 1;
+        diag_log("SKATE_BASIS", "%s flat=%d dy=%.3f raw=(%.3f,%.3f,%.3f,%.3f) snap=(%.3f,%.3f,%.3f,%.3f) use=(%.3f,%.3f,%.3f,%.3f)",
+                 fn[i], flat, dy_ft,
+                 q_raw.x, q_raw.y, q_raw.z, q_raw.w,
+                 q_snap.x, q_snap.y, q_snap.z, q_snap.w,
+                 q_use.x, q_use.y, q_use.z, q_use.w);
+    }
+    void* o_msp = cb_get_ref_field(orig_cv, g_f_cv_move_style_props);
+    if (is_obj_alive(o_msp) && s_object_get_class && s_class_get_field && g_m_tf_get_lpos && g_m_tf_get_lrot) {
+        void* mk = s_object_get_class(o_msp);
+        static const char* const k_sk[2] = { "skateL", "skateR" };
+        for (int i = 0; i < 2; i++) {
+            void* f = s_class_get_field(mk, k_sk[i]);
+            void* stf = f ? cb_get_go_tf(cb_get_ref_field(o_msp, f)) : NULL;
+            if (!is_unity_obj_alive(stf)) continue;
+            Vec3 lp = { 0, 0, 0 }, ls = { 1, 1, 1 };
+            Quat lr = { 0, 0, 0, 1 };
+            tf_get_vec3(g_m_tf_get_lpos, stf, &lp);
+            tf_get_quat(g_m_tf_get_lrot, stf, &lr);
+            tf_get_vec3(g_m_tf_get_lscale, stf, &ls);
+            diag_log("SKATE_BASIS", "orig_%s lpos=(%.3f,%.3f,%.3f) lrot=(%.3f,%.3f,%.3f,%.3f) lsc=(%.2f,%.2f,%.2f)",
+                     k_sk[i], lp.x, lp.y, lp.z, lr.x, lr.y, lr.z, lr.w, ls.x, ls.y, ls.z);
+        }
     }
 }
 
@@ -6161,8 +6288,28 @@ static void log_cb_bmx_rig_once(void) {
         int rlen = cb_go_count_rends(go, &en);
         Vec3 wp = {0.0f, 0.0f, 0.0f};
         if (is_unity_obj_alive(tf)) tf_get_vec3(g_m_tf_get_pos, tf, &wp);
-        diag_log("BMX_RIG", "field '%s' tf=%p par='%s' act=%d/%d rlen=%d en=%d pos=(%.3f,%.3f,%.3f)",
-                 fn, tf, pnm, act_s, act_h, rlen, en, wp.x, wp.y, wp.z);
+        Vec3 x_ls = {1,1,1}, x_ws = {1,1,1};
+        if (is_unity_obj_alive(tf)) {
+            tf_get_vec3(g_m_tf_get_lscale, tf, &x_ls);
+            if (g_m_tf_get_lossy_scale) tf_get_vec3(g_m_tf_get_lossy_scale, tf, &x_ws);
+        }
+        diag_log("BMX_RIG", "field '%s' tf=%p par='%s' act=%d/%d rlen=%d en=%d pos=(%.3f,%.3f,%.3f) lsc=(%.2f,%.2f,%.2f) wsc=(%.2f,%.2f,%.2f)",
+                 fn, tf, pnm, act_s, act_h, rlen, en, wp.x, wp.y, wp.z,
+                 x_ls.x, x_ls.y, x_ls.z, x_ws.x, x_ws.y, x_ws.z);
+        if (is_unity_obj_alive(go) && g_t_mesh_filter && g_m_go_get_comps_children && g_m_mf_get_shmesh && g_m_mesh_get_bounds) {
+            uint8_t xinc = 1; void* xma[2] = { g_t_mesh_filter, &xinc }; void* xem = NULL;
+            void* xmarr = s_runtime_invoke(g_m_go_get_comps_children, go, xma, &xem);
+            if (!xem && xmarr && *(const int32_t*)((const uint8_t*)xmarr + 0x18) > 0) {
+                void* xmf = ((void* const*)((const uint8_t*)xmarr + 0x20))[0];
+                void* xes = NULL; void* xsm = is_unity_obj_alive(xmf) ? s_runtime_invoke(g_m_mf_get_shmesh, xmf, NULL, &xes) : NULL;
+                void* xeb = NULL; void* xbb = (!xes && is_unity_obj_alive(xsm)) ? s_runtime_invoke(g_m_mesh_get_bounds, xsm, NULL, &xeb) : NULL;
+                if (!xeb && xbb) {
+                    const float* bf = (const float*)((const uint8_t*)xbb + 0x10);
+                    diag_log("BMX_XRAY", "%s bounds ctr=(%.3f,%.3f,%.3f) size=(%.3f,%.3f,%.3f)",
+                             fn, bf[0], bf[1], bf[2], bf[3] * 2.0f, bf[4] * 2.0f, bf[5] * 2.0f);
+                }
+            }
+        }
         int budget = 24;
         if (is_unity_obj_alive(tf)) cb_log_bmx_children_rec(tf, 1, &budget);
     }
@@ -6276,6 +6423,30 @@ static void log_cb_skate_diag_once(void* sl_tf, void* sr_tf) {
                  snm[i], nm, pnm, act_s, act_h, rlen, en,
                  lp.x, lp.y, lp.z, lr.x, lr.y, lr.z, lr.w, ls.x, ls.y, ls.z,
                  wp.x, wp.y, wp.z, wf.x, wf.y, wf.z);
+        if (is_unity_obj_alive(sgo) && g_t_mesh_filter && g_m_go_get_comps_children && g_m_mf_get_shmesh && g_m_mesh_get_bounds) {
+            uint8_t inc = 1;
+            void* ma[2] = { g_t_mesh_filter, &inc };
+            void* em = NULL;
+            void* marr = s_runtime_invoke(g_m_go_get_comps_children, sgo, ma, &em);
+            if (!em && marr) {
+                int32_t mlen = *(const int32_t*)((const uint8_t*)marr + 0x18);
+                void* const* mitems = (void* const*)((const uint8_t*)marr + 0x20);
+                for (int32_t mi = 0; mi < mlen && mi < 3; mi++) {
+                    if (!is_unity_obj_alive(mitems[mi])) continue;
+                    void* esm = NULL;
+                    void* sm = s_runtime_invoke(g_m_mf_get_shmesh, mitems[mi], NULL, &esm);
+                    if (esm || !is_unity_obj_alive(sm)) continue;
+                    void* eb = NULL;
+                    void* bbox = s_runtime_invoke(g_m_mesh_get_bounds, sm, NULL, &eb);
+                    if (eb || !bbox) continue;
+                    const float* bf = (const float*)((const uint8_t*)bbox + 0x10);
+                    char mn[48] = "?";
+                    get_obj_name_safe(sm, mn, sizeof(mn));
+                    diag_log("SKATE_BOUNDS", "%s[%d] mesh='%s' ctr=(%.3f,%.3f,%.3f) size=(%.3f,%.3f,%.3f)",
+                             snm[i], (int)mi, mn, bf[0], bf[1], bf[2], bf[3] * 2.0f, bf[4] * 2.0f, bf[5] * 2.0f);
+                }
+            }
+        }
     }
     static const int32_t hb_ids[4] = { 5, 6, 19, 20 };
     static const char* hb_nm[4] = { "hb.LeftFoot", "hb.RightFoot", "hb.LeftToes", "hb.RightToes" };
@@ -6625,7 +6796,7 @@ static void cb_ensure_special_skateboard(void* pl, void* cv) {
 }
 
 static void log_cb_skateboard_pos_once(void* pl, void* cv, int32_t ms) {
-    if ((ms != 2 && ms != 4) || g_cb_board_pos_cnt >= 6) return;
+    if ((ms != 2 && ms != 4) || g_cb_board_pos_cnt >= 32) return;
     if (!is_unity_obj_alive(pl) || !is_unity_obj_alive(cv) || !g_f_cv_move_style_props) return;
     int32_t cur_anim = 0;
     if (g_f_pl_cur_anim) s_field_get(pl, g_f_pl_cur_anim, &cur_anim);
@@ -6633,7 +6804,7 @@ static void log_cb_skateboard_pos_once(void* pl, void* cv, int32_t ms) {
         if (g_cb_board_pos_ms[i] == ms && g_cb_board_pos_anims[i] == cur_anim) return;
     }
     uint64_t now = cb_mono_ms();
-    if (g_cb_board_pos_last_ms != 0 && (now - g_cb_board_pos_last_ms) < 600ull) return;
+    if (g_cb_board_pos_last_ms != 0 && (now - g_cb_board_pos_last_ms) < 250ull) return;
     void* msp = cb_get_ref_field(cv, g_f_cv_move_style_props);
     if (!is_obj_alive(msp) || !s_object_get_class || !s_class_get_field) return;
     void* mk = s_object_get_class(msp);
@@ -6695,12 +6866,24 @@ static void log_cb_skateboard_pos_once(void* pl, void* cv, int32_t ms) {
              cb_go_get_bool(g_m_go_get_active_hier, bgo),
              pn, lp.x, lp.y, lp.z, lr.x, lr.y, lr.z, lr.w, ls.x, ls.y, ls.z, ws.x, ws.y, ws.z,
              pws.x, pws.y, pws.z, wp.y - cv_p.y, hips_y, b_up.y, dFL, dyL, dFR, dyR, dHL, dHR);
+    {
+        Vec3 b_f = quat_rotate_vec3(wr, (Vec3){ 0, 0, 1 });
+        Vec3 b_r = quat_rotate_vec3(wr, (Vec3){ 1, 0, 0 });
+        Vec3 hl_d = vec3_sub(hpL, wp), hr_d = vec3_sub(hpR, wp);
+        Vec3 fl_d = vec3_sub(fpL, wp), fr_d = vec3_sub(fpR, wp);
+        diag_log("BOARD_XRAY", "anim=%d hL_fur=(%.3f,%.3f,%.3f) hR_fur=(%.3f,%.3f,%.3f) fL_fur=(%.3f,%.3f,%.3f) fR_fur=(%.3f,%.3f,%.3f)",
+                 (int)cur_anim,
+                 vec3_dot(hl_d, b_f), vec3_dot(hl_d, b_up), vec3_dot(hl_d, b_r),
+                 vec3_dot(hr_d, b_f), vec3_dot(hr_d, b_up), vec3_dot(hr_d, b_r),
+                 vec3_dot(fl_d, b_f), vec3_dot(fl_d, b_up), vec3_dot(fl_d, b_r),
+                 vec3_dot(fr_d, b_f), vec3_dot(fr_d, b_up), vec3_dot(fr_d, b_r));
+    }
 }
 
 static void apply_cb_prop_counter_scale(int32_t ms) {
     if (!g_cb_swapped_active || !is_unity_obj_alive(g_cb_new_cv) || !g_f_cv_move_style_props) return;
     float s = g_cb_height_scale;
-    if (!isfinite(s) || fabsf(s - 1.0f) <= 0.06f) return;
+    if (!isfinite(s) || s < 0.2f || fabsf(s - 1.0f) <= 0.06f) return;
     if (!g_m_tf_get_parent || !g_m_tf_get_pos || !g_m_tf_set_pos || !g_m_tf_set_lscale) return;
     void* cv_tf = cb_get_go_tf(g_cb_new_cv);
     if (!is_unity_obj_alive(cv_tf)) return;
@@ -6714,13 +6897,18 @@ static void apply_cb_prop_counter_scale(int32_t ms) {
         "bmxGear", "bmxPedalL", "bmxPedalR"
     };
     static const char* const k_brd[1] = { "skateboard" };
+    static const char* const k_spc[2] = { "specialSkateBoard", "specialSkateboard" };
     const char* const* names = NULL;
     int ncount = 0;
     if (ms == 1 /* BMX */) { names = k_bmx; ncount = 7; }
     else if (ms == 2 /* SKATEBOARD */) { names = k_brd; ncount = 1; }
+    else if (ms == 4 /* SPECIAL_SKATEBOARD */) { names = k_spc; ncount = 2; }
     else return;
     float inv_s = 1.0f / s;
     Vec3 inv_v = { inv_s, inv_s, inv_s };
+    int n_ok = 0, err_p = 0, err_s = 0;
+    void* first_tf = NULL;
+    const char* first_nm = "?";
     for (int i = 0; i < ncount; i++) {
         void* f = s_class_get_field(mk, names[i]);
         if (!f) continue;
@@ -6738,6 +6926,22 @@ static void apply_cb_prop_counter_scale(int32_t ms) {
         void* sa[1] = { &inv_v };
         void* e2 = NULL;
         s_runtime_invoke(g_m_tf_set_lscale, tf, sa, &e2);
+        if (e1) err_p++;
+        if (e2) err_s++;
+        if (!first_tf) { first_tf = tf; first_nm = names[i]; }
+        n_ok++;
+    }
+    int bit = (ms == 1) ? 1 : (ms == 2) ? 2 : 4;
+    if (n_ok > 0 && !(g_cb_prop_cs_logged_mask & bit)) {
+        g_cb_prop_cs_logged_mask |= bit;
+        Vec3 ls_a = { 1, 1, 1 }, ws_a = { 1, 1, 1 };
+        if (is_unity_obj_alive(first_tf)) {
+            tf_get_vec3(g_m_tf_get_lscale, first_tf, &ls_a);
+            if (g_m_tf_get_lossy_scale) tf_get_vec3(g_m_tf_get_lossy_scale, first_tf, &ws_a);
+        }
+        diag_log("PROP_CS", "ms=%d s=%.3f inv=%.3f ok=%d/%d first='%s' lsc=(%.3f,%.3f,%.3f) wsc=(%.3f,%.3f,%.3f) ep=%d es=%d",
+                 (int)ms, s, inv_s, n_ok, ncount, first_nm,
+                 ls_a.x, ls_a.y, ls_a.z, ws_a.x, ws_a.y, ws_a.z, err_p, err_s);
     }
 }
 
@@ -6776,13 +6980,21 @@ static void apply_cb_inline_skate_auto_align(void) {
                 if (vec3_len(d) > 0.03f) fw = vec3_norm(d);
             }
             Quat qt = cb_quat_look_rot(fw, (Vec3){ 0.0f, 1.0f, 0.0f });
-            Quat lr = quat_mul(cb_quat_conj(fq), qt);
+            if (g_cb_orig_skate_basis_ok[i]) {
+                Quat bq = {
+                    g_cb_orig_skate_basis[i][0], g_cb_orig_skate_basis[i][1],
+                    g_cb_orig_skate_basis[i][2], g_cb_orig_skate_basis[i][3]
+                };
+                qt = quat_normalize(quat_mul(qt, bq));
+            }
+            Quat lr = quat_normalize(quat_mul(cb_quat_conj(fq), qt));
             out_q[i][0] = lr.x; out_q[i][1] = lr.y; out_q[i][2] = lr.z; out_q[i][3] = lr.w;
             ok++;
         }
         if (ok < 2) return;
         g_cb_skate_auto_aligned = 1;
-        diag_log("SKATE_ALIGN", "AUTO L=(%.3f,%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f,%.3f)",
+        diag_log("SKATE_ALIGN", "BASIS=%d/%d L=(%.3f,%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f,%.3f)",
+                 g_cb_orig_skate_basis_ok[0], g_cb_orig_skate_basis_ok[1],
                  g_cb_skate_auto_lrot[0], g_cb_skate_auto_lrot[1], g_cb_skate_auto_lrot[2], g_cb_skate_auto_lrot[3],
                  g_cb_skate_auto_rrot[0], g_cb_skate_auto_rrot[1], g_cb_skate_auto_rrot[2], g_cb_skate_auto_rrot[3]);
     }
@@ -6790,6 +7002,25 @@ static void apply_cb_inline_skate_auto_align(void) {
     s_runtime_invoke(g_m_tf_set_lrot, sl_tf, la, &el);
     void* ra[1] = { g_cb_skate_auto_rrot }; void* er = NULL;
     s_runtime_invoke(g_m_tf_set_lrot, sr_tf, ra, &er);
+    static int s_sxray = 0;
+    if (!s_sxray && g_cb_skate_auto_aligned) {
+        s_sxray = 1;
+        void* stfs[2] = { sl_tf, sr_tf };
+        const char* sn[2] = { "L", "R" };
+        for (int i = 0; i < 2; i++) {
+            Quat wq = { 0, 0, 0, 1 };
+            Vec3 wp = { 0 }, ws = { 1, 1, 1 };
+            tf_get_quat(g_m_tf_get_rot, stfs[i], &wq);
+            tf_get_vec3(g_m_tf_get_pos, stfs[i], &wp);
+            if (g_m_tf_get_lossy_scale) tf_get_vec3(g_m_tf_get_lossy_scale, stfs[i], &ws);
+            Vec3 wf = quat_rotate_vec3(wq, (Vec3){ 0, 0, 1 });
+            Vec3 wu = quat_rotate_vec3(wq, (Vec3){ 0, 1, 0 });
+            Vec3 wr = quat_rotate_vec3(wq, (Vec3){ 1, 0, 0 });
+            diag_log("SKATE_XRAY", "%s wpos=(%.3f,%.3f,%.3f) wsc=(%.2f,%.2f,%.2f) wfwd=(%.2f,%.2f,%.2f) wup=(%.2f,%.2f,%.2f) wright=(%.2f,%.2f,%.2f)",
+                     sn[i], wp.x, wp.y, wp.z, ws.x, ws.y, ws.z,
+                     wf.x, wf.y, wf.z, wu.x, wu.y, wu.z, wr.x, wr.y, wr.z);
+        }
+    }
 }
 
 static void apply_cb_special_skateboard_fallback(void) {
@@ -6844,6 +7075,13 @@ static void cb_clear_swap_handles(void) {
     g_cb_skate_auto_lrot[2] = 0.0f; g_cb_skate_auto_lrot[3] = 1.0f;
     g_cb_skate_auto_rrot[0] = 0.0f; g_cb_skate_auto_rrot[1] = 0.0f;
     g_cb_skate_auto_rrot[2] = 0.0f; g_cb_skate_auto_rrot[3] = 1.0f;
+    g_cb_orig_skate_basis_ok[0] = 0;
+    g_cb_orig_skate_basis_ok[1] = 0;
+    g_cb_orig_skate_basis[0][0] = 0.0f; g_cb_orig_skate_basis[0][1] = 0.0f;
+    g_cb_orig_skate_basis[0][2] = 0.0f; g_cb_orig_skate_basis[0][3] = 1.0f;
+    g_cb_orig_skate_basis[1][0] = 0.0f; g_cb_orig_skate_basis[1][1] = 0.0f;
+    g_cb_orig_skate_basis[1][2] = 0.0f; g_cb_orig_skate_basis[1][3] = 1.0f;
+    g_cb_prop_cs_logged_mask = 0;
     g_cb_height_scale = 1.0f;
     g_cb_spec_skate_diag_logged = 0;
     g_cb_spec_skate_tried = 0;
@@ -6866,7 +7104,7 @@ static void cb_clear_swap_handles(void) {
     }
     g_cb_board_pos_cnt = 0;
     g_cb_board_pos_last_ms = 0;
-    for (int bi = 0; bi < 6; bi++) {
+    for (int bi = 0; bi < 32; bi++) {
         g_cb_board_pos_ms[bi] = -1;
         g_cb_board_pos_anims[bi] = 0;
     }
@@ -7313,7 +7551,9 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
 
     /* 3. PlayerStreamingComponent.UpdateCharacterModel(): save originals, deactivate old CV, reparent & bind new CV */
     set_crash_step("cb_swap_reparent");
+    float saved_cb_hs = g_cb_height_scale;
     cb_clear_swap_handles();
+    g_cb_height_scale = saved_cb_hs;
     g_cb_swap_pl = pl;
     g_cb_orig_cv = orig_cv;
     g_cb_orig_cv_gc = s_gchandle_new ? s_gchandle_new(orig_cv, 0) : 0;
@@ -7343,8 +7583,9 @@ static int try_crewboom_replace_player_visual(void* pl, void* orig_cv, void* ori
     int32_t eq_ms = 0;
     if (g_f_pl_move_style_eq) s_field_get(pl, g_f_pl_move_style_eq, &eq_ms);
 
-    /* Sample vanilla CharacterVisual BMX/board transforms (read-only diag) while orig_cv_go is still active */
+    /* Sample vanilla CharacterVisual BMX/board transforms & inline skate axis basis while orig_cv_go is still active */
     cb_sample_orig_props_diag(orig_cv);
+    cb_capture_orig_skate_basis(orig_cv);
 
     /* Deactivate old vanilla CharacterVisual (kept intact for clean instant restore on skin disable) */
     {
@@ -9966,7 +10207,7 @@ static void* hook_late_update_invoker(void* mp, const void* mi, void* obj, void*
         if (g_f_pl_move_style && s_field_get && is_unity_obj_alive(g_cb_swap_pl)) {
             s_field_get(g_cb_swap_pl, g_f_pl_move_style, &cms);
         }
-        if (cms == 1 || cms == 2) apply_cb_prop_counter_scale(cms);
+        if (cms == 1 || cms == 2 || cms == 4) apply_cb_prop_counter_scale(cms);
         if (cms == 3 /* MoveStyle.INLINE */) apply_cb_inline_skate_auto_align();
         apply_cb_jetpack_back_offset();
         apply_cb_special_skateboard_fallback();
@@ -10378,7 +10619,7 @@ static int ensure_ready(void) {
         henv.f_pl_anim_ctrl = g_f_pl_anim_ctrl;
         henv.f_pl_motor = g_f_pl_motor;
         int cb_hc = cb_hooks_install(&henv);
-        diag_log("CB_BUILD", "phase=7 hooks=%d/%d", cb_hc, cb_hooks_total_count());
+        diag_log("CB_BUILD", "phase=8 hooks=%d/%d", cb_hc, cb_hooks_total_count());
     }
     resolve_music_syms(asms, count);
     return 1;

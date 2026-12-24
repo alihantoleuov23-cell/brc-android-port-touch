@@ -115,7 +115,7 @@ static fn_cs_populate g_orig_cs_populate = NULL;
 static fn_cs_set_player g_orig_cs_set_player = NULL;
 static fn_cs_seq_anim g_orig_cs_seq_anim = NULL;
 static fn_cs_create_char g_orig_cs_create_char = NULL;
-typedef void (*fn_osc_set_mat)(void*, int32_t, const void*);
+typedef void (*fn_osc_set_mat)(void*, uintptr_t, uintptr_t, const void*);
 static fn_ssd_get_progress g_orig_ssd_get_progress = NULL;
 static fn_osc_set_mat g_orig_osc_set_mat = NULL;
 static fn_csui_set_info g_orig_csui_set_info = NULL;
@@ -390,9 +390,9 @@ static int is_tracked_custom_cv(void* obj) {
     return 0;
 }
 
-static void hook_osc_set_mat(void* self, int32_t outfit_idx, const void* mi) {
+static void hook_osc_set_mat(void* self, uintptr_t a0, uintptr_t a1, const void* mi) {
     if (is_tracked_custom_cv(self)) return;
-    if (g_orig_osc_set_mat) g_orig_osc_set_mat(self, outfit_idx, mi);
+    if (g_orig_osc_set_mat) g_orig_osc_set_mat(self, a0, a1, mi);
 }
 
 /* ---------- 1. CharacterVisual::Init ---------- */
@@ -1304,7 +1304,7 @@ int cb_hooks_install(const CbHookEnv* env) {
     void* k_osc = g_env.class_from_name(g_env.csharp_img, "Reptile", "OutfitSwappableCharacter");
     if (k_osc) {
         if (g_env.class_get_field) g_f_osc_char = g_env.class_get_field(k_osc, "character");
-        try_hook(k_osc, "OutfitSwappableCharacter", "SetMaterialAndOutfit", 1, (void*)hook_osc_set_mat, (void**)&g_orig_osc_set_mat, 0);
+        try_hook(k_osc, "OutfitSwappableCharacter", "SetMaterialAndOutfit", 2, (void*)hook_osc_set_mat, (void**)&g_orig_osc_set_mat, 0);
         if (!g_orig_osc_set_mat) {
             if (g_env.class_get_methods && g_env.method_get_name && g_env.log_fn) {
                 void* it = NULL; void* m = NULL; char mbuf[256]; int pos = 0; mbuf[0] = '\0';
@@ -1375,7 +1375,7 @@ int cb_hooks_install(const CbHookEnv* env) {
     }
 
     if (g_env.log_fn) {
-        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=7 mode_active=%d max_char=%d gg_show=%d)",
+        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=8 mode_active=%d max_char=%d gg_show=%d)",
                      g_hooks_ok, g_hooks_total, g_mode_active_val, cb_db_characters_max(), g_gg_state_show_piece);
     }
     return g_hooks_ok;
