@@ -190,15 +190,26 @@ static void* obj_to_tf(void* obj) {
     if (!obj) return NULL;
     if (g_env.is_unity_alive && !g_env.is_unity_alive(obj)) return NULL;
     if (!g_env.runtime_invoke) return NULL;
-    if (g_env.m_go_get_tf) {
+    int is_go = 0;
+    if (g_env.object_get_class && g_env.k_gameobject) {
+        is_go = (g_env.object_get_class(obj) == g_env.k_gameobject);
+    }
+    if (is_go && g_env.m_go_get_tf) {
         void* exc = NULL;
         void* tf = g_env.runtime_invoke(g_env.m_go_get_tf, obj, NULL, &exc);
         if (!exc && tf && (!g_env.is_unity_alive || g_env.is_unity_alive(tf))) return tf;
     }
-    if (g_m_comp_get_tf) {
+    if (!is_go && g_m_comp_get_tf) {
         void* exc = NULL;
         void* tf = g_env.runtime_invoke(g_m_comp_get_tf, obj, NULL, &exc);
         if (!exc && tf && (!g_env.is_unity_alive || g_env.is_unity_alive(tf))) return tf;
+    }
+    if (!g_env.object_get_class || !g_env.k_gameobject) {
+        if (g_m_comp_get_tf) {
+            void* exc = NULL;
+            void* tf = g_env.runtime_invoke(g_m_comp_get_tf, obj, NULL, &exc);
+            if (!exc && tf && (!g_env.is_unity_alive || g_env.is_unity_alive(tf))) return tf;
+        }
     }
     return NULL;
 }
@@ -860,7 +871,12 @@ static int build_cb_custom_csc(void* cs, int32_t ch, int32_t slot, int32_t start
     void* pl = get_ref_field(cs, g_f_cs_player);
     void* pos_list = get_ref_field(cs, g_f_cs_positions);
     void* dir_list = get_ref_field(cs, g_f_cs_directions);
-    void* cs_tf = g_f_cs_tf ? get_ref_field(cs, g_f_cs_tf) : obj_to_tf(cs);
+    void* cs_tf = g_f_cs_tf ? get_ref_field(cs, g_f_cs_tf) : NULL;
+    if (!cs_tf && g_m_comp_get_tf) {
+        void* te = NULL;
+        void* tf = g_env.runtime_invoke(g_m_comp_get_tf, cs, NULL, &te);
+        if (!te && tf && (!g_env.is_unity_alive || g_env.is_unity_alive(tf))) cs_tf = tf;
+    }
     void* char_col = get_ref_field(cs, g_f_cs_char_col);
     void* char_trig = get_ref_field(cs, g_f_cs_char_trig);
     void* swap_seq = get_ref_field(cs, g_f_cs_swap_seq);
@@ -913,7 +929,15 @@ static int build_cb_custom_csc(void* cs, int32_t ch, int32_t slot, int32_t start
         return 0;
     }
     ((void**)((uint8_t*)arr + 0x20))[slot] = csc;
-    void* csc_tf = obj_to_tf(csc);
+    void* csc_tf = NULL;
+    if (g_m_comp_get_tf) {
+        void* te = NULL;
+        void* tf = g_env.runtime_invoke(g_m_comp_get_tf, csc, NULL, &te);
+        if (!te && tf && (!g_env.is_unity_alive || g_env.is_unity_alive(tf))) csc_tf = tf;
+    }
+    if (g_env.log_fn) {
+        g_env.log_fn("CB_CYPHER", "stage csc=%p cv=%p csc_tf=%p cs_tf=%p", csc, new_cv, csc_tf, cs_tf);
+    }
     if (csc_tf) {
         void* pa[1] = { &cpos }; exc = NULL; g_env.runtime_invoke(g_env.m_tf_set_pos, csc_tf, pa, &exc);
         CbVec3 ndir = { -cdir.x, -cdir.y, -cdir.z };
@@ -931,7 +955,13 @@ static int build_cb_custom_csc(void* cs, int32_t ch, int32_t slot, int32_t start
     void* ia[1] = { swap_seq }; exc = NULL;
     void* seq_go = g_env.runtime_invoke(g_env.m_uobj_inst1, NULL, ia, &exc);
     if (!exc && seq_go) {
-        void* seq_tf = obj_to_tf(seq_go);
+        void* seq_tf = NULL;
+        if (g_env.m_go_get_tf && (!g_env.object_get_class || !g_env.k_gameobject || g_env.object_get_class(seq_go) == g_env.k_gameobject)) {
+            void* se = NULL;
+            void* tf = g_env.runtime_invoke(g_env.m_go_get_tf, seq_go, NULL, &se);
+            if (!se && tf && (!g_env.is_unity_alive || g_env.is_unity_alive(tf))) seq_tf = tf;
+        }
+        if (!seq_tf) seq_tf = obj_to_tf(seq_go);
         if (seq_tf && csc_tf) {
             uint8_t wp_stays = 0; void* spa[2] = { csc_tf, &wp_stays }; exc = NULL;
             g_env.runtime_invoke(g_env.m_tf_set_parent, seq_tf, spa, &exc);
@@ -1275,6 +1305,19 @@ int cb_hooks_install(const CbHookEnv* env) {
     if (k_osc) {
         if (g_env.class_get_field) g_f_osc_char = g_env.class_get_field(k_osc, "character");
         try_hook(k_osc, "OutfitSwappableCharacter", "SetMaterialAndOutfit", 1, (void*)hook_osc_set_mat, (void**)&g_orig_osc_set_mat, 0);
+        if (!g_orig_osc_set_mat) {
+            if (g_env.class_get_methods && g_env.method_get_name && g_env.log_fn) {
+                void* it = NULL; void* m = NULL; char mbuf[256]; int pos = 0; mbuf[0] = '\0';
+                while ((m = g_env.class_get_methods(k_osc, &it)) != NULL && pos < 210) {
+                    const char* mn = g_env.method_get_name(m);
+                    if (mn && (strstr(mn, "Outfit") || strstr(mn, "Mat") || strstr(mn, "Skin"))) {
+                        uint32_t pc = g_env.method_get_param_count ? g_env.method_get_param_count(m) : 99;
+                        pos += snprintf(mbuf + pos, sizeof(mbuf) - (size_t)pos, "%s%s/%u", pos ? "," : "", mn, pc);
+                    }
+                }
+                g_env.log_fn("CB_PROBE", "OutfitSwappableCharacter: %s", mbuf[0] ? mbuf : "(none)");
+            }
+        }
     }
 
     /* 17-20: CharacterSelect & CharacterSelectUI */
@@ -1332,7 +1375,7 @@ int cb_hooks_install(const CbHookEnv* env) {
     }
 
     if (g_env.log_fn) {
-        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=6 mode_active=%d max_char=%d gg_show=%d)",
+        g_env.log_fn("CB_HOOK", "installed %d/%d CrewBoom inline hooks (phase=7 mode_active=%d max_char=%d gg_show=%d)",
                      g_hooks_ok, g_hooks_total, g_mode_active_val, cb_db_characters_max(), g_gg_state_show_piece);
     }
     return g_hooks_ok;
